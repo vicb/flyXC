@@ -159,6 +159,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     }
 
     if (changedProps.has('sampler')) {
+      this.terrainRevision++;
       this.setupSamplerWatcher();
     }
 
@@ -181,9 +182,6 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       this.lastQueryKey = undefined;
       this.scheduleRefresh(true);
     } else if (multiplierChanged || changedProps.has('sampler')) {
-      if (changedProps.has('sampler')) {
-        this.terrainRevision++;
-      }
       if (this.currentAirspaces.length > 0) {
         this.rebuildMeshes(!multiplierChanged);
       } else {
@@ -641,7 +639,9 @@ export class Airspace3dElement extends connect(store)(LitElement) {
 
     if (this.highlightGraphic && this.highlightedAirspaceId != null) {
       const highlightedItem = this.currentAirspaces.find((i) => i.airspace.id === this.highlightedAirspaceId);
-      if (highlightedItem?.meshData && highlightedItem.meshData !== this.highlightedMeshData) {
+      if (!highlightedItem?.meshData) {
+        this.clearHighlight();
+      } else if (highlightedItem.meshData !== this.highlightedMeshData) {
         this.highlightAirspace(highlightedItem);
       }
     }

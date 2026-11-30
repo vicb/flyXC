@@ -431,6 +431,7 @@ export function buildAirspaceFootprint(
   let stepM: number | undefined;
   if (hasGroundRef || isWide) {
     const { widthM, heightM } = estimateExtentMeters(polygon.extent);
+    // Intentional perf trade-off: elevated AGL floors (!hasAglCeiling) keep >= 1 km perimeter steps; interior ridges refine in extrude.
     const minStep = hasAglCeiling ? clamp(targetGridM * 0.8, 250, MIN_DENSIFY_STEP_M) : MIN_DENSIFY_STEP_M;
     const rawStep = options?.coarse
       ? Math.max(MIN_DENSIFY_STEP_M, Math.hypot(widthM, heightM) / TARGET_DENSIFY_SEGMENTS)

@@ -112,25 +112,49 @@ export class Airspace3dProcessor {
     void this.withDb((db) => db.clear('footprints'));
   }
 
-  private async getDb(): Promise<IDBPDatabase | null> {
+  private getDb(): Promise<IDBPDatabase | null> {
     if (typeof indexedDB === 'undefined') {
-      return null;
+      return Promise.resolve(null);
     }
     if (!this.dbPromise) {
-      this.dbPromise = openDB('flyxc-airspaces-3d', 2, {
-        upgrade(db, oldVersion) {
-          if (oldVersion < 1) {
-            db.createObjectStore('metadata');
-            db.createObjectStore('footprints');
-          } else {
-            // Drop persisted v1 footprints when grid spacing / flatCap reuse rules change.
-            if (db.objectStoreNames.contains('footprints')) {
-              db.deleteObjectStore('footprints');
+      this.dbPromise = new Promise<IDBPDatabase | null>((resolve) => {
+        let openedDb: IDBPDatabase | null = null;
+        openDB('flyxc-airspaces-3d', 2, {
+          upgrade(db, oldVersion) {
+            if (oldVersion < 1) {
+              db.createObjectStore('metadata');
+              db.createObjectStore('footprints');
+            } else {
+              // Drop persisted v1 footprints when grid spacing / flatCap reuse rules change.
+              if (db.objectStoreNames.contains('footprints')) {
+                db.deleteObjectStore('footprints');
+              }
+              db.createObjectStore('footprints');
             }
-            db.createObjectStore('footprints');
-          }
-        },
-      }).catch(() => null);
+          },
+          blocked() {
+            // Older tab holds v1 open without versionchange handler; bypass IDB rather than hanging tile loads.
+            resolve(null);
+          },
+          blocking: (_currentVersion, _blockedVersion, event) => {
+            (event.target as IDBDatabase | null)?.close?.();
+            openedDb?.close();
+            this.dbPromise = null;
+          },
+          terminated: () => {
+            this.dbPromise = null;
+          },
+        })
+          .then((db) => {
+            openedDb = db;
+            this.dbPromise = Promise.resolve(db);
+            resolve(db);
+          })
+          .catch(() => {
+            this.dbPromise = null;
+            resolve(null);
+          });
+      });
     }
     return this.dbPromise;
   }

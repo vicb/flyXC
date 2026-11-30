@@ -1531,35 +1531,46 @@ describe('Airspace3dElement', () => {
     // Moving to another 2° window invalidates cullKey and re-extrudes
     view.center = { longitude: -92.0, latitude: 40.0 };
     (element as any).extrudeStaleItems(false);
+    const secondWindowMesh = item.meshData;
     expect(item.cullKey).not.toBe(firstKey);
-    expect(item.meshData).not.toBe(firstMesh);
+    expect(secondWindowMesh).not.toBe(firstMesh);
     expect((element as any).meshCache.get(megaAirspace, 1, firstKey)).toBeUndefined();
     expect((element as any).meshCache.get(megaAirspace, 1, item.cullKey)).toBeDefined();
 
-    // Highlighted mega-airspace updates highlightGraphic in sync across rebuilds and cache-hydrated window switches
+    // Highlighted mega-airspace updates highlightGraphic in sync across rebuilds and cache-hydrated worker responses
     (element as any).map = { add: vi.fn(), remove: vi.fn() };
     element.highlightAirspace(item);
     const initialHighlightGeom = (element as any).highlightGraphic.geometry;
     view.center = { longitude: -88.0, latitude: 38.0 };
     (element as any).rebuildMeshes(false);
+    const window88Mesh = item.meshData;
     expect((element as any).highlightGraphic.geometry).not.toBe(initialHighlightGeom);
-    expect((element as any).highlightGraphic.geometry.vertexAttributes.position).toBe(item.meshData.positions);
+    expect((element as any).highlightGraphic.geometry.vertexAttributes.position).toBe(window88Mesh.positions);
 
-    // Hydrating back into the cached previous window also refreshes highlightGraphic even without re-extrusion
-    view.center = { longitude: -92.0, latitude: 40.0 };
+    // Seed highlight with a stale window's mesh; worker response in the current window hydrates window88Mesh without re-extrusion and refreshes highlightGraphic
+    element.highlightAirspace({ ...item, meshData: secondWindowMesh });
     (element as any).applyWorkerResponse({
       id: (element as any).buildGeneration,
       items: [{ category: item.category, airspace: megaAirspace, polygon: megaPoly, footprint }],
     });
-    expect((element as any).highlightGraphic.geometry.vertexAttributes.position).toBe(
-      (element as any).currentAirspaces[0].meshData.positions,
-    );
+    expect((element as any).currentAirspaces[0].meshData).toBe(window88Mesh);
+    expect((element as any).highlightGraphic.geometry.vertexAttributes.position).toBe(window88Mesh.positions);
 
-    // Sampler terrain change invalidates culled oversized airspaces via terrainRevision even without signature change
-    const beforeTerrainMesh = (element as any).currentAirspaces[0].meshData;
-    (element as any).terrainRevision++;
-    (element as any).rebuildMeshes(true);
-    expect((element as any).currentAirspaces[0].meshData).not.toBe(beforeTerrainMesh);
+    // Sampler prop change while disabled still increments terrainRevision so later hydration invalidates stale DEM heights
+    (element as any).enabled = false;
+    const revBefore = (element as any).terrainRevision;
+    (element as any).shouldUpdate(new Map([['sampler', undefined]]));
+    expect((element as any).terrainRevision).toBe(revBefore + 1);
+
+    // Re-enabling and hydrating after the sampler change invalidates cached window88Mesh via the incremented terrainRevision
+    (element as any).enabled = true;
+    (element as any).applyWorkerResponse({
+      id: (element as any).buildGeneration,
+      items: [{ category: item.category, airspace: megaAirspace, polygon: megaPoly, footprint }],
+    });
+    expect((element as any).currentAirspaces[0].meshData).not.toBe(window88Mesh);
+    element.highlightAirspace((element as any).currentAirspaces[0]);
+    expect((element as any).highlightGraphic).toBeDefined();
 
     // refreshView early return still rebuilds oversized meshes when view.center crosses a 2° cullWindow boundary
     (element as any).enabled = true;
@@ -1584,6 +1595,11 @@ describe('Airspace3dElement', () => {
     await (element as any).refreshView();
     expect(workerSpy).not.toHaveBeenCalled();
     expect((element as any).currentAirspaces[0].meshData).not.toBe(beforeQueryBypassMesh);
+
+    // Removing or culling out the highlighted airspace clears highlightGraphic during rebuildMeshes
+    (element as any).currentAirspaces = [];
+    (element as any).rebuildMeshes(false);
+    expect((element as any).highlightGraphic).toBeUndefined();
   });
 
   it('findMatching3dItem matches unmerged items by id and merged items (>= MERGED_AIRSPACE_ID_MIN) by bounds, category, and containment', () => {

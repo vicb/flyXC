@@ -1,9 +1,15 @@
 import * as common from '@flyxc/common';
 import { Class, Type } from '@flyxc/common';
+import * as idb from 'idb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AirspacePolygonLike } from '../logic/airspace3d-mesh';
 import { Airspace3dProcessor } from './airspace3d-processor';
+
+vi.mock('idb', async (importOriginal) => {
+  const actual = await importOriginal<typeof idb>();
+  return { ...actual, openDB: vi.fn(actual.openDB) };
+});
 
 function makeTestPolygon(ring: [number, number][], extent?: any): AirspacePolygonLike {
   const coords = new Float64Array(ring.length * 2);
@@ -386,6 +392,36 @@ describe('airspace3d-processor', () => {
       const res404 = await processor.fetchDecodedTile(3, 4, 6, 'cloud');
       expect(res404).toBeNull();
       expect((processor as any).tileCache.size).toBe(1);
+    });
+
+    it('bypasses IndexedDB without hanging when openDB is blocked and closes connection on blocking', async () => {
+      vi.stubGlobal('indexedDB', {});
+      try {
+        let callbacks: idb.OpenDBCallbacks<unknown> | undefined;
+        let resolveOpen!: (db: any) => void;
+        vi.mocked(idb.openDB).mockImplementationOnce((_name, _version, cb) => {
+          callbacks = cb;
+          return new Promise((res) => {
+            resolveOpen = res;
+          });
+        });
+
+        const dbPromise = (processor as any).getDb();
+        callbacks?.blocked?.(1, 2, {} as any);
+        expect(await dbPromise).toBeNull();
+
+        // Once the older tab closes and upgrade finishes, connection is adopted and closes cleanly on future blocking
+        const close = vi.fn();
+        resolveOpen({ close });
+        await Promise.resolve();
+        expect(await (processor as any).getDb()).toEqual({ close });
+
+        callbacks?.blocking?.(2, 3, { target: { close } } as any);
+        expect(close).toHaveBeenCalled();
+        expect((processor as any).dbPromise).toBeNull();
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
   });
 });
