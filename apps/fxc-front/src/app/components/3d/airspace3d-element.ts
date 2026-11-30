@@ -498,28 +498,13 @@ export class Airspace3dElement extends connect(store)(LitElement) {
   private cachedCullWindow?: { cullKey: number; cullBounds: Bounds2D };
   private terrainRevision = 0;
 
-  private isBeyondContourDistance(extent?: Bounds2D | null): boolean {
-    if (!extent) {
-      return false;
-    }
-    const camLon = this.view?.camera?.position?.longitude ?? this.view?.center?.longitude;
-    const camLat = this.view?.camera?.position?.latitude ?? this.view?.center?.latitude;
-    if (camLon == null || camLat == null) {
-      return false;
-    }
-    const cosLat = Math.cos(camLat * DEG_TO_RAD);
-    return boundsDistanceSquaredKm(extent, camLon, camLat, cosLat) > 40 * 40;
-  }
-
   private hydrateFromCache(item: CachedAirspaceItem): void {
     const cullKey = this.getCullWindow(item.polygon.extent)?.cullKey;
-    const requireContours = !this.isBeyondContourDistance(item.polygon.extent);
-    const cached = this.meshCache.get(item.airspace, item.footprint?.lod ?? 1, cullKey, requireContours);
+    const cached = this.meshCache.get(item.airspace, item.footprint?.lod ?? 1, cullKey);
     item.meshData = cached?.meshData;
     item.groundSignature = cached?.groundSignature;
     item.meshLod = cached?.meshLod;
     item.cullKey = cached?.cullKey;
-    item.hasContours = cached?.hasContours;
   }
 
   private applyWorkerResponse(response: AirspaceWorkerResponse): void {
@@ -733,7 +718,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         item.meshLod === targetLod &&
         item.cullKey === cullKey &&
         (!isGroundRef || item.groundSignature === sig) &&
-        (skipContours || item.hasContours !== false)
+        (skipContours || item.meshData.contourPaths != null)
       ) {
         continue;
       }
@@ -749,19 +734,11 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         item.groundSignature = sig;
         item.meshLod = targetLod;
         item.cullKey = cullKey;
-        item.hasContours = !skipContours;
-        this.meshCache.set(item.airspace, {
-          meshData,
-          groundSignature: sig,
-          meshLod: targetLod,
-          cullKey,
-          hasContours: !skipContours,
-        });
+        this.meshCache.set(item.airspace, { meshData, groundSignature: sig, meshLod: targetLod, cullKey });
       } else {
         item.meshData = undefined;
         item.meshLod = undefined;
         item.cullKey = undefined;
-        item.hasContours = undefined;
       }
     }
 
@@ -792,7 +769,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         h = fnv1aMix(h, item.airspace.topM);
         bucket.sigHash = fnv1aMix(
           h,
-          (item.airspace.floorRefGnd ? 1 : 0) | (item.airspace.topRefGnd ? 2 : 0) | (item.hasContours ? 4 : 0),
+          (item.airspace.floorRefGnd ? 1 : 0) | (item.airspace.topRefGnd ? 2 : 0) | (item.meshData.contourPaths ? 4 : 0),
         );
       }
     }
