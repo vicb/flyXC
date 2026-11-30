@@ -21,7 +21,7 @@
     "express-basic-auth": "^1.2.1",
     "express-fileupload": "^1.6.0",
     "express-session": "^1.19.0",
-    "gpx-builder": "^6.0.0",
+    "gpx-builder": "^6.1.0",
     "grant": "catalog:default",
     "igc-parser": "^2.0.0",
     "printf": "^0.6.1",

@@ -14,7 +14,7 @@ export default [
       'require-node-import-prefix': eslintPluginRequireNodeImportPrefix,
       'simple-import-sort': eslintPluginSimpleImportSort,
       'unused-imports': eslintPluginUnusedImports,
-      import: eslintPluginImport,
+      'import-x': eslintPluginImport,
     },
   },
   {
@@ -37,9 +37,9 @@ export default [
       '@typescript-eslint/consistent-type-imports': 'error',
       'simple-import-sort/imports': 'error',
       'simple-import-sort/exports': 'error',
-      'import/first': 'error',
-      'import/newline-after-import': 'error',
-      'import/no-duplicates': 'error',
+      'import-x/first': 'error',
+      'import-x/newline-after-import': 'error',
+      'import-x/no-duplicates': 'error',
       'unused-imports/no-unused-imports': 'error',
       'no-unused-vars': 'off',
       '@typescript-eslint/no-unused-vars': [
