@@ -748,6 +748,56 @@ describe('buildAirspaceMesh', () => {
       expect(ctrFp.flatCap).toBeDefined();
       const ctrWallVerts = ctrFp.wallRings.coords.length / 2 - 1;
       expect(ctrFp.flatCap!.xy.length / 2 - ctrWallVerts).toBeGreaterThan(20);
+
+      // Wide (> 15 km) but narrow-height (< 15 km) concave MSL cap with 0 Steiner points falls back to earcut
+      const concaveFlat = flattenRings([
+        [
+          [0, 0],
+          [0.3, 0],
+          [0.3, 0.015],
+          [0.012, 0.02],
+          [0.3, 0.025],
+          [0.3, 0.04],
+          [0, 0.04],
+          [0, 0.03],
+          [0.01, 0.03],
+          [0.01, 0.01],
+          [0, 0.01],
+          [0, 0],
+        ],
+      ]);
+      const concaveNarrow: AirspacePolygonLike = {
+        coords: concaveFlat.coords,
+        ends: concaveFlat.ends,
+        extent: { xmin: 0, ymin: 0, xmax: 0.3, ymax: 0.04 },
+      };
+      const concaveFp = buildAirspaceFootprint(
+        concaveNarrow,
+        makeAirspace({ floorM: 1000, floorRefGnd: false, topM: 3000, topRefGnd: false }),
+      )!;
+      const cap = concaveFp.flatCap!;
+      expect(cap.faces.length).toBeGreaterThan(0);
+      // Verify the narrow neck at (0.0105, 0.017) is covered by a cap triangle
+      const coversNeck = (() => {
+        const px = 0.0105;
+        const py = 0.017;
+        for (let f = 0; f < cap.faces.length; f += 3) {
+          const ax = cap.xy[cap.faces[f] * 2];
+          const ay = cap.xy[cap.faces[f] * 2 + 1];
+          const bx = cap.xy[cap.faces[f + 1] * 2];
+          const by = cap.xy[cap.faces[f + 1] * 2 + 1];
+          const cx = cap.xy[cap.faces[f + 2] * 2];
+          const cy = cap.xy[cap.faces[f + 2] * 2 + 1];
+          const d1 = (px - bx) * (ay - by) - (ax - bx) * (py - by);
+          const d2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy);
+          const d3 = (px - ax) * (cy - ay) - (cx - ax) * (py - ay);
+          if (!((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0))) {
+            return true;
+          }
+        }
+        return false;
+      })();
+      expect(coversNeck).toBe(true);
     });
 
     it('rejects Delaunay edges that cross holes beyond their midpoint and preserves corridor coverage', () => {

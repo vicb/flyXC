@@ -223,6 +223,7 @@ export function triangulateCapWithGrid2D(wallRings: FlatRings, extent: Bounds2D,
   if (allCoords.length < 6) {
     return { xy: new Float64Array(0), faces: new Uint32Array(0) };
   }
+  const perimeterCoordCount = allCoords.length;
 
   const projSegments = projSegmentsBuf.subarray(0, segIdx);
   const bucketScale = SEG_Y_BUCKETS / Math.max(1e-9, extent.ymax - extent.ymin);
@@ -269,6 +270,11 @@ export function triangulateCapWithGrid2D(wallRings: FlatRings, extent: Bounds2D,
         }
       }
     }
+  }
+
+  // If no interior Steiner points were injected, use polygon-constrained earcut to avoid gaps in narrow concavities.
+  if (allCoords.length === perimeterCoordCount) {
+    return triangulateFlatRings2D(wallRings, polygonEnds);
   }
 
   const xy = new Float64Array(allCoords);

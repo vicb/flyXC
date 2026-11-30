@@ -7,6 +7,7 @@ export interface CachedMeshEntry {
   groundSignature?: number;
   meshLod: number;
   cullKey?: number;
+  hasContours?: boolean;
 }
 
 export const MAX_MESH_CACHE_SIZE = 400;
@@ -32,10 +33,20 @@ export class AirspaceMeshCache {
 
   constructor(private readonly maxSize = MAX_MESH_CACHE_SIZE) {}
 
-  get(airspace: AirspaceTyped, targetLod?: number, cullKey?: number): CachedMeshEntry | undefined {
+  get(
+    airspace: AirspaceTyped,
+    targetLod?: number,
+    cullKey?: number,
+    requireContours?: boolean,
+  ): CachedMeshEntry | undefined {
     const key = getAirspaceMeshCacheKey(airspace);
     const entry = this.map.get(key);
-    if (entry && (targetLod == null || entry.meshLod === targetLod) && entry.cullKey === cullKey) {
+    if (
+      entry &&
+      (targetLod == null || entry.meshLod === targetLod) &&
+      entry.cullKey === cullKey &&
+      (!requireContours || entry.hasContours !== false)
+    ) {
       return entry;
     }
     return undefined;

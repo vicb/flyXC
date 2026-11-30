@@ -1690,6 +1690,62 @@ describe('Airspace3dElement', () => {
       ),
     ).toBe(mergedItem);
   });
+
+  it('re-extrudes cached distant MSL airspaces with contours once camera moves within 40 km', async () => {
+    element.map = mockMap;
+    // Start > 40 km away from [6.0..6.1, 45.0..45.1] (at lat 45.8, ~78 km north)
+    const farView = makeMockView(10, 5.9, 45.75, 6.2, 45.85);
+    element.view = farView;
+    await element.updateComplete;
+
+    const itemBase = {
+      category: common.AirspaceColorCategory.Other,
+      airspace: {
+        id: RESERVED_AIRSPACE_ID_MAX + 77,
+        type: Type.CTR,
+        icaoClass: Class.D,
+        floorM: 500,
+        topM: 1500,
+        floorRefGnd: false,
+        topRefGnd: false,
+      } as any,
+      polygon: {
+        coords: new Float64Array([6.0, 45.0, 6.1, 45.0, 6.1, 45.1, 6.0, 45.1, 6.0, 45.0]),
+        ends: new Uint32Array([10]),
+        extent: { xmin: 6.0, ymin: 45.0, xmax: 6.1, ymax: 45.1 },
+      },
+      footprint: { wallRings: { coords: new Float64Array(0), ends: new Uint32Array(0) }, lod: 1 } as any,
+    };
+
+    vi.mocked(meshModule.extrudeAirspaceFootprint).mockImplementation((_fp, _asp, _mult, _sample, opts) => ({
+      positions: new Float64Array([6, 45, 500, 6.1, 45, 500, 6.1, 45.1, 1500]),
+      faces: new Uint32Array([0, 1, 2]),
+      contourPaths: opts?.skipContours ? undefined : [[[6, 45, 1500], [6.1, 45, 1500]]],
+    }));
+
+    (element as any).buildGeneration = 1;
+    (element as any).applyWorkerResponse({ id: 1, items: [{ ...itemBase }], isFinal: true });
+    expect(vi.mocked(meshModule.extrudeAirspaceFootprint)).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.any(Number),
+      expect.any(Function),
+      expect.objectContaining({ skipContours: true }),
+    );
+    expect((element as any).categoryLineGraphics.size).toBe(0);
+
+    // Move camera right next to [6.0..6.1, 45.0..45.1] (< 40 km) and re-hydrate from cache
+    element.view = makeMockView(10, 6.0, 45.0, 6.1, 45.1);
+    (element as any).applyWorkerResponse({ id: 1, items: [{ ...itemBase }], isFinal: true });
+    expect(vi.mocked(meshModule.extrudeAirspaceFootprint)).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.any(Number),
+      expect.any(Function),
+      expect.objectContaining({ skipContours: false }),
+    );
+    expect((element as any).categoryLineGraphics.size).toBe(1);
+  });
 });
 
 describe('FlatAirspace3dElement', () => {
