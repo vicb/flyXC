@@ -34,37 +34,17 @@ export interface TileCoord {
 }
 
 /**
- * Intermediate representation of an airspace feature parsed from a vector tile.
- *
- * Supports lazy geometry decoding:
- * - When tiles are initially parsed, cheap metadata (`id`, `baseAirspace`, and geographic `extent`
- *   via fast bbox) are populated alongside the `rawFeature` reference.
- * - Full polygon coordinate extraction (`toFlatGeoGeometry`) is deferred because most tile features
- *   are culled early by viewport, altitude, or visibility filters, or already hit the IndexedDB cache.
- * - When a surviving feature actually requires triangulation, `getDecodedPolygon` decodes `rawFeature`
- *   and caches the resulting flat geometry in `polygon`.
- * - In unit tests, pre-constructed `polygon` fixtures can be supplied directly without a `rawFeature`.
+ * Intermediate airspace feature parsed from a zoom-6 vector tile.
+ * Full polygon coordinate extraction (`toFlatGeoGeometry`) is deferred until needed (`getDecodedPolygon`)
+ * so features culled by viewport/altitude/visibility filters or served from IndexedDB skip PBF decoding.
  */
 export interface DecodedTileFeature {
-  /** Numeric airspace feature ID. */
   id: number;
-  /** Base airspace attributes decoded from vector tile properties. */
   baseAirspace: AirspaceTyped;
-  /**
-   * Lazily decoded or pre-computed flat polygon geometry.
-   * If undefined, decoded on-demand from {@link rawFeature} via `getDecodedPolygon`.
-   */
   polygon?: AirspacePolygonLike;
-  /** Geographic bounding box in WGS84 degrees, used for fast viewport culling. */
   extent?: Bounds2D;
-  /**
-   * Raw vector tile feature reference for on-demand geometry decoding (`toFlatGeoGeometry`).
-   * Avoids decoding coordinate buffers for airspaces culled by altitude or visibility filters.
-   */
   rawFeature?: Feature<AirspaceString>;
-  /** Tile X coordinate for unprojecting tile-local coordinates to WGS84 degrees. */
   tileX?: number;
-  /** Tile Y coordinate for unprojecting tile-local coordinates to WGS84 degrees. */
   tileY?: number;
 }
 
@@ -98,27 +78,17 @@ export interface AirspaceWorkerResponse {
 
 const MAX_TILE_CACHE_SIZE = 128;
 const MAX_FOOTPRINT_CACHE_SIZE = 1500;
+const EMPTY_COORDS = new Float64Array(0);
+const EMPTY_ENDS = new Uint32Array(0);
 
 /**
- * Core background pipeline for fetching, decoding, caching and triangulating 3D airspace volumes.
+ * Background pipeline for fetching, decoding, caching, and triangulating 3D airspace volumes.
  *
- * Architectural Principles:
- * 1. Unclipped Zoom 6 Tiles: Rather than clipping polygons at tile boundaries and having to stitch
- *    them together with complex and fragile polygon union operations, airspaces are served unclipped
- *    at Zoom 6. Each airspace geometry appears in full in whichever tile its center/origin belongs,
- *    and duplicates across tiles are trivially deduplicated by feature ID.
- * 2. Two-tier Persistent Cache: Footprint geometries and 2D triangulations are cached in a fast
- *    in-memory Map (L1) and persisted across browser sessions in IndexedDB (L2).
- * 3. Cache Invalidation: An automated remote date/timestamp check against the airspace server
- *    invalidates the IndexedDB cache when fresh aeronautical data cycles are published.
- * 4. Progressive Level of Detail (LOD) & Adaptive Triangulation: Polygons with AGL ceilings (`topRefGnd`)
- *    are first emitted at LOD 0 (coarse Steiner grid, up to ~4800m) for immediate rendering, followed by
- *    LOD 1 with clearance-scaled grid spacing (`computeTargetGridM`, down to 400m) and wall densification.
- *    Elevated AGL floors under flat MSL ceilings build in a single pass with the standard 2000m grid, and all
- *    LOD 1 terrain caps are subdivided across sharp mountain ridges during DEM extrusion
- *    (`refineTerrainCapForRidges`) to prevent ridge puncture.
- *
- * Can run inside a dedicated Web Worker or in-process (e.g. for unit tests).
+ * - Unclipped Zoom-6 PMTiles deduplicated by feature ID.
+ * - Two-tier footprint cache (in-memory L1 + IndexedDB L2, invalidated when remote PMTiles metadata changes).
+ * - Progressive LOD (`LOD 0 → LOD 1`) and clearance-scaled grids (`computeTargetGridM`, down to 400m) for
+ *   AGL ceilings (`topRefGnd`); single-pass 2000m grids for elevated AGL floors under MSL ceilings; dynamic
+ *   ridge subdivision (`refineTerrainCapForRidges`) during DEM extrusion.
  */
 export class Airspace3dProcessor {
   private tileCache = new Map<string, Promise<DecodedTileFeature[] | null>>();
@@ -147,10 +117,18 @@ export class Airspace3dProcessor {
       return null;
     }
     if (!this.dbPromise) {
-      this.dbPromise = openDB('flyxc-airspaces-3d', 1, {
-        upgrade(db) {
-          db.createObjectStore('metadata');
-          db.createObjectStore('footprints');
+      this.dbPromise = openDB('flyxc-airspaces-3d', 2, {
+        upgrade(db, oldVersion) {
+          if (oldVersion < 1) {
+            db.createObjectStore('metadata');
+            db.createObjectStore('footprints');
+          } else {
+            // Drop persisted v1 footprints when grid spacing / flatCap reuse rules change.
+            if (db.objectStoreNames.contains('footprints')) {
+              db.deleteObjectStore('footprints');
+            }
+            db.createObjectStore('footprints');
+          }
         },
       }).catch(() => null);
     }
@@ -237,11 +215,12 @@ export class Airspace3dProcessor {
 
     let fetchGeneration = this.cacheGeneration;
     let decodedTiles: (DecodedTileFeature[] | null)[];
+    const fetchAll = () => Promise.all(tiles.map((t) => this.fetchDecodedTile(t.x, t.y, t.z, tileServer)));
     try {
-      decodedTiles = await Promise.all(tiles.map((t) => this.fetchDecodedTile(t.x, t.y, t.z, tileServer)));
+      decodedTiles = await fetchAll();
       if (fetchGeneration !== this.cacheGeneration && requestId === this.lastRequestId) {
         fetchGeneration = this.cacheGeneration;
-        decodedTiles = await Promise.all(tiles.map((t) => this.fetchDecodedTile(t.x, t.y, t.z, tileServer)));
+        decodedTiles = await fetchAll();
       }
     } catch (error) {
       const errResponse: AirspaceWorkerResponse = {
@@ -385,20 +364,12 @@ export class Airspace3dProcessor {
     }
     if (feat.rawFeature && feat.tileX !== undefined && feat.tileY !== undefined) {
       const flat = feat.rawFeature.toFlatGeoGeometry(feat.tileX, feat.tileY, AIRSPACE_3D_TILE_ZOOM);
-      feat.polygon = {
-        coords: flat.coords,
-        ends: flat.ends,
-        extent: feat.extent,
-      };
+      feat.polygon = { coords: flat.coords, ends: flat.ends, extent: feat.extent };
       // Release raw vector tile feature to free underlying PBF buffer and internal flatGeometry cache
       feat.rawFeature = undefined;
       return feat.polygon;
     }
-    return {
-      coords: new Float64Array(0),
-      ends: new Uint32Array(0),
-      extent: feat.extent,
-    };
+    return { coords: EMPTY_COORDS, ends: EMPTY_ENDS, extent: feat.extent };
   }
 
   public fetchDecodedTile(

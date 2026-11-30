@@ -35,7 +35,7 @@ export class AirspaceMeshCache {
   get(airspace: AirspaceTyped, targetLod?: number, cullKey?: number): CachedMeshEntry | undefined {
     const key = getAirspaceMeshCacheKey(airspace);
     const entry = this.map.get(key);
-    if (entry && (targetLod == null || entry.meshLod === targetLod) && (cullKey == null || entry.cullKey === cullKey)) {
+    if (entry && (targetLod == null || entry.meshLod === targetLod) && entry.cullKey === cullKey) {
       return entry;
     }
     return undefined;

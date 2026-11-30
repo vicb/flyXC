@@ -108,12 +108,12 @@ function assertValidMeshIndices(positions: ArrayLike<number>, faces: ArrayLike<n
 }
 
 describe('buildAirspaceMesh', () => {
-  it('returns null for an empty polygon', async () => {
+  it('returns null for an empty polygon', () => {
     const empty: AirspacePolygonLike = {
       coords: new Float64Array(0),
       ends: new Uint32Array(0),
     };
-    const mesh = await buildAirspaceMesh({
+    const mesh = buildAirspaceMesh({
       polygon: empty,
       airspace: makeAirspace(),
       multiplier: 1,
@@ -122,7 +122,7 @@ describe('buildAirspaceMesh', () => {
     expect(mesh).toBeNull();
   });
 
-  it('builds a flat closed volume for MSL-MSL airspaces and applies multiplier', async () => {
+  it('builds a flat closed volume for MSL-MSL airspaces and applies multiplier', () => {
     const sampleGroundZ = vi.fn(() => 500);
     const polygon = makeSquarePolygon(5.0, 45.0, 0.02);
     const airspace = makeAirspace({
@@ -132,7 +132,7 @@ describe('buildAirspaceMesh', () => {
       topRefGnd: false,
     });
 
-    const mesh = await buildAirspaceMesh({
+    const mesh = buildAirspaceMesh({
       polygon,
       airspace,
       multiplier: 2,
@@ -159,7 +159,7 @@ describe('buildAirspaceMesh', () => {
     expect(zs.filter((z) => z === 2400).length).toBeGreaterThan(4);
   });
 
-  it('sinks 0m GND wall base below terrain, omits bottom cap, and clamps when ground exceeds topM', async () => {
+  it('sinks 0m GND wall base below terrain, omits bottom cap, and clamps when ground exceeds topM', () => {
     const polygon = makeSquarePolygon(6.0, 45.5, 0.04); // ~4.4km square
     const airspace = makeAirspace({
       floorM: 0,
@@ -171,7 +171,7 @@ describe('buildAirspaceMesh', () => {
     // West half terrain is 300m (< 1000m), east half mountain ridge is 1500m (> 1000m).
     const sampleGroundZ = vi.fn((lon: number) => (lon < 6.02 ? 300 : 1500));
 
-    const mesh = await buildAirspaceMesh({
+    const mesh = buildAirspaceMesh({
       polygon,
       airspace,
       multiplier: 1.5,
@@ -205,7 +205,7 @@ describe('buildAirspaceMesh', () => {
     expect(eastZs.some((z) => z < 1400)).toBe(false);
   });
 
-  it('subdivides interior caps to follow terrain for GND (>0m) -> GND airspaces', async () => {
+  it('subdivides interior caps to follow terrain for GND (>0m) -> GND airspaces', () => {
     const polygon = makeSquarePolygon(6.0, 45.0, 0.03); // ~3.3km -> >800m grid cells
     const airspace = makeAirspace({
       floorM: 300,
@@ -217,7 +217,7 @@ describe('buildAirspaceMesh', () => {
     // Linear slope rising with lon and lat.
     const sampleGroundZ = (lon: number, lat: number) => 200 + (lon - 6.0) * 10_000 + (lat - 45.0) * 10_000;
 
-    const mesh = await buildAirspaceMesh({
+    const mesh = buildAirspaceMesh({
       polygon,
       airspace,
       multiplier: 1,
@@ -280,7 +280,7 @@ describe('buildAirspaceMesh', () => {
     expect(getZs(data2!.positions).every((z) => z === 900 || z === 1900)).toBe(true);
   });
 
-  it('subdivides concave and holed GND polygons cleanly with typed arrays and preserves holes', async () => {
+  it('subdivides concave and holed GND polygons cleanly with typed arrays and preserves holes', () => {
     // 6.6km C-shaped polygon with an interior hole.
     const concaveFlat = flattenRings([
       [
@@ -332,7 +332,7 @@ describe('buildAirspaceMesh', () => {
       expect(inConcaveCutout).toBe(false);
     }
 
-    const mesh = await buildAirspaceMesh({
+    const mesh = buildAirspaceMesh({
       polygon: concaveWithHole,
       airspace,
       multiplier: 1,
@@ -722,8 +722,8 @@ describe('buildAirspaceMesh', () => {
       expect(Math.max(...getZs(ridgeMesh.positions).filter((z) => z < 10000))).toBeGreaterThan(1000);
     });
 
-    it('reuses terrainCap for mixed GND/MSL airspaces and grids wide MSL airspaces (> 2°) to avoid earcut long chords', () => {
-      const polygon = makeSquarePolygon(0, 40, 10);
+    it('reuses terrainCap for mixed GND/MSL airspaces and grids wide MSL airspaces (> 2°) with a coarse 15km grid', () => {
+      const polygon = makeSquarePolygon(0, 40, 3);
       const mixed = makeAirspace({ floorM: 366, floorRefGnd: true, topM: 18288, topRefGnd: false });
       const mixedFp = buildAirspaceFootprint(polygon, mixed)!;
       expect(mixedFp.terrainCap).toBeDefined();
@@ -732,8 +732,81 @@ describe('buildAirspaceMesh', () => {
       const wideMsl = makeAirspace({ floorM: 3000, floorRefGnd: false, topM: 6000, topRefGnd: false });
       const wideMslFp = buildAirspaceFootprint(polygon, wideMsl)!;
       expect(wideMslFp.flatCap).toBeDefined();
-      // Wide MSL polygons get interior Steiner vertices instead of bare 4-corner earcut triangles
-      expect(wideMslFp.flatCap!.xy.length / 2).toBeGreaterThan(100);
+      const wallVerts = wideMslFp.wallRings.coords.length / 2 - 1;
+      const flatInterior = wideMslFp.flatCap!.xy.length / 2 - wallVerts;
+      const terrainInterior = mixedFp.terrainCap!.xy.length / 2 - wallVerts;
+      // Wide MSL polygons get interior Steiner vertices, but >3x fewer than terrain-following caps
+      expect(flatInterior).toBeGreaterThan(100);
+      expect(flatInterior).toBeLessThan(terrainInterior / 3);
+    });
+
+    it('rejects Delaunay edges that cross holes beyond their midpoint and preserves corridor coverage', () => {
+      // Wide 10° × 4° polygon with two holes leaving a narrow diagonal corridor where a chord from hole1
+      // to the far side of hole2 has its midpoint t=0.5 inside the corridor while t=0.8 crosses hole2.
+      const outer = [
+        [-80, 44],
+        [-70, 44],
+        [-70, 48],
+        [-80, 48],
+        [-80, 44],
+      ];
+      const hole1 = [
+        [-78.0, 45.0],
+        [-78.0, 46.5],
+        [-76.7, 46.5],
+        [-76.7, 45.0],
+        [-78.0, 45.0],
+      ];
+      const hole2 = [
+        [-76.3, 45.2],
+        [-76.3, 47.0],
+        [-75.5, 47.0],
+        [-75.5, 45.2],
+        [-76.3, 45.2],
+      ];
+      const flat = flattenRings([outer, hole1, hole2]);
+      const polygon: AirspacePolygonLike = {
+        coords: flat.coords,
+        ends: flat.ends,
+        extent: { xmin: -80, ymin: 44, xmax: -70, ymax: 48 },
+      };
+      const airspace = makeAirspace({ floorM: 671, floorRefGnd: true, topM: 3810, topRefGnd: false });
+
+      const fp = buildAirspaceFootprint(polygon, airspace)!;
+      const cap = fp.terrainCap!;
+      expect(cap).toBeDefined();
+
+      // Verify zero cap triangle edges intrude inside hole2 (-76.3..-75.5 × 45.2..47.0)
+      for (let f = 0; f < cap.faces.length; f += 3) {
+        const i0 = cap.faces[f] * 2;
+        const i1 = cap.faces[f + 1] * 2;
+        const i2 = cap.faces[f + 2] * 2;
+        for (const [a, b] of [
+          [i0, i1],
+          [i1, i2],
+          [i2, i0],
+        ]) {
+          for (const t of [0.25, 0.5, 0.8]) {
+            const mx = cap.xy[a] * (1 - t) + cap.xy[b] * t;
+            const my = cap.xy[a + 1] * (1 - t) + cap.xy[b + 1] * t;
+            const insideHole2 = mx > -76.299 && mx < -75.501 && my > 45.201 && my < 46.999;
+            expect(insideHole2).toBe(false);
+          }
+        }
+      }
+
+      // Total triangulated cap area must match exact polygon area (40 - 1.3*1.5 - 0.8*1.8 = 36.61 deg^2)
+      let triArea = 0;
+      for (let f = 0; f < cap.faces.length; f += 3) {
+        const x0 = cap.xy[cap.faces[f] * 2];
+        const y0 = cap.xy[cap.faces[f] * 2 + 1];
+        const x1 = cap.xy[cap.faces[f + 1] * 2];
+        const y1 = cap.xy[cap.faces[f + 1] * 2 + 1];
+        const x2 = cap.xy[cap.faces[f + 2] * 2];
+        const y2 = cap.xy[cap.faces[f + 2] * 2 + 1];
+        triArea += Math.abs((x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)) * 0.5;
+      }
+      expect(triArea).toBeCloseTo(40 - 1.3 * 1.5 - 0.8 * 1.8, 2);
     });
   });
 });

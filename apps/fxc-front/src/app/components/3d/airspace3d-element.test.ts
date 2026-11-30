@@ -1479,7 +1479,7 @@ describe('Airspace3dElement', () => {
     expect(sig2).not.toBe(sig1);
   });
 
-  it('culls mega-airspaces (> 4°) to quantized view windows and invalidates cache when panning across windows', () => {
+  it('culls mega-airspaces (> 4°) to quantized view windows and invalidates cache when panning across windows', async () => {
     const element = new Airspace3dElement();
     (element as any).showAirspace = true;
     const view: any = { center: { longitude: -88.1, latitude: 38.1 } };
@@ -1554,6 +1554,36 @@ describe('Airspace3dElement', () => {
     expect((element as any).highlightGraphic.geometry.vertexAttributes.position).toBe(
       (element as any).currentAirspaces[0].meshData.positions,
     );
+
+    // Sampler terrain change invalidates culled oversized airspaces via terrainRevision even without signature change
+    const beforeTerrainMesh = (element as any).currentAirspaces[0].meshData;
+    (element as any).terrainRevision++;
+    (element as any).rebuildMeshes(true);
+    expect((element as any).currentAirspaces[0].meshData).not.toBe(beforeTerrainMesh);
+
+    // refreshView early return still rebuilds oversized meshes when view.center crosses a 2° cullWindow boundary
+    (element as any).enabled = true;
+    (element as any).graphicsLayer = (element as any).ensureGraphicsLayer();
+    view.zoom = 11;
+    view.extent = { xmin: -90, xmax: -88, ymin: 39, ymax: 41, spatialReference: { isWGS84: true } };
+    view.center = { longitude: -89.01, latitude: 40.0 };
+    const { tiles, bounds } = getVisibleTileCoverage(view);
+    const tilesKey = tiles.map((t) => `${t.z}/${t.x}/${t.y}`).join(',');
+    const boundsKey = [
+      Math.round(bounds!.xmin * 5),
+      Math.round(bounds!.ymin * 5),
+      Math.round(bounds!.xmax * 5),
+      Math.round(bounds!.ymax * 5),
+    ].join(',');
+    (element as any).lastQueryKey = `${tilesKey}|${boundsKey}|1000|||`;
+    // Pan +0.02° across -89° boundary so cullWindow changes (-90 -> -88) while tilesKey and boundsKey stay identical
+    view.center = { longitude: -88.99, latitude: 40.0 };
+    const workerSpy = vi.fn();
+    (element as any).worker = { postMessage: workerSpy };
+    const beforeQueryBypassMesh = (element as any).currentAirspaces[0].meshData;
+    await (element as any).refreshView();
+    expect(workerSpy).not.toHaveBeenCalled();
+    expect((element as any).currentAirspaces[0].meshData).not.toBe(beforeQueryBypassMesh);
   });
 
   it('findMatching3dItem matches unmerged items by id and merged items (>= MERGED_AIRSPACE_ID_MIN) by bounds, category, and containment', () => {

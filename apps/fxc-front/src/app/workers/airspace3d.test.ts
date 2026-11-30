@@ -52,78 +52,7 @@ describe('airspace3d-processor', () => {
       expect(res2.id).toBe(2);
     });
 
-    it('emits progressive refinement stages via onProgress callback', async () => {
-      const gndFeature = {
-        id: 101,
-        baseAirspace: {
-          name: 'TEST PROGRESSIVE CTR',
-          country: 'FR',
-          floorM: 300,
-          floorLabel: '300m AGL',
-          floorRefGnd: true,
-          topM: 1500,
-          topLabel: '1500m AGL',
-          topRefGnd: true,
-          type: Type.CTR,
-          icaoClass: Class.D,
-          activity: 0,
-        },
-        polygon: makeTestPolygon(
-          [
-            [5.8, 45.1],
-            [6.2, 45.1],
-            [6.2, 45.5],
-            [5.8, 45.5],
-            [5.8, 45.1],
-          ],
-          { xmin: 5.8, ymin: 45.1, xmax: 6.2, ymax: 45.5 },
-        ),
-        extent: { xmin: 5.8, ymin: 45.1, xmax: 6.2, ymax: 45.5 },
-      };
-
-      (processor as any).fetchDecodedTile = vi.fn().mockResolvedValue([gndFeature]);
-
-      const progressStages: any[] = [];
-      const req = {
-        id: 10,
-        tiles: [{ x: 33, y: 22, z: 6 }],
-        bounds: { xmin: 5, ymin: 45, xmax: 7, ymax: 46 },
-        maxAltitude: 3000,
-        showClasses: [Class.D],
-        showTypes: [Type.CTR],
-        dateMs: Date.now(),
-        tileServer: 'cloud' as const,
-      };
-
-      const finalRes = await processor.process(req, (p) => {
-        progressStages.push({
-          id: p.id,
-          isFinal: p.isFinal,
-          isDelta: p.isDelta,
-          itemCount: p.items.length,
-          triangleCount: p.items[0]?.footprint?.terrainCap?.faces.length
-            ? p.items[0].footprint.terrainCap.faces.length / 3
-            : 0,
-        });
-      });
-
-      expect(progressStages).toHaveLength(2);
-      expect(progressStages[0]).toMatchObject({
-        id: 10,
-        isFinal: false,
-        itemCount: 1,
-      });
-      expect(progressStages[1]).toMatchObject({
-        id: 10,
-        isDelta: true,
-        itemCount: 1,
-      });
-
-      expect(progressStages[1].triangleCount).toBeGreaterThan(progressStages[0].triangleCount);
-      expect(finalRes.isDelta).toBe(true);
-    });
-
-    it('emits all items on LOD 0, but sends only refined deltas on LOD 1 when mixed MSL and GND airspaces exist', async () => {
+    it('emits all items on LOD 0 and sends only refined higher-density deltas on LOD 1 for topRefGnd airspaces', async () => {
       const gndFeature = {
         id: 101,
         baseAirspace: {
@@ -199,133 +128,91 @@ describe('airspace3d-processor', () => {
           id: p.id,
           isFinal: p.isFinal,
           isDelta: p.isDelta,
-          itemCount: p.items.length,
           itemIds: p.items.map((i) => i.airspace.id),
+          gndFaces: p.items[0]?.footprint?.terrainCap?.faces.length ?? 0,
         });
       });
 
       expect(progressStages).toHaveLength(2);
-      // LOD 0: initial render has BOTH airspaces (coarse GND + MSL)
-      expect(progressStages[0]).toMatchObject({
-        id: 12,
-        isFinal: false,
-        itemCount: 2,
-        itemIds: [101, 102],
-      });
-      // LOD 1: delta refinement contains ONLY the ground-referenced airspace (item 101)
-      expect(progressStages[1]).toMatchObject({
-        id: 12,
-        isDelta: true,
-        itemCount: 1,
-        itemIds: [101],
-      });
+      expect(progressStages[0]).toMatchObject({ id: 12, isFinal: false, itemIds: [101, 102] });
+      expect(progressStages[1]).toMatchObject({ id: 12, isDelta: true, itemIds: [101] });
+      expect(progressStages[1].gndFaces).toBeGreaterThan(progressStages[0].gndFaces);
       expect(finalRes.isDelta).toBe(true);
-      expect(finalRes.items).toHaveLength(1);
-      expect(finalRes.items[0].airspace.id).toBe(101);
+      expect(finalRes.items.map((i) => i.airspace.id)).toEqual([101]);
     });
 
-    it('emits single final response without LOD 0 pass for elevated AGL floor airspaces under MSL ceilings', async () => {
-      const floorOnlyFeature = {
-        id: 103,
-        baseAirspace: {
-          name: 'CLASS E5 700FT AGL',
-          country: 'US',
-          floorM: 213,
-          floorLabel: '700ft AGL',
-          floorRefGnd: true,
-          topM: 18288,
-          topLabel: 'FL 600',
-          topRefGnd: false,
-          type: Type.CTA,
-          icaoClass: Class.E,
-          activity: 0,
+    it('emits single final response without LOD 0 pass when no airspace has an AGL ceiling (topRefGnd)', async () => {
+      const poly = makeTestPolygon(
+        [
+          [-88.2, 37.8],
+          [-87.8, 37.8],
+          [-87.8, 38.2],
+          [-88.2, 38.2],
+          [-88.2, 37.8],
+        ],
+        { xmin: -88.2, ymin: 37.8, xmax: -87.8, ymax: 38.2 },
+      );
+      const features = [
+        {
+          id: 102,
+          baseAirspace: {
+            name: 'TEST MSL CTR',
+            country: 'US',
+            floorM: 500,
+            floorLabel: '500m MSL',
+            floorRefGnd: false,
+            topM: 2000,
+            topLabel: '2000m MSL',
+            topRefGnd: false,
+            type: Type.CTR,
+            icaoClass: Class.D,
+            activity: 0,
+          },
+          polygon: poly,
+          extent: poly.extent,
         },
-        polygon: makeTestPolygon(
-          [
-            [-88.2, 37.8],
-            [-87.8, 37.8],
-            [-87.8, 38.2],
-            [-88.2, 38.2],
-            [-88.2, 37.8],
-          ],
-          { xmin: -88.2, ymin: 37.8, xmax: -87.8, ymax: 38.2 },
-        ),
-        extent: { xmin: -88.2, ymin: 37.8, xmax: -87.8, ymax: 38.2 },
-      };
+        {
+          id: 103,
+          baseAirspace: {
+            name: 'CLASS E5 700FT AGL',
+            country: 'US',
+            floorM: 213,
+            floorLabel: '700ft AGL',
+            floorRefGnd: true,
+            topM: 18288,
+            topLabel: 'FL 600',
+            topRefGnd: false,
+            type: Type.CTA,
+            icaoClass: Class.E,
+            activity: 0,
+          },
+          polygon: poly,
+          extent: poly.extent,
+        },
+      ];
 
-      (processor as any).fetchDecodedTile = vi.fn().mockResolvedValue([floorOnlyFeature]);
+      (processor as any).fetchDecodedTile = vi.fn().mockResolvedValue(features);
 
       const progressStages: any[] = [];
-      const req = {
-        id: 13,
-        tiles: [{ x: 16, y: 24, z: 6 }],
-        bounds: { xmin: -89, ymin: 37, xmax: -87, ymax: 39 },
-        maxAltitude: 3000,
-        showClasses: [Class.E],
-        showTypes: [Type.CTA],
-        dateMs: Date.now(),
-        tileServer: 'cloud' as const,
-      };
-
-      const res = await processor.process(req, (p) => progressStages.push(p));
+      const res = await processor.process(
+        {
+          id: 13,
+          tiles: [{ x: 16, y: 24, z: 6 }],
+          bounds: { xmin: -89, ymin: 37, xmax: -87, ymax: 39 },
+          maxAltitude: 3000,
+          showClasses: [Class.D, Class.E],
+          showTypes: [Type.CTR, Type.CTA],
+          dateMs: Date.now(),
+          tileServer: 'cloud' as const,
+        },
+        (p) => progressStages.push(p),
+      );
 
       expect(progressStages).toHaveLength(1);
       expect(progressStages[0].isFinal).toBeUndefined();
       expect(progressStages[0].isDelta).toBeUndefined();
-      expect(res.items).toHaveLength(1);
-      expect(res.items[0].footprint.lod).toBe(1);
-    });
-
-    it('emits single final response when all airspaces are flat MSL', async () => {
-      const mslFeature = {
-        id: 102,
-        baseAirspace: {
-          name: 'TEST MSL CTR',
-          country: 'FR',
-          floorM: 500,
-          floorLabel: '500m MSL',
-          floorRefGnd: false,
-          topM: 2000,
-          topLabel: '2000m MSL',
-          topRefGnd: false,
-          type: Type.CTR,
-          icaoClass: Class.D,
-          activity: 0,
-        },
-        polygon: makeTestPolygon(
-          [
-            [5.8, 45.1],
-            [6.0, 45.1],
-            [6.0, 45.3],
-            [5.8, 45.3],
-            [5.8, 45.1],
-          ],
-          { xmin: 5.8, ymin: 45.1, xmax: 6.0, ymax: 45.3 },
-        ),
-        extent: { xmin: 5.8, ymin: 45.1, xmax: 6.0, ymax: 45.3 },
-      };
-
-      (processor as any).fetchDecodedTile = vi.fn().mockResolvedValue([mslFeature]);
-
-      const progressStages: any[] = [];
-      const req = {
-        id: 11,
-        tiles: [{ x: 33, y: 22, z: 6 }],
-        bounds: { xmin: 5, ymin: 45, xmax: 7, ymax: 46 },
-        maxAltitude: 3000,
-        showClasses: [Class.D],
-        showTypes: [Type.CTR],
-        dateMs: Date.now(),
-        tileServer: 'cloud' as const,
-      };
-
-      await processor.process(req, (p) => {
-        progressStages.push(p);
-      });
-
-      expect(progressStages).toHaveLength(1);
-      expect(progressStages[0].isFinal ?? true).toBe(true);
-      expect(progressStages[0].isDelta).toBeUndefined();
+      expect(res.items.map((i) => i.airspace.id)).toEqual([102, 103]);
+      expect(res.items.every((i) => i.footprint.lod === 1)).toBe(true);
     });
 
     it('deduplicates features across multiple Zoom 6 tiles by feature id without union', async () => {

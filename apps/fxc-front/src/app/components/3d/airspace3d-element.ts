@@ -42,6 +42,7 @@ import {
   destroyLayer,
   findMatching3dItem,
   openAirspacePopup,
+  sortClickedAirspaces,
   syncCategoryGraphic,
 } from '../../logic/airspace3d-graphics';
 import {
@@ -83,15 +84,7 @@ const ALL_CATEGORIES = [
   AirspaceColorCategory.Other,
 ];
 
-function getFloorM(asp: AirspaceTyped, gndAltM: number): number {
-  return asp.floorM + (asp.floorRefGnd ? gndAltM : 0);
-}
-
-function verticalDistanceM(asp: AirspaceTyped, clickAltM: number, gndAltM: number): number {
-  const floor = getFloorM(asp, gndAltM);
-  const top = asp.topM + (asp.topRefGnd ? gndAltM : 0);
-  return Math.max(0, floor - clickAltM, clickAltM - top);
-}
+const FILTER_PROPS = ['map', 'view', 'enabled', 'showAirspace', 'maxAltitude', 'showClasses', 'showTypes', 'hasTrack'];
 
 /**
  * Lit component managing 3D extruded airspace volumes in an ArcGIS SceneView when zoomed in >= {@link MIN_3D_ZOOM}.
@@ -132,12 +125,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
   private highlightGraphic?: Graphic;
   private highlightedAirspaceId?: number;
   private highlightedMeshData?: AirspaceMeshData;
-  private categoryBuckets = new Map<AirspaceColorCategory, { parts: AirspaceMeshData[]; sigHash: number }>([
-    [AirspaceColorCategory.Prohibited, { parts: [], sigHash: 0 }],
-    [AirspaceColorCategory.Restricted, { parts: [], sigHash: 0 }],
-    [AirspaceColorCategory.Danger, { parts: [], sigHash: 0 }],
-    [AirspaceColorCategory.Other, { parts: [], sigHash: 0 }],
-  ]);
+  private categoryBuckets = new Map(ALL_CATEGORIES.map((c) => [c, { parts: [] as AirspaceMeshData[], sigHash: 0 }]));
   private meshCache = new AirspaceMeshCache();
   private currentAirspaces: CachedAirspaceItem[] = [];
   private lastQueryKey?: string;
@@ -179,15 +167,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       return false;
     }
 
-    const filterOrMapChanged =
-      changedProps.has('map') ||
-      changedProps.has('view') ||
-      changedProps.has('enabled') ||
-      changedProps.has('showAirspace') ||
-      changedProps.has('maxAltitude') ||
-      changedProps.has('showClasses') ||
-      changedProps.has('showTypes') ||
-      changedProps.has('hasTrack');
+    const filterOrMapChanged = FILTER_PROPS.some((k) => changedProps.has(k));
 
     const multiplierChanged = changedProps.has('multiplier');
     if (multiplierChanged) {
@@ -201,6 +181,9 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       this.lastQueryKey = undefined;
       this.scheduleRefresh(true);
     } else if (multiplierChanged || changedProps.has('sampler')) {
+      if (changedProps.has('sampler')) {
+        this.terrainRevision++;
+      }
       if (this.currentAirspaces.length > 0) {
         this.rebuildMeshes(!multiplierChanged);
       } else {
@@ -351,20 +334,10 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     if (airspaces.size > 0 && popupPoint) {
       const list = Array.from(airspaces.values());
       const matches = new Map(list.map((asp) => [asp.id, findMatching3dItem(this.currentAirspaces, asp, popupPoint)]));
-      const area = (id: number) => {
-        const ext = matches.get(id)?.polygon.extent;
-        return ext ? (ext.xmax - ext.xmin) * (ext.ymax - ext.ymin) : Infinity;
-      };
       const hasZ = Number.isFinite(popupPoint.z);
       const clickAltM = popupPoint.z! / (this.multiplier || 1);
       const gndAltM = hasZ ? createGroundSampler(this.sampler)(popupPoint.lon, popupPoint.lat) : 0;
-      list.sort(
-        (a, b) =>
-          (hasZ
-            ? verticalDistanceM(a, clickAltM, gndAltM) - verticalDistanceM(b, clickAltM, gndAltM) ||
-              getFloorM(a, gndAltM) - getFloorM(b, gndAltM)
-            : 0) || area(a.id) - area(b.id),
-      );
+      sortClickedAirspaces(list, matches, hasZ, clickAltM, gndAltM);
       const hitItem = matches.get(list[0].id);
       if (hitItem) {
         this.highlightAirspace(hitItem);
@@ -378,6 +351,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
   private setupSamplerWatcher(): void {
     this.samplerHandle?.remove();
     this.samplerHandle = this.sampler?.on('changed', () => {
+      this.terrainRevision++;
       if (!this.showAirspace || !this.currentAirspaces.some((a) => a.airspace.floorRefGnd || a.airspace.topRefGnd)) {
         return;
       }
@@ -498,32 +472,33 @@ export class Airspace3dElement extends connect(store)(LitElement) {
   }
 
   private getWorker(): Worker | undefined {
-    if (typeof Worker !== 'undefined') {
-      if (!this.worker) {
-        this.worker = new Airspace3dWorker();
-        this.worker.onmessage = (event: MessageEvent<AirspaceWorkerResponse>) => {
-          const res = event.data;
-          this.applyWorkerResponse(res);
-          const resolver = this.pendingWorkerResolvers.get(res.id);
-          if (resolver && (res.isFinal ?? true)) {
-            this.pendingWorkerResolvers.delete(res.id);
-            resolver(res);
-          }
-        };
-        this.worker.onerror = (err) => {
-          console.error('Airspace3d Worker error:', err);
-          this.lastQueryKey = undefined;
-          this.resolvePendingWorkers();
-          this.worker?.terminate();
-          this.worker = undefined;
-        };
-      }
-      return this.worker;
+    if (typeof Worker === 'undefined') {
+      return undefined;
     }
-    return undefined;
+    if (!this.worker) {
+      this.worker = new Airspace3dWorker();
+      this.worker.onmessage = (event: MessageEvent<AirspaceWorkerResponse>) => {
+        const res = event.data;
+        this.applyWorkerResponse(res);
+        const resolver = this.pendingWorkerResolvers.get(res.id);
+        if (resolver && (res.isFinal ?? true)) {
+          this.pendingWorkerResolvers.delete(res.id);
+          resolver(res);
+        }
+      };
+      this.worker.onerror = (err) => {
+        console.error('Airspace3d Worker error:', err);
+        this.lastQueryKey = undefined;
+        this.resolvePendingWorkers();
+        this.worker?.terminate();
+        this.worker = undefined;
+      };
+    }
+    return this.worker;
   }
 
   private cachedCullWindow?: { cullKey: number; cullBounds: Bounds2D };
+  private terrainRevision = 0;
 
   private hydrateFromCache(item: CachedAirspaceItem): void {
     const cullKey = this.getCullWindow(item.polygon.extent)?.cullKey;
@@ -590,6 +565,9 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     const dateKey = this.hasTrack ? date.toISOString().slice(0, 10) : '';
     const queryKey = `${tilesKey}|${boundsKey}|${this.maxAltitude}|${this.showClasses.join(',')}|${this.showTypes.join(',')}|${dateKey}`;
     if (queryKey === this.lastQueryKey && this.graphicsLayer) {
+      if (this.currentAirspaces.some((i) => this.getCullWindow(i.polygon.extent)?.cullKey !== i.cullKey)) {
+        this.rebuildMeshes(false);
+      }
       return;
     }
 
@@ -717,7 +695,11 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       const cullWindow = this.getCullWindow(item.polygon.extent);
       const cullKey = cullWindow?.cullKey;
       const cullBounds = cullWindow?.cullBounds;
-      const sig = isGroundRef ? computeGroundSignature(item.polygon, sampleGroundZ, cullBounds) : undefined;
+      const sig = isGroundRef
+        ? cullKey != null
+          ? this.terrainRevision
+          : computeGroundSignature(item.polygon, sampleGroundZ)
+        : undefined;
       const targetLod = item.footprint.lod ?? 1;
       if (
         item.meshData != null &&
@@ -798,7 +780,8 @@ export class Airspace3dElement extends connect(store)(LitElement) {
 
     for (const category of categoriesToUpdate) {
       const bucket = this.categoryBuckets.get(category);
-      const nextSig = bucket && bucket.parts.length > 0 ? bucket.sigHash >>> 0 : 0;
+      const parts = bucket && bucket.parts.length > 0 ? bucket.parts : null;
+      const nextSig = parts ? bucket!.sigHash >>> 0 : 0;
       const prevGraphic = this.categoryGraphics.get(category);
       const prevLineGraphic = this.categoryLineGraphics.get(category);
       if (
@@ -808,7 +791,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         continue;
       }
 
-      const mergedMesh = bucket && bucket.parts.length > 0 ? mergeMeshData(bucket.parts) : null;
+      const mergedMesh = parts ? mergeMeshData(parts) : null;
       syncCategoryGraphic(
         this.categoryGraphics,
         category,
@@ -820,7 +803,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         toRemove,
       );
 
-      const contourPaths = bucket && bucket.parts.length > 0 ? mergeContourPaths(bucket.parts) : [];
+      const contourPaths = parts ? mergeContourPaths(parts) : [];
       const polyline =
         contourPaths.length > 0
           ? new Polyline({ paths: contourPaths, hasZ: true, spatialReference: { wkid: 4326 } })

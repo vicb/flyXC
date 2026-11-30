@@ -6,6 +6,7 @@ import {
   type AirspaceFootprint,
   type AirspacePolygonLike,
   buildAirspaceFootprint,
+  buildBoundarySegmentSet,
   type BuildFootprintOptions,
   computeMinimumAglClearanceM,
   computeTargetGridM,
@@ -15,7 +16,13 @@ import {
 } from './airspace3d-footprint';
 
 export type { AirspaceFootprint, AirspacePolygonLike, BuildFootprintOptions, FlatRings, Triangulated2D };
-export { buildAirspaceFootprint, computeMinimumAglClearanceM, computeTargetGridM, triangulateCapWithGrid2D };
+export {
+  buildAirspaceFootprint,
+  buildBoundarySegmentSet,
+  computeMinimumAglClearanceM,
+  computeTargetGridM,
+  triangulateCapWithGrid2D,
+};
 
 const GND_BASE_SINK_M = 250;
 
@@ -42,15 +49,11 @@ const sharedMeshMaterial = {
 };
 
 /**
- * Computes a fast ground-elevation checksum at representative points of a polygon (or `bounds`
- * when window-culling continental polygons) so terrain updates that do not affect it are skipped.
+ * Computes a fast ground-elevation checksum at representative points of a polygon so
+ * terrain updates that do not meaningfully affect this airspace can be skipped.
  */
-export function computeGroundSignature(
-  polygon: AirspacePolygonLike,
-  sampleGroundZ: GroundSampler,
-  bounds?: Bounds2D,
-): number {
-  const extent = bounds ?? polygon.extent;
+export function computeGroundSignature(polygon: AirspacePolygonLike, sampleGroundZ: GroundSampler): number {
+  const extent = polygon.extent;
   if (!extent) {
     return 0;
   }
@@ -61,7 +64,7 @@ export function computeGroundSignature(
   sum += Math.round(sampleGroundZ(extent.xmax, extent.ymax) / 2) * weight++;
   sum += Math.round(sampleGroundZ(extent.xmin, extent.ymax) / 2) * weight++;
 
-  if (!bounds && polygon.ends.length > 0) {
+  if (polygon.ends.length > 0) {
     const end0 = polygon.ends[0];
     const numPoints = end0 >> 1;
     if (numPoints > 0) {
@@ -76,37 +79,6 @@ export function computeGroundSignature(
 
 const RIDGE_REFINE_MAX_PASSES = 3;
 const RIDGE_REFINE_MIN_EDGE_M2 = 180 * 180;
-
-/**
- * Builds a fast lookup set of packed edge keys for perimeter wall edges in flat rings.
- * Constructed on-demand during terrain ridge refinement to prevent subdividing boundary edges
- * without having to store or serialize Set<number> in footprints or across postMessage.
- */
-export function buildBoundarySegmentSet(wallRings: FlatRings, vertRemap?: Int32Array): Set<number> {
-  const { coords: wallCoords, ends } = wallRings;
-  const numRings = ends.length;
-  const boundarySegments = new Set<number>();
-  let baseIdx = 0;
-  let start = 0;
-  for (let r = 0; r < numRings; r++) {
-    const end = ends[r];
-    let count = (end - start) >> 1;
-    if (count > 1 && wallCoords[start] === wallCoords[end - 2] && wallCoords[start + 1] === wallCoords[end - 1]) {
-      count--;
-    }
-    for (let i = 0; i < count; i++) {
-      const next = (i + 1) % count;
-      const a = vertRemap ? vertRemap[baseIdx + i] : baseIdx + i;
-      const b = vertRemap ? vertRemap[baseIdx + next] : baseIdx + next;
-      if (a >= 0 && b >= 0) {
-        boundarySegments.add(packEdgeKey(a, b));
-      }
-    }
-    baseIdx += count;
-    start = end;
-  }
-  return boundarySegments;
-}
 
 /**
  * Refines a terrain-cap triangulation via conforming (Red-Green) active-set subdivision
@@ -454,12 +426,7 @@ export function extrudeAirspaceFootprint(
   }
 
   let flatTri = culledBaseTerrainTri ?? footprint.flatCap;
-  if (
-    !culledBaseTerrainTri &&
-    cullBounds &&
-    flatTri &&
-    (!airspace.topRefGnd || (needFloorCap && !airspace.floorRefGnd))
-  ) {
+  if (!culledBaseTerrainTri && cullBounds && flatTri) {
     flatTri = filterTriangulationToBounds(flatTri, cullBounds).tri;
   }
 
@@ -596,11 +563,7 @@ export function mergeContourPaths(parts: AirspaceMeshData[]): number[][][] {
   const merged: number[][][] = [];
   for (const part of parts) {
     if (part.contourPaths) {
-      for (const path of part.contourPaths) {
-        if (path.length >= 2) {
-          merged.push(path);
-        }
-      }
+      merged.push(...part.contourPaths);
     }
   }
   return merged;

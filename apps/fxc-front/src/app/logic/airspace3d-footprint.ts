@@ -15,7 +15,10 @@ import { classifyRingsFlat } from 'mapbox-vector-tile';
 export type { FlatRings };
 
 const MIN_DENSIFY_STEP_M = 1000;
+const MAX_DENSIFY_STEP_M = 10_000;
+const WIDE_FLAT_GRID_M = 15_000;
 const TARGET_DENSIFY_SEGMENTS = 48;
+const SEG_Y_BUCKETS = 64;
 
 /**
  * Lightweight 2D polygon shape compatible with flat vector tile geometry.
@@ -66,6 +69,48 @@ function estimateExtentMeters(extent: Bounds2D): { widthM: number; heightM: numb
 
 export function packEdgeKey(a: number, b: number): number {
   return a < b ? a * 10_000_000 + b : b * 10_000_000 + a;
+}
+
+function forEachRingVertex(
+  { coords, ends }: FlatRings,
+  fn: (idx: number, nextIdx: number, lon: number, lat: number, nextLon: number, nextLat: number) => void,
+): void {
+  for (let r = 0, start = 0, baseIdx = 0; r < ends.length; r++) {
+    const end = ends[r];
+    let count = (end - start) >> 1;
+    if (count > 1 && coords[start] === coords[end - 2] && coords[start + 1] === coords[end - 1]) {
+      count--;
+    }
+    for (let i = 0; i < count; i++) {
+      const next = (i + 1) % count;
+      fn(
+        baseIdx + i,
+        baseIdx + next,
+        coords[start + i * 2],
+        coords[start + i * 2 + 1],
+        coords[start + next * 2],
+        coords[start + next * 2 + 1],
+      );
+    }
+    baseIdx += count;
+    start = end;
+  }
+}
+
+/**
+ * Builds a fast lookup set of packed edge keys for perimeter wall edges in flat rings.
+ * Constructed on-demand during terrain ridge refinement so boundary edges stay flush with vertical walls.
+ */
+export function buildBoundarySegmentSet(wallRings: FlatRings, vertRemap?: Int32Array): Set<number> {
+  const boundarySegments = new Set<number>();
+  forEachRingVertex(wallRings, (i, next) => {
+    const a = vertRemap ? vertRemap[i] : i;
+    const b = vertRemap ? vertRemap[next] : next;
+    if (a >= 0 && b >= 0) {
+      boundarySegments.add(packEdgeKey(a, b));
+    }
+  });
+  return boundarySegments;
 }
 
 function triangulateSinglePolygon2D(
@@ -120,14 +165,11 @@ function triangulateFlatRings2D(wallRings: FlatRings, polygonEnds?: ArrayLike<nu
 }
 
 /**
- * Triangulates a polygon cap by injecting a regular 2D grid of interior Steiner points and
- * computing a conformal Delaunay triangulation.
+ * Triangulates a polygon cap by injecting a regular interior Steiner grid and filtering a 2D Delaunay
+ * triangulation against polygon containment and Y-bucketed boundary-segment crossings.
  *
- * Standard polygon triangulation (e.g. earcut without Steiner points) creates long, skinny
- * radial triangles spanning from the polygon center to perimeter vertices. When draped over
- * mountainous terrain, these needle-like triangles produce severe visual clipping and sagging
- * artifacts. Injecting a regular interior Steiner grid produces uniform, well-conditioned
- * triangles that smoothly drape across complex 3D topography.
+ * Avoids long earcut chords that clip terrain ridges on ground-referenced caps or sag into the curved
+ * globe / span outside regional culling windows on wide (> 2°) flat caps, while preserving holes and corridors.
  */
 export function triangulateCapWithGrid2D(wallRings: FlatRings, extent: Bounds2D, targetGridM = 2000): Triangulated2D {
   const { coords: wallCoords, ends } = wallRings;
@@ -139,9 +181,6 @@ export function triangulateCapWithGrid2D(wallRings: FlatRings, extent: Bounds2D,
   const polygonEnds =
     numRings === 1 ? [1] : classifyRingsFlat(wallCoords as unknown as number[], ends as unknown as number[]);
   const isInsidePolygons = (lon: number, lat: number): boolean => {
-    if (polygonEnds.length === 1) {
-      return pointInFlatPolygon(lon, lat, wallCoords, ends);
-    }
     let ringStart = 0;
     for (let p = 0; p < polygonEnds.length; p++) {
       const polyEnd = polygonEnds[p];
@@ -168,42 +207,34 @@ export function triangulateCapWithGrid2D(wallRings: FlatRings, extent: Bounds2D,
   const stepLon = effectiveGridM / (METERS_PER_DEG_LAT * cosLat);
 
   const allCoords: number[] = [];
-  // Pre-flatten boundary segments in projected coordinates to avoid redundant multiplications inside candidate loops
   const projSegmentsBuf = new Float64Array(wallCoords.length * 2);
-  // Use numeric keys (a * 10_000_000 + b) instead of strings to eliminate memory allocations and GC churn
   const edgeCache = new Map<number, boolean>();
-  let baseIdx = 0;
   let segIdx = 0;
-  let start = 0;
-  for (let r = 0; r < numRings; r++) {
-    const end = ends[r];
-    let count = (end - start) >> 1;
-    if (count > 1 && wallCoords[start] === wallCoords[end - 2] && wallCoords[start + 1] === wallCoords[end - 1]) {
-      count--;
-    }
-    for (let i = 0; i < count; i++) {
-      const lon = wallCoords[start + i * 2];
-      const lat = wallCoords[start + i * 2 + 1];
-      allCoords.push(lon, lat);
-      const next = (i + 1) % count;
-      const nLon = wallCoords[start + next * 2];
-      const nLat = wallCoords[start + next * 2 + 1];
-      projSegmentsBuf[segIdx] = lon * cosLat;
-      projSegmentsBuf[segIdx + 1] = lat;
-      projSegmentsBuf[segIdx + 2] = nLon * cosLat;
-      projSegmentsBuf[segIdx + 3] = nLat;
-      segIdx += 4;
-      edgeCache.set(packEdgeKey(baseIdx + i, baseIdx + next), true);
-    }
-    baseIdx += count;
-    start = end;
-  }
+  forEachRingVertex(wallRings, (i, next, lon, lat, nLon, nLat) => {
+    allCoords.push(lon, lat);
+    projSegmentsBuf[segIdx] = lon * cosLat;
+    projSegmentsBuf[segIdx + 1] = lat;
+    projSegmentsBuf[segIdx + 2] = nLon * cosLat;
+    projSegmentsBuf[segIdx + 3] = nLat;
+    segIdx += 4;
+    edgeCache.set(packEdgeKey(i, next), true);
+  });
 
   if (allCoords.length < 6) {
     return { xy: new Float64Array(0), faces: new Uint32Array(0) };
   }
 
   const projSegments = projSegmentsBuf.subarray(0, segIdx);
+  const bucketScale = SEG_Y_BUCKETS / Math.max(1e-9, extent.ymax - extent.ymin);
+  const yBucket = (y: number) => clamp(Math.floor((y - extent.ymin) * bucketScale), 0, SEG_Y_BUCKETS - 1);
+  const segBuckets: number[][] = Array.from({ length: SEG_Y_BUCKETS }, () => []);
+  for (let s = 0; s < projSegments.length; s += 4) {
+    const y1 = projSegments[s + 1];
+    const y2 = projSegments[s + 3];
+    for (let b = yBucket(Math.min(y1, y2)), b1 = yBucket(Math.max(y1, y2)); b <= b1; b++) {
+      segBuckets[b].push(s);
+    }
+  }
 
   const minDistDeg = (effectiveGridM * 0.25) / METERS_PER_DEG_LAT;
   const minDistDeg2 = minDistDeg * minDistDeg;
@@ -214,17 +245,23 @@ export function triangulateCapWithGrid2D(wallRings: FlatRings, extent: Bounds2D,
       if (isInsidePolygons(lon, lat)) {
         let tooClose = false;
         const plon = lon * cosLat;
-        const latMin = lat - minDistDeg;
-        const latMax = lat + minDistDeg;
-        for (let s = 0; s < projSegments.length; s += 4) {
-          const y1 = projSegments[s + 1];
-          const y2 = projSegments[s + 3];
-          if ((y1 < latMin && y2 < latMin) || (y1 > latMax && y2 > latMax)) {
-            continue;
-          }
-          if (pointToSegmentSquared2D(plon, lat, projSegments[s], y1, projSegments[s + 2], y2) < minDistDeg2) {
-            tooClose = true;
-            break;
+        for (let b = yBucket(lat - minDistDeg), b1 = yBucket(lat + minDistDeg); b <= b1 && !tooClose; b++) {
+          const bucket = segBuckets[b];
+          for (let k = 0; k < bucket.length; k++) {
+            const s = bucket[k];
+            if (
+              pointToSegmentSquared2D(
+                plon,
+                lat,
+                projSegments[s],
+                projSegments[s + 1],
+                projSegments[s + 2],
+                projSegments[s + 3],
+              ) < minDistDeg2
+            ) {
+              tooClose = true;
+              break;
+            }
           }
         }
         if (!tooClose) {
@@ -241,6 +278,51 @@ export function triangulateCapWithGrid2D(wallRings: FlatRings, extent: Bounds2D,
     projected[i + 1] = xy[i + 1];
   }
 
+  const crossesBoundarySegment = (x1: number, y1: number, x2: number, y2: number): boolean => {
+    const minX = Math.min(x1, x2);
+    const maxX = Math.max(x1, x2);
+    const minY = Math.min(y1, y2);
+    const maxY = Math.max(y1, y2);
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    for (let b = yBucket(minY), b1 = yBucket(maxY); b <= b1; b++) {
+      const bucket = segBuckets[b];
+      for (let k = 0; k < bucket.length; k++) {
+        const s = bucket[k];
+        const sx0 = projSegments[s];
+        const sy0 = projSegments[s + 1];
+        const sx1 = projSegments[s + 2];
+        const sy1 = projSegments[s + 3];
+        if (
+          Math.max(sx0, sx1) < minX ||
+          Math.min(sx0, sx1) > maxX ||
+          Math.max(sy0, sy1) < minY ||
+          Math.min(sy0, sy1) > maxY ||
+          (sx0 === x1 && sy0 === y1) ||
+          (sx0 === x2 && sy0 === y2) ||
+          (sx1 === x1 && sy1 === y1) ||
+          (sx1 === x2 && sy1 === y2)
+        ) {
+          continue;
+        }
+        const d1 = dx * (sy0 - y1) - dy * (sx0 - x1);
+        const d2 = dx * (sy1 - y1) - dy * (sx1 - x1);
+        if ((d1 > 0 && d2 > 0) || (d1 < 0 && d2 < 0)) {
+          continue;
+        }
+        const sdx = sx1 - sx0;
+        const sdy = sy1 - sy0;
+        const d3 = sdx * (y1 - sy0) - sdy * (x1 - sx0);
+        const d4 = sdx * (y2 - sy0) - sdy * (x2 - sx0);
+        if ((d3 > 0 && d4 > 0) || (d3 < 0 && d4 < 0)) {
+          continue;
+        }
+        return true;
+      }
+    }
+    return false;
+  };
+
   const delaunay = new Delaunay(projected);
   const tris = delaunay.triangles;
   const facesBuf = new Uint32Array(tris.length);
@@ -254,7 +336,9 @@ export function triangulateCapWithGrid2D(wallRings: FlatRings, extent: Bounds2D,
     }
     const idx1 = i1 * 2;
     const idx2 = i2 * 2;
-    const valid = isInsidePolygons((xy[idx1] + xy[idx2]) * 0.5, (xy[idx1 + 1] + xy[idx2 + 1]) * 0.5);
+    const valid =
+      !crossesBoundarySegment(projected[idx1], projected[idx1 + 1], projected[idx2], projected[idx2 + 1]) &&
+      isInsidePolygons((xy[idx1] + xy[idx2]) * 0.5, (xy[idx1 + 1] + xy[idx2 + 1]) * 0.5);
     edgeCache.set(key, valid);
     return valid;
   };
@@ -341,16 +425,17 @@ export function buildAirspaceFootprint(
   }
 
   const targetGridM = options?.maxEdgeM ?? computeTargetGridM(airspace, options?.coarse);
-
+  const isWide = polygon.extent.xmax - polygon.extent.xmin > 2 || polygon.extent.ymax - polygon.extent.ymin > 2;
   const hasGroundRef = airspace.floorRefGnd || airspace.topRefGnd;
   const hasAglCeiling = Boolean(airspace.topRefGnd);
   let stepM: number | undefined;
-  if (hasGroundRef) {
+  if (hasGroundRef || isWide) {
     const { widthM, heightM } = estimateExtentMeters(polygon.extent);
     const minStep = hasAglCeiling ? clamp(targetGridM * 0.8, 250, MIN_DENSIFY_STEP_M) : MIN_DENSIFY_STEP_M;
-    stepM = options?.coarse
+    const rawStep = options?.coarse
       ? Math.max(MIN_DENSIFY_STEP_M, Math.hypot(widthM, heightM) / TARGET_DENSIFY_SEGMENTS)
       : Math.max(minStep, Math.hypot(widthM, heightM) / (hasAglCeiling ? 96 : TARGET_DENSIFY_SEGMENTS));
+    stepM = Math.min(MAX_DENSIFY_STEP_M, rawStep);
   }
 
   const wallRings = densifyFlatRings(polygon.coords, polygon.ends, stepM);
@@ -366,13 +451,12 @@ export function buildAirspaceFootprint(
   // Reuse terrainCap (Steiner-gridded) for flat caps on mixed GND/MSL airspaces so large polygons avoid
   // multi-degree earcut chords (globe-curvature sag) and mismatched roof/floor culling under cullBounds.
   const terrainCap = needTerrainCap ? triangulateCapWithGrid2D(wallRings, polygon.extent, targetGridM) : undefined;
-  let flatCap: Triangulated2D | undefined;
-  if (needFlatCap && !terrainCap) {
-    const isWide = polygon.extent.xmax - polygon.extent.xmin > 2 || polygon.extent.ymax - polygon.extent.ymin > 2;
-    flatCap = isWide
-      ? triangulateCapWithGrid2D(wallRings, polygon.extent, targetGridM)
-      : triangulateFlatRings2D(wallRings);
-  }
+  const flatCap =
+    needFlatCap && !terrainCap
+      ? isWide
+        ? triangulateCapWithGrid2D(wallRings, polygon.extent, WIDE_FLAT_GRID_M)
+        : triangulateFlatRings2D(wallRings)
+      : undefined;
   const lod = needTerrainCap && options?.coarse ? 0 : 1;
 
   return { wallRings, flatCap, terrainCap, lod };
