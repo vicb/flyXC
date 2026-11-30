@@ -425,18 +425,20 @@ export function buildAirspaceFootprint(
   }
 
   const targetGridM = options?.maxEdgeM ?? computeTargetGridM(airspace, options?.coarse);
-  const isWide = polygon.extent.xmax - polygon.extent.xmin > 2 || polygon.extent.ymax - polygon.extent.ymin > 2;
+  const { widthM, heightM } = estimateExtentMeters(polygon.extent);
+  const isWide = widthM > WIDE_FLAT_GRID_M || heightM > WIDE_FLAT_GRID_M;
   const hasGroundRef = airspace.floorRefGnd || airspace.topRefGnd;
   const hasAglCeiling = Boolean(airspace.topRefGnd);
   let stepM: number | undefined;
-  if (hasGroundRef || isWide) {
-    const { widthM, heightM } = estimateExtentMeters(polygon.extent);
+  if (hasGroundRef) {
     // Intentional perf trade-off: elevated AGL floors (!hasAglCeiling) keep >= 1 km perimeter steps; interior ridges refine in extrude.
     const minStep = hasAglCeiling ? clamp(targetGridM * 0.8, 250, MIN_DENSIFY_STEP_M) : MIN_DENSIFY_STEP_M;
     const rawStep = options?.coarse
       ? Math.max(MIN_DENSIFY_STEP_M, Math.hypot(widthM, heightM) / TARGET_DENSIFY_SEGMENTS)
       : Math.max(minStep, Math.hypot(widthM, heightM) / (hasAglCeiling ? 96 : TARGET_DENSIFY_SEGMENTS));
     stepM = Math.min(MAX_DENSIFY_STEP_M, rawStep);
+  } else if (isWide) {
+    stepM = MAX_DENSIFY_STEP_M;
   }
 
   const wallRings = densifyFlatRings(polygon.coords, polygon.ends, stepM);

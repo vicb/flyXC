@@ -722,7 +722,7 @@ describe('buildAirspaceMesh', () => {
       expect(Math.max(...getZs(ridgeMesh.positions).filter((z) => z < 10000))).toBeGreaterThan(1000);
     });
 
-    it('reuses terrainCap for mixed GND/MSL airspaces and grids wide MSL airspaces (> 2°) with a coarse 15km grid', () => {
+    it('reuses terrainCap for mixed GND/MSL airspaces and grids wide flat caps (> 15km) to prevent globe-curvature sag', () => {
       const polygon = makeSquarePolygon(0, 40, 3);
       const mixed = makeAirspace({ floorM: 366, floorRefGnd: true, topM: 18288, topRefGnd: false });
       const mixedFp = buildAirspaceFootprint(polygon, mixed)!;
@@ -732,12 +732,22 @@ describe('buildAirspaceMesh', () => {
       const wideMsl = makeAirspace({ floorM: 3000, floorRefGnd: false, topM: 6000, topRefGnd: false });
       const wideMslFp = buildAirspaceFootprint(polygon, wideMsl)!;
       expect(wideMslFp.flatCap).toBeDefined();
-      const wallVerts = wideMslFp.wallRings.coords.length / 2 - 1;
-      const flatInterior = wideMslFp.flatCap!.xy.length / 2 - wallVerts;
-      const terrainInterior = mixedFp.terrainCap!.xy.length / 2 - wallVerts;
+      const mslWallVerts = wideMslFp.wallRings.coords.length / 2 - 1;
+      const flatInterior = wideMslFp.flatCap!.xy.length / 2 - mslWallVerts;
+      const mixedWallVerts = mixedFp.wallRings.coords.length / 2 - 1;
+      const terrainInterior = mixedFp.terrainCap!.xy.length / 2 - mixedWallVerts;
       // Wide MSL polygons get interior Steiner vertices, but >3x fewer than terrain-following caps
       expect(flatInterior).toBeGreaterThan(100);
       expect(flatInterior).toBeLessThan(terrainInterior / 3);
+
+      // Medium-span (~111 km, < 2°) 0m-GND -> MSL CTR/TMA also grids flatCap so roofs do not sag across Earth curvature
+      const mediumPoly = makeSquarePolygon(59, 36, 1);
+      const zeroGndCtr = makeAirspace({ floorM: 0, floorRefGnd: true, topM: 3810, topRefGnd: false });
+      const ctrFp = buildAirspaceFootprint(mediumPoly, zeroGndCtr)!;
+      expect(ctrFp.terrainCap).toBeUndefined();
+      expect(ctrFp.flatCap).toBeDefined();
+      const ctrWallVerts = ctrFp.wallRings.coords.length / 2 - 1;
+      expect(ctrFp.flatCap!.xy.length / 2 - ctrWallVerts).toBeGreaterThan(20);
     });
 
     it('rejects Delaunay edges that cross holes beyond their midpoint and preserves corridor coverage', () => {
