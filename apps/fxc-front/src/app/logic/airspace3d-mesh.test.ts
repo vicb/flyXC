@@ -108,12 +108,12 @@ function assertValidMeshIndices(positions: ArrayLike<number>, faces: ArrayLike<n
 }
 
 describe('buildAirspaceMesh', () => {
-  it('returns null for an empty polygon', async () => {
+  it('returns null for an empty polygon', () => {
     const empty: AirspacePolygonLike = {
       coords: new Float64Array(0),
       ends: new Uint32Array(0),
     };
-    const mesh = await buildAirspaceMesh({
+    const mesh = buildAirspaceMesh({
       polygon: empty,
       airspace: makeAirspace(),
       multiplier: 1,
@@ -122,7 +122,7 @@ describe('buildAirspaceMesh', () => {
     expect(mesh).toBeNull();
   });
 
-  it('builds a flat closed volume for MSL-MSL airspaces and applies multiplier', async () => {
+  it('builds a flat closed volume for MSL-MSL airspaces and applies multiplier', () => {
     const sampleGroundZ = vi.fn(() => 500);
     const polygon = makeSquarePolygon(5.0, 45.0, 0.02);
     const airspace = makeAirspace({
@@ -132,7 +132,7 @@ describe('buildAirspaceMesh', () => {
       topRefGnd: false,
     });
 
-    const mesh = await buildAirspaceMesh({
+    const mesh = buildAirspaceMesh({
       polygon,
       airspace,
       multiplier: 2,
@@ -159,7 +159,7 @@ describe('buildAirspaceMesh', () => {
     expect(zs.filter((z) => z === 2400).length).toBeGreaterThan(4);
   });
 
-  it('sinks 0m GND wall base below terrain, omits bottom cap, and clamps when ground exceeds topM', async () => {
+  it('sinks 0m GND wall base below terrain, omits bottom cap, and clamps when ground exceeds topM', () => {
     const polygon = makeSquarePolygon(6.0, 45.5, 0.04); // ~4.4km square
     const airspace = makeAirspace({
       floorM: 0,
@@ -171,7 +171,7 @@ describe('buildAirspaceMesh', () => {
     // West half terrain is 300m (< 1000m), east half mountain ridge is 1500m (> 1000m).
     const sampleGroundZ = vi.fn((lon: number) => (lon < 6.02 ? 300 : 1500));
 
-    const mesh = await buildAirspaceMesh({
+    const mesh = buildAirspaceMesh({
       polygon,
       airspace,
       multiplier: 1.5,
@@ -205,7 +205,7 @@ describe('buildAirspaceMesh', () => {
     expect(eastZs.some((z) => z < 1400)).toBe(false);
   });
 
-  it('subdivides interior caps to follow terrain for GND (>0m) -> GND airspaces', async () => {
+  it('subdivides interior caps to follow terrain for GND (>0m) -> GND airspaces', () => {
     const polygon = makeSquarePolygon(6.0, 45.0, 0.03); // ~3.3km -> >800m grid cells
     const airspace = makeAirspace({
       floorM: 300,
@@ -217,7 +217,7 @@ describe('buildAirspaceMesh', () => {
     // Linear slope rising with lon and lat.
     const sampleGroundZ = (lon: number, lat: number) => 200 + (lon - 6.0) * 10_000 + (lat - 45.0) * 10_000;
 
-    const mesh = await buildAirspaceMesh({
+    const mesh = buildAirspaceMesh({
       polygon,
       airspace,
       multiplier: 1,
@@ -280,7 +280,7 @@ describe('buildAirspaceMesh', () => {
     expect(getZs(data2!.positions).every((z) => z === 900 || z === 1900)).toBe(true);
   });
 
-  it('subdivides concave and holed GND polygons cleanly with typed arrays and preserves holes', async () => {
+  it('subdivides concave and holed GND polygons cleanly with typed arrays and preserves holes', () => {
     // 6.6km C-shaped polygon with an interior hole.
     const concaveFlat = flattenRings([
       [
@@ -332,7 +332,7 @@ describe('buildAirspaceMesh', () => {
       expect(inConcaveCutout).toBe(false);
     }
 
-    const mesh = await buildAirspaceMesh({
+    const mesh = buildAirspaceMesh({
       polygon: concaveWithHole,
       airspace,
       multiplier: 1,
@@ -543,10 +543,11 @@ describe('buildAirspaceMesh', () => {
       expect(computeTargetGridM(valensole, false)).toBe(458);
       expect(computeTargetGridM(valensole, true)).toBe(2000);
 
-      // Elevated AGL floor with MSL ceiling (e.g. ZRT APT 152m GND -> FL 75): uses floorM 152m -> 400m fine
+      // Elevated AGL floor with MSL ceiling (e.g. Class E5 213m GND -> FL 600): uses standard 2000m / 4800m grid
+      // (adaptive ridge refinement still subdivides dynamically over steep mountain ridges)
       const elevatedFloorOnly = makeAirspace({ floorM: 152, floorRefGnd: true, topM: 2286, topRefGnd: false });
-      expect(computeTargetGridM(elevatedFloorOnly, false)).toBe(400);
-      expect(computeTargetGridM(elevatedFloorOnly, true)).toBe(2000);
+      expect(computeTargetGridM(elevatedFloorOnly, false)).toBe(2000);
+      expect(computeTargetGridM(elevatedFloorOnly, true)).toBe(4800);
     });
 
     it('subdivides terrain-cap triangles over narrow ridges without inflating surrounding valleys', async () => {
@@ -633,6 +634,239 @@ describe('buildAirspaceMesh', () => {
 
       // Verify terrainCap does not retain a boundarySegments Set (saving memory and structured cloning)
       expect((footprint?.terrainCap as any)?.boundarySegments).toBeUndefined();
+    });
+
+    it('extrudeAirspaceFootprint culls caps, walls, and contours to cullBounds without adding cut seams', () => {
+      // Wide 10° × 10° airspace with an inner hole at [5.4..5.6] and an outer perimeter far away at [0..10]
+      const outer = [
+        [0, 40],
+        [10, 40],
+        [10, 50],
+        [0, 50],
+        [0, 40],
+      ];
+      const hole = [
+        [5.4, 45.4],
+        [5.6, 45.4],
+        [5.6, 45.6],
+        [5.4, 45.6],
+        [5.4, 45.4],
+      ];
+      const flat = flattenRings([outer, hole]);
+      const polygon: AirspacePolygonLike = {
+        coords: flat.coords,
+        ends: flat.ends,
+        extent: { xmin: 0, ymin: 40, xmax: 10, ymax: 50 },
+      };
+      const airspace = makeAirspace({
+        floorM: 366,
+        floorRefGnd: true,
+        topM: 18288,
+        topRefGnd: false,
+      });
+
+      const footprint = buildAirspaceFootprint(polygon, airspace)!;
+      expect(footprint).not.toBeNull();
+
+      const fullMesh = extrudeAirspaceFootprint(footprint, airspace, 1, () => 200)!;
+      const culledMesh = extrudeAirspaceFootprint(footprint, airspace, 1, () => 200, {
+        cullBounds: { xmin: 5, xmax: 6, ymin: 45, ymax: 46 },
+      })!;
+
+      expect(culledMesh).not.toBeNull();
+      assertValidMeshIndices(culledMesh.positions, culledMesh.faces);
+      // Dramatically fewer vertices, faces, and contour segments than full unculled extrusion
+      expect(culledMesh.positions.length).toBeLessThan(fullMesh.positions.length / 2);
+      expect(culledMesh.faces.length).toBeLessThan(fullMesh.faces.length / 2);
+      // Outer perimeter at lon 0..10 does not overlap [5..6] × [45..46], so only the local hole contours remain
+      expect(culledMesh.contourPaths).toHaveLength(2);
+      for (const path of culledMesh.contourPaths!) {
+        for (const pt of path) {
+          expect(pt[0]).toBeGreaterThanOrEqual(5);
+          expect(pt[0]).toBeLessThanOrEqual(6);
+        }
+      }
+
+      // Completely disjoint cullBounds outside polygon extent produces null cleanly
+      const outside = extrudeAirspaceFootprint(footprint, airspace, 1, () => 200, {
+        cullBounds: { xmin: 20, xmax: 22, ymin: 20, ymax: 22 },
+      });
+      expect(outside).toBeNull();
+    });
+
+    it('preserves ridge refinement inside cullBounds and spanning roof triangles whose corners sit outside cullBounds', () => {
+      // Wide 10° × 10° square: flatTop triangles span [0..10], so all corners sit outside a central cullBounds
+      const polygon = makeSquarePolygon(0, 40, 10);
+      const airspace = makeAirspace({
+        floorM: 213,
+        floorRefGnd: true,
+        topM: 18288,
+        topRefGnd: false,
+      });
+
+      const footprint = buildAirspaceFootprint(polygon, airspace)!;
+      const flatCull = { xmin: 4.5, xmax: 5.5, ymin: 44.5, ymax: 45.5 };
+      const flatMesh = extrudeAirspaceFootprint(footprint, airspace, 1, () => 200, { cullBounds: flatCull })!;
+      expect(flatMesh).not.toBeNull();
+      // Spanning FL600 roof (topM = 18288) must still be emitted even though outer corners are at 0 and 10
+      expect(getZs(flatMesh.positions)).toContain(18288);
+
+      // Sharp narrow ridge at lat=45.0 inside cullBounds must trigger ridge refinement over the floor
+      const sampleRidge = (_lon: number, lat: number) => {
+        const d = Math.abs(lat - 45.0);
+        return d < 0.01 ? 1500 - (d / 0.01) * 1300 : 200;
+      };
+      const ridgeMesh = extrudeAirspaceFootprint(footprint, airspace, 1, sampleRidge, { cullBounds: flatCull })!;
+      assertValidMeshIndices(ridgeMesh.positions, ridgeMesh.faces);
+      expect(ridgeMesh.faces.length).toBeGreaterThan(flatMesh.faces.length);
+      expect(Math.max(...getZs(ridgeMesh.positions).filter((z) => z < 10000))).toBeGreaterThan(1000);
+    });
+
+    it('reuses terrainCap for mixed GND/MSL airspaces and grids wide flat caps (> 15km) to prevent globe-curvature sag', () => {
+      const polygon = makeSquarePolygon(0, 40, 3);
+      const mixed = makeAirspace({ floorM: 366, floorRefGnd: true, topM: 18288, topRefGnd: false });
+      const mixedFp = buildAirspaceFootprint(polygon, mixed)!;
+      expect(mixedFp.terrainCap).toBeDefined();
+      expect(mixedFp.flatCap).toBeUndefined();
+
+      const wideMsl = makeAirspace({ floorM: 3000, floorRefGnd: false, topM: 6000, topRefGnd: false });
+      const wideMslFp = buildAirspaceFootprint(polygon, wideMsl)!;
+      expect(wideMslFp.flatCap).toBeDefined();
+      const mslWallVerts = wideMslFp.wallRings.coords.length / 2 - 1;
+      const flatInterior = wideMslFp.flatCap!.xy.length / 2 - mslWallVerts;
+      const mixedWallVerts = mixedFp.wallRings.coords.length / 2 - 1;
+      const terrainInterior = mixedFp.terrainCap!.xy.length / 2 - mixedWallVerts;
+      // Wide MSL polygons get interior Steiner vertices, but >3x fewer than terrain-following caps
+      expect(flatInterior).toBeGreaterThan(100);
+      expect(flatInterior).toBeLessThan(terrainInterior / 3);
+
+      // Medium-span (~111 km, < 2°) 0m-GND -> MSL CTR/TMA also grids flatCap so roofs do not sag across Earth curvature
+      const mediumPoly = makeSquarePolygon(59, 36, 1);
+      const zeroGndCtr = makeAirspace({ floorM: 0, floorRefGnd: true, topM: 3810, topRefGnd: false });
+      const ctrFp = buildAirspaceFootprint(mediumPoly, zeroGndCtr)!;
+      expect(ctrFp.terrainCap).toBeUndefined();
+      expect(ctrFp.flatCap).toBeDefined();
+      const ctrWallVerts = ctrFp.wallRings.coords.length / 2 - 1;
+      expect(ctrFp.flatCap!.xy.length / 2 - ctrWallVerts).toBeGreaterThan(20);
+
+      // Wide (> 15 km) but narrow-height (< 15 km) concave MSL cap with 0 Steiner points falls back to earcut
+      const concaveFlat = flattenRings([
+        [
+          [0, 0],
+          [0.3, 0],
+          [0.3, 0.015],
+          [0.012, 0.02],
+          [0.3, 0.025],
+          [0.3, 0.04],
+          [0, 0.04],
+          [0, 0.03],
+          [0.01, 0.03],
+          [0.01, 0.01],
+          [0, 0.01],
+          [0, 0],
+        ],
+      ]);
+      const concaveNarrow: AirspacePolygonLike = {
+        coords: concaveFlat.coords,
+        ends: concaveFlat.ends,
+        extent: { xmin: 0, ymin: 0, xmax: 0.3, ymax: 0.04 },
+      };
+      const concaveFp = buildAirspaceFootprint(
+        concaveNarrow,
+        makeAirspace({ floorM: 1000, floorRefGnd: false, topM: 3000, topRefGnd: false }),
+      )!;
+      const cap = concaveFp.flatCap!;
+      expect(cap.faces.length).toBeGreaterThan(0);
+      // Verify the narrow neck at (0.0105, 0.017) is covered by a cap triangle
+      const coversNeck = (() => {
+        const px = 0.0105;
+        const py = 0.017;
+        for (let f = 0; f < cap.faces.length; f += 3) {
+          const ax = cap.xy[cap.faces[f] * 2];
+          const ay = cap.xy[cap.faces[f] * 2 + 1];
+          const bx = cap.xy[cap.faces[f + 1] * 2];
+          const by = cap.xy[cap.faces[f + 1] * 2 + 1];
+          const cx = cap.xy[cap.faces[f + 2] * 2];
+          const cy = cap.xy[cap.faces[f + 2] * 2 + 1];
+          const d1 = (px - bx) * (ay - by) - (ax - bx) * (py - by);
+          const d2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy);
+          const d3 = (px - ax) * (cy - ay) - (cx - ax) * (py - ay);
+          if (!((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0))) {
+            return true;
+          }
+        }
+        return false;
+      })();
+      expect(coversNeck).toBe(true);
+    });
+
+    it('rejects Delaunay edges that cross holes beyond their midpoint and preserves corridor coverage', () => {
+      // Wide 10° × 4° polygon with two holes leaving a narrow diagonal corridor where a chord from hole1
+      // to the far side of hole2 has its midpoint t=0.5 inside the corridor while t=0.8 crosses hole2.
+      const outer = [
+        [-80, 44],
+        [-70, 44],
+        [-70, 48],
+        [-80, 48],
+        [-80, 44],
+      ];
+      const hole1 = [
+        [-78.0, 45.0],
+        [-78.0, 46.5],
+        [-76.7, 46.5],
+        [-76.7, 45.0],
+        [-78.0, 45.0],
+      ];
+      const hole2 = [
+        [-76.3, 45.2],
+        [-76.3, 47.0],
+        [-75.5, 47.0],
+        [-75.5, 45.2],
+        [-76.3, 45.2],
+      ];
+      const flat = flattenRings([outer, hole1, hole2]);
+      const polygon: AirspacePolygonLike = {
+        coords: flat.coords,
+        ends: flat.ends,
+        extent: { xmin: -80, ymin: 44, xmax: -70, ymax: 48 },
+      };
+      const airspace = makeAirspace({ floorM: 671, floorRefGnd: true, topM: 3810, topRefGnd: false });
+
+      const fp = buildAirspaceFootprint(polygon, airspace)!;
+      const cap = fp.terrainCap!;
+      expect(cap).toBeDefined();
+
+      // Verify zero cap triangle edges intrude inside hole2 (-76.3..-75.5 × 45.2..47.0)
+      for (let f = 0; f < cap.faces.length; f += 3) {
+        const i0 = cap.faces[f] * 2;
+        const i1 = cap.faces[f + 1] * 2;
+        const i2 = cap.faces[f + 2] * 2;
+        for (const [a, b] of [
+          [i0, i1],
+          [i1, i2],
+          [i2, i0],
+        ]) {
+          for (const t of [0.25, 0.5, 0.8]) {
+            const mx = cap.xy[a] * (1 - t) + cap.xy[b] * t;
+            const my = cap.xy[a + 1] * (1 - t) + cap.xy[b + 1] * t;
+            const insideHole2 = mx > -76.299 && mx < -75.501 && my > 45.201 && my < 46.999;
+            expect(insideHole2).toBe(false);
+          }
+        }
+      }
+
+      // Total triangulated cap area must match exact polygon area (40 - 1.3*1.5 - 0.8*1.8 = 36.61 deg^2)
+      let triArea = 0;
+      for (let f = 0; f < cap.faces.length; f += 3) {
+        const x0 = cap.xy[cap.faces[f] * 2];
+        const y0 = cap.xy[cap.faces[f] * 2 + 1];
+        const x1 = cap.xy[cap.faces[f + 1] * 2];
+        const y1 = cap.xy[cap.faces[f + 1] * 2 + 1];
+        const x2 = cap.xy[cap.faces[f + 2] * 2];
+        const y2 = cap.xy[cap.faces[f + 2] * 2 + 1];
+        triArea += Math.abs((x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)) * 0.5;
+      }
+      expect(triArea).toBeCloseTo(40 - 1.3 * 1.5 - 0.8 * 1.8, 2);
     });
   });
 });

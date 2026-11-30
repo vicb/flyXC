@@ -131,11 +131,10 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
 }
 
 /**
- * Builds the Mapbox v8 style specification for the 3D airspace VectorTileLayer.
+ * Builds the Mapbox v8 style specification for the 3D flat airspace VectorTileLayer.
  *
- * Bakes date-specific `icaoClass` and `type` overrides (by airspace `name`) into
- * Mapbox `match` expressions so that visibility filtering (alongside `floorM < maxAltitude`)
- * and fill colors reflect the active date.
+ * Bakes date-specific `icaoClass` and `type` overrides (by feature `id`) into
+ * Mapbox `match` expressions so visibility (`floorM <= maxAltitude`) and fill colors reflect the active date.
  */
 export function buildAirspaceVectorTileStyle({
   maxAltitude,

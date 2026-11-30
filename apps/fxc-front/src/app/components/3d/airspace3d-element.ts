@@ -12,6 +12,7 @@ import type { ArcgisScene } from '@arcgis/map-components/components/arcgis-scene
 import {
   AirspaceColorCategory,
   type AirspaceTyped,
+  type Bounds2D,
   boundsDistanceSquaredKm,
   clamp,
   type Class,
@@ -41,6 +42,7 @@ import {
   destroyLayer,
   findMatching3dItem,
   openAirspacePopup,
+  sortClickedAirspaces,
   syncCategoryGraphic,
 } from '../../logic/airspace3d-graphics';
 import {
@@ -82,15 +84,7 @@ const ALL_CATEGORIES = [
   AirspaceColorCategory.Other,
 ];
 
-function getFloorM(asp: AirspaceTyped, gndAltM: number): number {
-  return asp.floorM + (asp.floorRefGnd ? gndAltM : 0);
-}
-
-function verticalDistanceM(asp: AirspaceTyped, clickAltM: number, gndAltM: number): number {
-  const floor = getFloorM(asp, gndAltM);
-  const top = asp.topM + (asp.topRefGnd ? gndAltM : 0);
-  return Math.max(0, floor - clickAltM, clickAltM - top);
-}
+const FILTER_PROPS = ['map', 'view', 'enabled', 'showAirspace', 'maxAltitude', 'showClasses', 'showTypes', 'hasTrack'];
 
 /**
  * Lit component managing 3D extruded airspace volumes in an ArcGIS SceneView when zoomed in >= {@link MIN_3D_ZOOM}.
@@ -129,12 +123,9 @@ export class Airspace3dElement extends connect(store)(LitElement) {
   private categoryLineGraphics = new Map<AirspaceColorCategory, Graphic>();
   private categoryLineSymbols = new Map<AirspaceColorCategory, LineSymbol3D>();
   private highlightGraphic?: Graphic;
-  private categoryBuckets = new Map<AirspaceColorCategory, { parts: AirspaceMeshData[]; sigHash: number }>([
-    [AirspaceColorCategory.Prohibited, { parts: [], sigHash: 0 }],
-    [AirspaceColorCategory.Restricted, { parts: [], sigHash: 0 }],
-    [AirspaceColorCategory.Danger, { parts: [], sigHash: 0 }],
-    [AirspaceColorCategory.Other, { parts: [], sigHash: 0 }],
-  ]);
+  private highlightedAirspaceId?: number;
+  private highlightedMeshData?: AirspaceMeshData;
+  private categoryBuckets = new Map(ALL_CATEGORIES.map((c) => [c, { parts: [] as AirspaceMeshData[], sigHash: 0 }]));
   private meshCache = new AirspaceMeshCache();
   private currentAirspaces: CachedAirspaceItem[] = [];
   private lastQueryKey?: string;
@@ -168,6 +159,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     }
 
     if (changedProps.has('sampler')) {
+      this.terrainRevision++;
       this.setupSamplerWatcher();
     }
 
@@ -176,15 +168,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       return false;
     }
 
-    const filterOrMapChanged =
-      changedProps.has('map') ||
-      changedProps.has('view') ||
-      changedProps.has('enabled') ||
-      changedProps.has('showAirspace') ||
-      changedProps.has('maxAltitude') ||
-      changedProps.has('showClasses') ||
-      changedProps.has('showTypes') ||
-      changedProps.has('hasTrack');
+    const filterOrMapChanged = FILTER_PROPS.some((k) => changedProps.has(k));
 
     const multiplierChanged = changedProps.has('multiplier');
     if (multiplierChanged) {
@@ -273,6 +257,8 @@ export class Airspace3dElement extends connect(store)(LitElement) {
    * Clears any currently active 3D airspace highlight graphic.
    */
   public clearHighlight(): void {
+    this.highlightedAirspaceId = undefined;
+    this.highlightedMeshData = undefined;
     if (this.highlightGraphic) {
       const g = this.highlightGraphic;
       this.highlightGraphic = undefined;
@@ -287,12 +273,17 @@ export class Airspace3dElement extends connect(store)(LitElement) {
   public highlightAirspace(item: CachedAirspaceItem): void {
     this.clearHighlight();
     const sampleGroundZ = createGroundSampler(this.sampler);
+    const cullBounds = this.getCullWindow(item.polygon.extent)?.cullBounds;
     const meshData =
       item.meshData ??
-      (item.footprint ? extrudeAirspaceFootprint(item.footprint, item.airspace, this.multiplier, sampleGroundZ) : null);
+      (item.footprint
+        ? extrudeAirspaceFootprint(item.footprint, item.airspace, this.multiplier, sampleGroundZ, { cullBounds })
+        : null);
     if (!meshData || meshData.positions.length === 0 || meshData.faces.length === 0) {
       return;
     }
+    this.highlightedAirspaceId = item.airspace.id;
+    this.highlightedMeshData = meshData;
     this.highlightGraphic = new Graphic({
       geometry: createMesh(meshData.positions, meshData.faces),
       symbol: createAirspaceFillSymbol(item.category ?? AirspaceColorCategory.Other, 0.8),
@@ -341,20 +332,10 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     if (airspaces.size > 0 && popupPoint) {
       const list = Array.from(airspaces.values());
       const matches = new Map(list.map((asp) => [asp.id, findMatching3dItem(this.currentAirspaces, asp, popupPoint)]));
-      const area = (id: number) => {
-        const ext = matches.get(id)?.polygon.extent;
-        return ext ? (ext.xmax - ext.xmin) * (ext.ymax - ext.ymin) : Infinity;
-      };
       const hasZ = Number.isFinite(popupPoint.z);
       const clickAltM = popupPoint.z! / (this.multiplier || 1);
       const gndAltM = hasZ ? createGroundSampler(this.sampler)(popupPoint.lon, popupPoint.lat) : 0;
-      list.sort(
-        (a, b) =>
-          (hasZ
-            ? verticalDistanceM(a, clickAltM, gndAltM) - verticalDistanceM(b, clickAltM, gndAltM) ||
-              getFloorM(a, gndAltM) - getFloorM(b, gndAltM)
-            : 0) || area(a.id) - area(b.id),
-      );
+      sortClickedAirspaces(list, matches, hasZ, clickAltM, gndAltM);
       const hitItem = matches.get(list[0].id);
       if (hitItem) {
         this.highlightAirspace(hitItem);
@@ -368,6 +349,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
   private setupSamplerWatcher(): void {
     this.samplerHandle?.remove();
     this.samplerHandle = this.sampler?.on('changed', () => {
+      this.terrainRevision++;
       if (!this.showAirspace || !this.currentAirspaces.some((a) => a.airspace.floorRefGnd || a.airspace.topRefGnd)) {
         return;
       }
@@ -488,36 +470,41 @@ export class Airspace3dElement extends connect(store)(LitElement) {
   }
 
   private getWorker(): Worker | undefined {
-    if (typeof Worker !== 'undefined') {
-      if (!this.worker) {
-        this.worker = new Airspace3dWorker();
-        this.worker.onmessage = (event: MessageEvent<AirspaceWorkerResponse>) => {
-          const res = event.data;
-          this.applyWorkerResponse(res);
-          const resolver = this.pendingWorkerResolvers.get(res.id);
-          if (resolver && (res.isFinal ?? true)) {
-            this.pendingWorkerResolvers.delete(res.id);
-            resolver(res);
-          }
-        };
-        this.worker.onerror = (err) => {
-          console.error('Airspace3d Worker error:', err);
-          this.lastQueryKey = undefined;
-          this.resolvePendingWorkers();
-          this.worker?.terminate();
-          this.worker = undefined;
-        };
-      }
-      return this.worker;
+    if (typeof Worker === 'undefined') {
+      return undefined;
     }
-    return undefined;
+    if (!this.worker) {
+      this.worker = new Airspace3dWorker();
+      this.worker.onmessage = (event: MessageEvent<AirspaceWorkerResponse>) => {
+        const res = event.data;
+        this.applyWorkerResponse(res);
+        const resolver = this.pendingWorkerResolvers.get(res.id);
+        if (resolver && (res.isFinal ?? true)) {
+          this.pendingWorkerResolvers.delete(res.id);
+          resolver(res);
+        }
+      };
+      this.worker.onerror = (err) => {
+        console.error('Airspace3d Worker error:', err);
+        this.lastQueryKey = undefined;
+        this.resolvePendingWorkers();
+        this.worker?.terminate();
+        this.worker = undefined;
+      };
+    }
+    return this.worker;
   }
 
+  private cachedCullWindow?: { cullKey: number; cullBounds: Bounds2D };
+  private terrainRevision = 0;
+
   private hydrateFromCache(item: CachedAirspaceItem): void {
-    const cached = this.meshCache.get(item.airspace, item.footprint?.lod ?? 1);
+    const cullKey = this.getCullWindow(item.polygon.extent)?.cullKey;
+    const cached = this.meshCache.get(item.airspace, item.footprint?.lod ?? 1, cullKey);
     item.meshData = cached?.meshData;
     item.groundSignature = cached?.groundSignature;
     item.meshLod = cached?.meshLod;
+    item.cullKey = cached?.cullKey;
   }
 
   private applyWorkerResponse(response: AirspaceWorkerResponse): void {
@@ -576,6 +563,9 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     const dateKey = this.hasTrack ? date.toISOString().slice(0, 10) : '';
     const queryKey = `${tilesKey}|${boundsKey}|${this.maxAltitude}|${this.showClasses.join(',')}|${this.showTypes.join(',')}|${dateKey}`;
     if (queryKey === this.lastQueryKey && this.graphicsLayer) {
+      if (this.currentAirspaces.some((i) => this.getCullWindow(i.polygon.extent)?.cullKey !== i.cullKey)) {
+        this.rebuildMeshes(false);
+      }
       return;
     }
 
@@ -630,9 +620,9 @@ export class Airspace3dElement extends connect(store)(LitElement) {
    * Rebuilds 3D airspace geometry and updates GPU graphics layers.
    *
    * Performance Architecture:
-   * 1. Selective re-extrusion & Distance LOD: Pure MSL airspaces are extruded once and cached permanently.
-   *    Ground-referenced airspaces re-extrude only when their terrain signature changes, and distant
-   *    airspaces skip ridge refinement (> 30 km) and perimeter contour lines (> 40 km).
+   * 1. Selective re-extrusion, regional culling & Distance LOD: Pure MSL airspaces are extruded once and cached permanently.
+   *    Ground-referenced airspaces re-extrude only when their terrain signature changes, oversized polygons (> 4°) cull
+   *    to a quantized window around the view center, and distant airspaces skip ridge refinement (> 30 km) and contours (> 40 km).
    * 2. Category Batch Merging: Concatenates meshes and contours into at most 4 Mesh + 4 Polyline graphics.
    * 3. FNV-1a Signature Hashing: Skips GPU graphic reallocation when a category's signature is unchanged.
    */
@@ -647,12 +637,42 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       return;
     }
 
+    if (this.highlightGraphic && this.highlightedAirspaceId != null) {
+      const highlightedItem = this.currentAirspaces.find((i) => i.airspace.id === this.highlightedAirspaceId);
+      if (!highlightedItem?.meshData) {
+        this.clearHighlight();
+      } else if (highlightedItem.meshData !== this.highlightedMeshData) {
+        this.highlightAirspace(highlightedItem);
+      }
+    }
+
     this.populateCategoryBuckets();
     this.syncCategoryGraphics(layer, onlyGroundRef ? dirtyCategories : ALL_CATEGORIES);
   }
 
+  private getCullWindow(extent?: Bounds2D | null): { cullKey: number; cullBounds: Bounds2D } | undefined {
+    if (!extent || (extent.xmax - extent.xmin <= 4 && extent.ymax - extent.ymin <= 4)) {
+      return undefined;
+    }
+    const lon = this.view?.center?.longitude ?? this.view?.camera?.position?.longitude;
+    const lat = this.view?.center?.latitude ?? this.view?.camera?.position?.latitude;
+    if (lon == null || lat == null) {
+      return undefined;
+    }
+    const qLon = Math.round(lon / 2) * 2;
+    const qLat = Math.round(lat / 2) * 2;
+    const cullKey = (qLon + 180) * 1024 + (qLat + 90);
+    if (this.cachedCullWindow?.cullKey !== cullKey) {
+      this.cachedCullWindow = {
+        cullKey,
+        cullBounds: { xmin: qLon - 6.5, xmax: qLon + 6.5, ymin: qLat - 4.5, ymax: qLat + 4.5 },
+      };
+    }
+    return this.cachedCullWindow;
+  }
+
   /**
-   * Re-extrudes cached footprints whose terrain signature or LOD changed, returning the affected categories.
+   * Re-extrudes cached footprints whose terrain signature, culling window, or LOD changed, returning the affected categories.
    */
   private extrudeStaleItems(onlyGroundRef: boolean): Set<AirspaceColorCategory> {
     const sampleGroundZ = createGroundSampler(this.sampler);
@@ -672,12 +692,6 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         continue;
       }
 
-      const sig = isGroundRef ? computeGroundSignature(item.polygon, sampleGroundZ) : undefined;
-      const targetLod = item.footprint.lod ?? 1;
-      if (item.meshData != null && item.meshLod === targetLod && (!isGroundRef || item.groundSignature === sig)) {
-        continue;
-      }
-
       let maxRidgePasses: number | undefined;
       let skipContours = false;
       if (camLon != null && camLat != null && item.polygon.extent) {
@@ -690,19 +704,41 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         }
       }
 
+      const cullWindow = this.getCullWindow(item.polygon.extent);
+      const cullKey = cullWindow?.cullKey;
+      const cullBounds = cullWindow?.cullBounds;
+      const sig = isGroundRef
+        ? cullKey != null
+          ? this.terrainRevision
+          : computeGroundSignature(item.polygon, sampleGroundZ)
+        : undefined;
+      const targetLod = item.footprint.lod ?? 1;
+      if (
+        item.meshData != null &&
+        item.meshLod === targetLod &&
+        item.cullKey === cullKey &&
+        (!isGroundRef || item.groundSignature === sig) &&
+        (skipContours || item.meshData.contourPaths != null)
+      ) {
+        continue;
+      }
+
       const meshData = extrudeAirspaceFootprint(item.footprint, item.airspace, this.multiplier, sampleGroundZ, {
         maxRidgePasses,
         skipContours,
+        cullBounds,
       });
       dirtyCategories.add(item.category);
       if (meshData) {
         item.meshData = meshData;
         item.groundSignature = sig;
         item.meshLod = targetLod;
-        this.meshCache.set(item.airspace, { meshData, groundSignature: sig, meshLod: targetLod });
+        item.cullKey = cullKey;
+        this.meshCache.set(item.airspace, { meshData, groundSignature: sig, meshLod: targetLod, cullKey });
       } else {
         item.meshData = undefined;
         item.meshLod = undefined;
+        item.cullKey = undefined;
       }
     }
 
@@ -728,9 +764,13 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         let h = fnv1aMix(bucket.sigHash, item.airspace.id);
         h = fnv1aMix(h, item.groundSignature ?? 0);
         h = fnv1aMix(h, item.meshLod ?? 0);
+        h = fnv1aMix(h, item.cullKey ?? 0);
         h = fnv1aMix(h, item.airspace.floorM);
         h = fnv1aMix(h, item.airspace.topM);
-        bucket.sigHash = fnv1aMix(h, (item.airspace.floorRefGnd ? 1 : 0) | (item.airspace.topRefGnd ? 2 : 0));
+        bucket.sigHash = fnv1aMix(
+          h,
+          (item.airspace.floorRefGnd ? 1 : 0) | (item.airspace.topRefGnd ? 2 : 0) | (item.meshData.contourPaths ? 4 : 0),
+        );
       }
     }
   }
@@ -744,7 +784,8 @@ export class Airspace3dElement extends connect(store)(LitElement) {
 
     for (const category of categoriesToUpdate) {
       const bucket = this.categoryBuckets.get(category);
-      const nextSig = bucket && bucket.parts.length > 0 ? bucket.sigHash >>> 0 : 0;
+      const parts = bucket && bucket.parts.length > 0 ? bucket.parts : null;
+      const nextSig = parts ? bucket!.sigHash >>> 0 : 0;
       const prevGraphic = this.categoryGraphics.get(category);
       const prevLineGraphic = this.categoryLineGraphics.get(category);
       if (
@@ -754,7 +795,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         continue;
       }
 
-      const mergedMesh = bucket && bucket.parts.length > 0 ? mergeMeshData(bucket.parts) : null;
+      const mergedMesh = parts ? mergeMeshData(parts) : null;
       syncCategoryGraphic(
         this.categoryGraphics,
         category,
@@ -766,7 +807,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         toRemove,
       );
 
-      const contourPaths = bucket && bucket.parts.length > 0 ? mergeContourPaths(bucket.parts) : [];
+      const contourPaths = parts ? mergeContourPaths(parts) : [];
       const polyline =
         contourPaths.length > 0
           ? new Polyline({ paths: contourPaths, hasZ: true, spatialReference: { wkid: 4326 } })

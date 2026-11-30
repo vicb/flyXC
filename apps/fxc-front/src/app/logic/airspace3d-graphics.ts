@@ -153,6 +153,35 @@ export function findMatching3dItem(
   return undefined;
 }
 
+function verticalDistanceM(asp: AirspaceTyped, clickAltM: number, gndAltM: number): number {
+  const floor = asp.floorM + (asp.floorRefGnd ? gndAltM : 0);
+  const top = asp.topM + (asp.topRefGnd ? gndAltM : 0);
+  return Math.max(0, floor - clickAltM, clickAltM - top);
+}
+
+/**
+ * Sorts clicked 2D airspaces by 3D vertical proximity to `clickAltM` (when `hasZ`), floor height, and 3D bbox area.
+ */
+export function sortClickedAirspaces(
+  list: AirspaceTyped[],
+  matches: Map<number, CachedAirspaceItem | undefined>,
+  hasZ: boolean,
+  clickAltM: number,
+  gndAltM: number,
+): void {
+  const area = (id: number) => {
+    const ext = matches.get(id)?.polygon.extent;
+    return ext ? (ext.xmax - ext.xmin) * (ext.ymax - ext.ymin) : Infinity;
+  };
+  const floorM = (asp: AirspaceTyped) => asp.floorM + (asp.floorRefGnd ? gndAltM : 0);
+  list.sort(
+    (a, b) =>
+      (hasZ
+        ? verticalDistanceM(a, clickAltM, gndAltM) - verticalDistanceM(b, clickAltM, gndAltM) || floorM(a) - floorM(b)
+        : 0) || area(a.id) - area(b.id),
+  );
+}
+
 /**
  * Synchronizes a category's cached `Graphic` in `graphicMap` with its new `geometry` and `sig`,
  * destroying replaced geometries or queueing removed graphics into `toRemove` / newly created ones into `toAdd`.

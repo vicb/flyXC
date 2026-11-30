@@ -1479,6 +1479,129 @@ describe('Airspace3dElement', () => {
     expect(sig2).not.toBe(sig1);
   });
 
+  it('culls mega-airspaces (> 4°) to quantized view windows and invalidates cache when panning across windows', async () => {
+    const element = new Airspace3dElement();
+    (element as any).showAirspace = true;
+    const view: any = { center: { longitude: -88.1, latitude: 38.1 } };
+    (element as any).view = view;
+
+    const megaPoly = {
+      ...flattenRings([
+        [
+          [-100, 30],
+          [-80, 30],
+          [-80, 45],
+          [-100, 45],
+          [-100, 30],
+        ],
+      ]),
+      extent: { xmin: -100, ymin: 30, xmax: -80, ymax: 45 },
+    };
+    const megaAirspace = {
+      id: MERGED_AIRSPACE_ID_MIN + 1,
+      floorM: 366,
+      topM: 18288,
+      floorRefGnd: true,
+      topRefGnd: false,
+      type: Type.CTA,
+      icaoClass: Class.E,
+    } as any;
+    const footprint = meshModule.buildAirspaceFootprint(megaPoly, megaAirspace)!;
+    const item: any = {
+      category: common.AirspaceColorCategory.Other,
+      airspace: megaAirspace,
+      polygon: megaPoly,
+      footprint,
+    };
+    (element as any).currentAirspaces = [item];
+
+    // Window 1: qLon = -88, qLat = 38
+    (element as any).extrudeStaleItems(false);
+    const firstKey = item.cullKey;
+    const firstMesh = item.meshData;
+    expect(firstKey).toBeDefined();
+    expect(firstMesh).toBeDefined();
+
+    // Small pan within the same 2° window hits cache without re-extrusion
+    view.center = { longitude: -87.5, latitude: 38.5 };
+    (element as any).extrudeStaleItems(false);
+    expect(item.cullKey).toBe(firstKey);
+    expect(item.meshData).toBe(firstMesh);
+
+    // Moving to another 2° window invalidates cullKey and re-extrudes
+    view.center = { longitude: -92.0, latitude: 40.0 };
+    (element as any).extrudeStaleItems(false);
+    const secondWindowMesh = item.meshData;
+    expect(item.cullKey).not.toBe(firstKey);
+    expect(secondWindowMesh).not.toBe(firstMesh);
+    expect((element as any).meshCache.get(megaAirspace, 1, firstKey)).toBeUndefined();
+    expect((element as any).meshCache.get(megaAirspace, 1, item.cullKey)).toBeDefined();
+
+    // Highlighted mega-airspace updates highlightGraphic in sync across rebuilds and cache-hydrated worker responses
+    (element as any).map = { add: vi.fn(), remove: vi.fn() };
+    element.highlightAirspace(item);
+    const initialHighlightGeom = (element as any).highlightGraphic.geometry;
+    view.center = { longitude: -88.0, latitude: 38.0 };
+    (element as any).rebuildMeshes(false);
+    const window88Mesh = item.meshData;
+    expect((element as any).highlightGraphic.geometry).not.toBe(initialHighlightGeom);
+    expect((element as any).highlightGraphic.geometry.vertexAttributes.position).toBe(window88Mesh.positions);
+
+    // Seed highlight with a stale window's mesh; worker response in the current window hydrates window88Mesh without re-extrusion and refreshes highlightGraphic
+    element.highlightAirspace({ ...item, meshData: secondWindowMesh });
+    (element as any).applyWorkerResponse({
+      id: (element as any).buildGeneration,
+      items: [{ category: item.category, airspace: megaAirspace, polygon: megaPoly, footprint }],
+    });
+    expect((element as any).currentAirspaces[0].meshData).toBe(window88Mesh);
+    expect((element as any).highlightGraphic.geometry.vertexAttributes.position).toBe(window88Mesh.positions);
+
+    // Sampler prop change while disabled still increments terrainRevision so later hydration invalidates stale DEM heights
+    (element as any).enabled = false;
+    const revBefore = (element as any).terrainRevision;
+    (element as any).shouldUpdate(new Map([['sampler', undefined]]));
+    expect((element as any).terrainRevision).toBe(revBefore + 1);
+
+    // Re-enabling and hydrating after the sampler change invalidates cached window88Mesh via the incremented terrainRevision
+    (element as any).enabled = true;
+    (element as any).applyWorkerResponse({
+      id: (element as any).buildGeneration,
+      items: [{ category: item.category, airspace: megaAirspace, polygon: megaPoly, footprint }],
+    });
+    expect((element as any).currentAirspaces[0].meshData).not.toBe(window88Mesh);
+    element.highlightAirspace((element as any).currentAirspaces[0]);
+    expect((element as any).highlightGraphic).toBeDefined();
+
+    // refreshView early return still rebuilds oversized meshes when view.center crosses a 2° cullWindow boundary
+    (element as any).enabled = true;
+    (element as any).graphicsLayer = (element as any).ensureGraphicsLayer();
+    view.zoom = 11;
+    view.extent = { xmin: -90, xmax: -88, ymin: 39, ymax: 41, spatialReference: { isWGS84: true } };
+    view.center = { longitude: -89.01, latitude: 40.0 };
+    const { tiles, bounds } = getVisibleTileCoverage(view);
+    const tilesKey = tiles.map((t) => `${t.z}/${t.x}/${t.y}`).join(',');
+    const boundsKey = [
+      Math.round(bounds!.xmin * 5),
+      Math.round(bounds!.ymin * 5),
+      Math.round(bounds!.xmax * 5),
+      Math.round(bounds!.ymax * 5),
+    ].join(',');
+    (element as any).lastQueryKey = `${tilesKey}|${boundsKey}|1000|||`;
+    // Pan +0.02° across -89° boundary so cullWindow changes (-90 -> -88) while tilesKey and boundsKey stay identical
+    view.center = { longitude: -88.99, latitude: 40.0 };
+    const workerSpy = vi.fn();
+    (element as any).worker = { postMessage: workerSpy };
+    const beforeQueryBypassMesh = (element as any).currentAirspaces[0].meshData;
+    await (element as any).refreshView();
+    expect(workerSpy).not.toHaveBeenCalled();
+    expect((element as any).currentAirspaces[0].meshData).not.toBe(beforeQueryBypassMesh);
+
+    // Removing or culling out the highlighted airspace clears highlightGraphic during rebuildMeshes
+    (element as any).currentAirspaces = [];
+    (element as any).rebuildMeshes(false);
+    expect((element as any).highlightGraphic).toBeUndefined();
+  });
+
   it('findMatching3dItem matches unmerged items by id and merged items (>= MERGED_AIRSPACE_ID_MIN) by bounds, category, and containment', () => {
     const unmergedItem = {
       category: common.AirspaceColorCategory.Other,
@@ -1566,6 +1689,62 @@ describe('Airspace3dElement', () => {
         { lat: 45.5, lon: 6.0 },
       ),
     ).toBe(mergedItem);
+  });
+
+  it('re-extrudes cached distant MSL airspaces with contours once camera moves within 40 km', async () => {
+    element.map = mockMap;
+    // Start > 40 km away from [6.0..6.1, 45.0..45.1] (at lat 45.8, ~78 km north)
+    const farView = makeMockView(10, 5.9, 45.75, 6.2, 45.85);
+    element.view = farView;
+    await element.updateComplete;
+
+    const itemBase = {
+      category: common.AirspaceColorCategory.Other,
+      airspace: {
+        id: RESERVED_AIRSPACE_ID_MAX + 77,
+        type: Type.CTR,
+        icaoClass: Class.D,
+        floorM: 500,
+        topM: 1500,
+        floorRefGnd: false,
+        topRefGnd: false,
+      } as any,
+      polygon: {
+        coords: new Float64Array([6.0, 45.0, 6.1, 45.0, 6.1, 45.1, 6.0, 45.1, 6.0, 45.0]),
+        ends: new Uint32Array([10]),
+        extent: { xmin: 6.0, ymin: 45.0, xmax: 6.1, ymax: 45.1 },
+      },
+      footprint: { wallRings: { coords: new Float64Array(0), ends: new Uint32Array(0) }, lod: 1 } as any,
+    };
+
+    vi.mocked(meshModule.extrudeAirspaceFootprint).mockImplementation((_fp, _asp, _mult, _sample, opts) => ({
+      positions: new Float64Array([6, 45, 500, 6.1, 45, 500, 6.1, 45.1, 1500]),
+      faces: new Uint32Array([0, 1, 2]),
+      contourPaths: opts?.skipContours ? undefined : [[[6, 45, 1500], [6.1, 45, 1500]]],
+    }));
+
+    (element as any).buildGeneration = 1;
+    (element as any).applyWorkerResponse({ id: 1, items: [{ ...itemBase }], isFinal: true });
+    expect(vi.mocked(meshModule.extrudeAirspaceFootprint)).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.any(Number),
+      expect.any(Function),
+      expect.objectContaining({ skipContours: true }),
+    );
+    expect((element as any).categoryLineGraphics.size).toBe(0);
+
+    // Move camera right next to [6.0..6.1, 45.0..45.1] (< 40 km) and re-hydrate from cache
+    element.view = makeMockView(10, 6.0, 45.0, 6.1, 45.1);
+    (element as any).applyWorkerResponse({ id: 1, items: [{ ...itemBase }], isFinal: true });
+    expect(vi.mocked(meshModule.extrudeAirspaceFootprint)).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.any(Number),
+      expect.any(Function),
+      expect.objectContaining({ skipContours: false }),
+    );
+    expect((element as any).categoryLineGraphics.size).toBe(1);
   });
 });
 
