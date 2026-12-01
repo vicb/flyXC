@@ -75,6 +75,7 @@ export function parseAll(openair: string, country: string): Airspace[] {
 
   const pushAirspace = () => {
     if (coords.length && floorLabel != '' && topLabel != '' && !ignoreAirspace) {
+      const upperFloor = floorLabel.toUpperCase();
       airspaces.push({
         name,
         country,
@@ -83,18 +84,19 @@ export function parseAll(openair: string, country: string): Airspace[] {
         activity: Activity.None,
         floorM: parseAltitude(floorLabel),
         floorLabel,
-        floorRefGnd: floorLabel.toUpperCase().indexOf('AGL') > -1 || floorLabel.toUpperCase() === 'GND',
+        floorRefGnd: upperFloor.indexOf('AGL') > -1 || upperFloor === 'GND' || upperFloor === 'SFC',
         topM: parseAltitude(topLabel),
         topLabel,
         topRefGnd: topLabel.toUpperCase().indexOf('AGL') > -1,
         polygon: [roundCoords(coords)],
       });
-      coords.length = 0;
-      direction = Direction.Clockwise;
-      center = undefined;
-      floorLabel = '';
-      topLabel = '';
     }
+    coords.length = 0;
+    direction = Direction.Clockwise;
+    center = undefined;
+    name = '';
+    floorLabel = '';
+    topLabel = '';
   };
 
   for (let line of lines) {
