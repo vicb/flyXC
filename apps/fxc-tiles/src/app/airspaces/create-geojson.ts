@@ -3,7 +3,7 @@
  *
  * Source formats processed:
  * - OpenAIP JSON pages (`assets/openaip/openaip-*.json`)
- * - OpenAir text format (e.g. `UKRAINE (UK).txt`, `reunion.txt`)
+ * - OpenAir text format (e.g. `UKRAINE (UK).txt`)
  *
  * Pipeline responsibilities:
  * 1. Filter: Drops airspaces with floor > 6000m or unwanted patterns (e.g. ILS paths).
@@ -154,22 +154,6 @@ if (existsSync(uaPath)) {
   console.log(`-> ${processed.length} airspaces`);
 
   saveGeoJson(processed, join(outputFolder, 'ukraine.geojson'));
-  totalAirspaces += processed.length;
-}
-
-// Reunion
-console.log('\n# Reunion airspaces');
-const rePath = join(inputFolder, 'reunion.txt');
-if (existsSync(rePath)) {
-  const reContent = readFileSync(rePath, 'utf-8');
-  const reAirspaces = oair.parseAll(reContent, 'RE');
-  console.log(`${reAirspaces.length} airspaces imported`);
-  const processed = reAirspaces.map(processFn).filter(filterFn);
-  printLogs('Processed:', logs);
-  printLogs('Filtered:', logs);
-  console.log(`-> ${processed.length} airspaces`);
-
-  saveGeoJson(processed, join(outputFolder, 'reunion.geojson'));
   totalAirspaces += processed.length;
 }
 
