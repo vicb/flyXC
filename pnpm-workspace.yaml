@@ -62,7 +62,6 @@ catalog:
   '@arcgis/map-components': ^5.2.9
   '@esri/arcgis-rest-request': ^5.0.0
   aws4fetch: ^1.0.20
-  idb: ^8.0.4
   d3-delaunay: ^6.0.6
   '@types/d3-delaunay': ^6.0.4
   earcut: ^3.2.4
