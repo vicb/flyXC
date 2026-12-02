@@ -50,6 +50,7 @@ export class AirspaceElement extends connect(store)(LitElement) {
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
+    this.detachFromMap();
     this.overlay = undefined;
     this.info = undefined;
   }
@@ -68,11 +69,12 @@ export class AirspaceElement extends connect(store)(LitElement) {
     if (this.show) {
       // Need to remove and re-add the overlay to change the altitude / restricted visibility.
       if (
-        changedProperties.has('maxAltitude') ||
-        changedProperties.has('showClasses') ||
-        changedProperties.has('showTypes') ||
-        changedProperties.has('track') ||
-        changedProperties.has('opacity')
+        !changedProperties.has('show') &&
+        (changedProperties.has('maxAltitude') ||
+          changedProperties.has('showClasses') ||
+          changedProperties.has('showTypes') ||
+          changedProperties.has('track') ||
+          changedProperties.has('opacity'))
       ) {
         this.removeOverlay();
         this.addOverlay();
@@ -88,9 +90,7 @@ export class AirspaceElement extends connect(store)(LitElement) {
         this.addOverlay();
         this.clickListener = this.map.addListener('click', async (e: any) => this.handleMapClick(e.latLng));
       } else {
-        this.removeOverlay();
-        this.info?.close();
-        this.clickListener?.remove();
+        this.detachFromMap();
       }
     }
     this.isMapClick = false;
@@ -126,6 +126,13 @@ export class AirspaceElement extends connect(store)(LitElement) {
         this.info?.close();
       }
     }
+  }
+
+  private detachFromMap(): void {
+    this.removeOverlay();
+    this.info?.close();
+    this.clickListener?.remove();
+    this.clickListener = undefined;
   }
 
   private addOverlay(): void {
