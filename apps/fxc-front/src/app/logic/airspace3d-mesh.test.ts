@@ -479,10 +479,13 @@ describe('buildAirspaceMesh', () => {
 
     const meshData = extrudeAirspaceFootprint(footprint!, airspace, 1, () => 0);
     expect(meshData?.contourPaths).toBeDefined();
+    expect(meshData!.contourPaths!.coords).toBeInstanceOf(Float64Array);
+    expect(meshData!.contourPaths!.ends).toBeInstanceOf(Uint32Array);
     // A single square ring produces exactly 2 closed contour paths: top perimeter and floor perimeter
-    expect(meshData!.contourPaths).toHaveLength(2);
+    const paths = mergeContourPaths([meshData!]);
+    expect(paths).toHaveLength(2);
 
-    const [topPath, floorPath] = meshData!.contourPaths!;
+    const [topPath, floorPath] = paths;
     // Both paths must trace the perimeter vertices and be closed loops
     const wallVerts = footprint!.wallRings.ends[0] / 2;
     expect(topPath.length).toBe(wallVerts);
@@ -510,10 +513,14 @@ describe('buildAirspaceMesh', () => {
       topRefGnd: false,
     });
     const gndMeshData = extrudeAirspaceFootprint(footprint!, gndAirspace, 1, () => 200);
-    expect(gndMeshData?.contourPaths).toHaveLength(1);
-    expect(gndMeshData?.groundContourPaths).toHaveLength(1);
-    const [gndTop] = gndMeshData!.contourPaths!;
-    const [gndFloor] = gndMeshData!.groundContourPaths!;
+    expect(gndMeshData?.groundContourPaths?.coords).toBeInstanceOf(Float64Array);
+    expect(gndMeshData?.groundContourPaths?.ends).toBeInstanceOf(Uint32Array);
+    const gndTopPaths = mergeContourPaths([gndMeshData!]);
+    const gndFloorPaths = mergeContourPaths([gndMeshData!], 'groundContourPaths');
+    expect(gndTopPaths).toHaveLength(1);
+    expect(gndFloorPaths).toHaveLength(1);
+    const [gndTop] = gndTopPaths;
+    const [gndFloor] = gndFloorPaths;
     expect(gndTop.every((pt) => pt[2] === 1000)).toBe(true);
     expect(gndFloor).toHaveLength(wallVerts);
     expect(gndFloor.every((pt) => pt.length === 2)).toBe(true);
@@ -521,7 +528,7 @@ describe('buildAirspaceMesh', () => {
 
     // When terrain exceeds an MSL ceiling on a GND airspace everywhere, emit only the ceiling contour
     const buriedMeshData = extrudeAirspaceFootprint(footprint!, gndAirspace, 1, () => 1200);
-    expect(buriedMeshData?.contourPaths).toHaveLength(1);
+    expect(mergeContourPaths([buriedMeshData!])).toHaveLength(1);
     expect(buriedMeshData?.groundContourPaths).toBeUndefined();
 
     // Partial-peak (ZRT ALLEVARD style): terrain rises above topM on one corner, so groundContourPaths
@@ -536,10 +543,11 @@ describe('buildAirspaceMesh', () => {
     const partialMeshData = extrudeAirspaceFootprint(footprint!, partialAirspace, 1, (lon, lat) =>
       lon > 6.025 && lat > 45.025 ? 2100 : 400,
     );
-    expect(partialMeshData?.contourPaths).toHaveLength(1);
+    expect(mergeContourPaths([partialMeshData!])).toHaveLength(1);
     expect(partialMeshData?.groundContourPaths).toBeDefined();
-    expect(partialMeshData!.groundContourPaths!.length).toBeGreaterThanOrEqual(1);
-    for (const run of partialMeshData!.groundContourPaths!) {
+    const partialRuns = mergeContourPaths([partialMeshData!], 'groundContourPaths');
+    expect(partialRuns.length).toBeGreaterThanOrEqual(1);
+    for (const run of partialRuns) {
       expect(run.length).toBeGreaterThanOrEqual(2);
       expect(run.some(([lon, lat]) => lon > 6.045 && lat > 45.045)).toBe(false);
     }
@@ -610,7 +618,7 @@ describe('buildAirspaceMesh', () => {
       // Ridge refinement must have subdivided triangles beyond the initial coarse grid
       // and refined perimeter walls/contours where the east-west ridge crosses the boundary
       const baseWallRingVerts = footprint!.wallRings.ends[0] / 2;
-      const wallRingVerts = meshData.contourPaths![0].length;
+      const wallRingVerts = mergeContourPaths([meshData])[0].length;
       expect(wallRingVerts).toBeGreaterThan(baseWallRingVerts);
       const wallFaceCount = (wallRingVerts - 1) * 2;
       const capFaceCount = (meshData.faces.length - wallFaceCount * 3) / 6;
@@ -715,8 +723,9 @@ describe('buildAirspaceMesh', () => {
       expect(culledMesh.positions.length).toBeLessThan(fullMesh.positions.length / 2);
       expect(culledMesh.faces.length).toBeLessThan(fullMesh.faces.length / 2);
       // Outer perimeter at lon 0..10 does not overlap [5..6] × [45..46], so only the local hole contours remain
-      expect(culledMesh.contourPaths).toHaveLength(2);
-      for (const path of culledMesh.contourPaths!) {
+      const culledPaths = mergeContourPaths([culledMesh]);
+      expect(culledPaths).toHaveLength(2);
+      for (const path of culledPaths) {
         for (const pt of path) {
           expect(pt[0]).toBeGreaterThanOrEqual(5);
           expect(pt[0]).toBeLessThanOrEqual(6);
@@ -918,7 +927,7 @@ describe('buildAirspaceMesh', () => {
 
       // 1. Flat terrain: zero boundary splits
       const flatMesh = extrudeAirspaceFootprint(footprint, airspace, 1, () => 500)!;
-      expect(flatMesh.contourPaths![0]).toHaveLength(baseVerts);
+      expect(mergeContourPaths([flatMesh])[0]).toHaveLength(baseVerts);
 
       // 2. Boundary ridge AND boundary valley crossing the perimeter
       const sampleRidgeAndValley = (lon: number, lat: number) => {
@@ -932,7 +941,7 @@ describe('buildAirspaceMesh', () => {
       };
       const mesh = extrudeAirspaceFootprint(footprint, airspace, 1, sampleRidgeAndValley)!;
       assertValidMeshIndices(mesh.positions, mesh.faces);
-      const [topPath, floorPath] = mesh.contourPaths!;
+      const [topPath, floorPath] = mergeContourPaths([mesh]);
       expect(topPath.length).toBeGreaterThan(baseVerts);
       expect(floorPath).toHaveLength(topPath.length);
       expect(topPath[0]).toEqual(topPath[topPath.length - 1]);
@@ -966,7 +975,7 @@ describe('buildAirspaceMesh', () => {
       })!;
       expect(culledMesh).not.toBeNull();
       assertValidMeshIndices(culledMesh.positions, culledMesh.faces);
-      expect(culledMesh.contourPaths!.length).toBeGreaterThan(0);
+      expect(mergeContourPaths([culledMesh]).length).toBeGreaterThan(0);
 
       // 2. Small multi-ring polygon with hole (falls back to triangulateFlatRings2D, usesRawCoords = true)
       const outer = [
@@ -997,8 +1006,9 @@ describe('buildAirspaceMesh', () => {
         Math.abs(lat - 45.005) < 0.002 ? 1500 - (Math.abs(lat - 45.005) / 0.002) * 500 : 1000;
       const smallMesh = extrudeAirspaceFootprint(smallFp, smallAirspace, 1, smallRidge)!;
       assertValidMeshIndices(smallMesh.positions, smallMesh.faces);
-      expect(smallMesh.contourPaths).toHaveLength(2);
-      for (const path of smallMesh.contourPaths!) {
+      const smallPaths = mergeContourPaths([smallMesh]);
+      expect(smallPaths).toHaveLength(2);
+      for (const path of smallPaths) {
         expect(path.length).toBeGreaterThan(5);
         expect(path[0]).toEqual(path[path.length - 1]);
       }
