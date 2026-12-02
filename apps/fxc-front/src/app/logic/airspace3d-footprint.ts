@@ -112,7 +112,7 @@ export function forEachRingVertex(
 
 /**
  * Builds a fast lookup set of packed edge keys for perimeter wall edges in flat rings.
- * Constructed on-demand during terrain ridge refinement so boundary edges stay flush with vertical walls.
+ * Constructed when refining polygons over terrain so boundary edges follow terrain and stay flush with vertical walls.
  */
 export function buildBoundarySegmentSet(
   wallRings: FlatRings,

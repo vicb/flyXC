@@ -33,22 +33,14 @@ const GND_BASE_SINK_M = 250;
 export type GroundSampler = (lon: number, lat: number) => number;
 
 /**
- * Flat typed-array representation of polyline paths (`coords` packed with stride 2 or 3, `ends` holding exclusive end offsets).
- */
-export interface FlatPaths {
-  coords: Float64Array;
-  ends: Uint32Array;
-}
-
-/**
  * Raw 3D vertex coordinates, triangle indices, and optional perimeter contour lines before combining into an ArcGIS Mesh.
  */
 export interface AirspaceMeshData {
   positions: Float64Array;
   faces: Uint32Array;
-  contourPaths?: FlatPaths;
+  contourPaths?: FlatRings;
   /** 2D `[lon, lat]` perimeter paths for `GND` (`floorM === 0`) bases draped on an `on-the-ground` layer. */
-  groundContourPaths?: FlatPaths;
+  groundContourPaths?: FlatRings;
 }
 
 const sharedVertexSpace = new MeshGeoreferencedVertexSpace();

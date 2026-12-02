@@ -652,7 +652,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
    * 1. Selective re-extrusion, regional culling & Distance LOD: Pure MSL airspaces are extruded once and cached permanently.
    *    Ground-referenced airspaces re-extrude only when their terrain signature changes, oversized polygons (> 4°) cull
    *    to a quantized window around the view center, and distant airspaces skip ridge refinement (> 30 km) and contours (> 40 km).
-   * 2. Category Batch Merging: Concatenates meshes and contours into at most 4 Mesh + 4 Polyline graphics.
+   * 2. Category Batch Merging: Concatenates meshes and contours into at most 4 Mesh + 4 3D Polyline + 4 ground-draped Polyline graphics.
    * 3. FNV-1a Signature Hashing: Skips GPU graphic reallocation when a category's signature is unchanged.
    */
   private rebuildMeshes(onlyGroundRef: boolean): void {

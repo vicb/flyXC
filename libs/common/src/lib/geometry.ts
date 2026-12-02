@@ -99,41 +99,26 @@ export function pointInFlatPolygon(
     return false;
   }
 
-  // Fast path for the exterior boundary (ringStart)
   let inside = false;
-  let xj = coords[end0 - 2];
-  let yj = coords[end0 - 1];
-  for (let i = start0; i < end0; i += 2) {
-    const xi = coords[i];
-    const yi = coords[i + 1];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) {
-      inside = !inside;
-    }
-    xj = xi;
-    yj = yi;
-  }
-
-  // Fast exit: if outside the exterior ring or no holes exist, no need to check holes
-  if (!inside || ringEnd - ringStart === 1) {
-    return inside;
-  }
-
-  // Check interior holes (rings ringStart + 1 .. ringEnd - 1)
-  let start = end0;
-  for (let r = ringStart + 1; r < ringEnd; r++) {
+  let start = start0;
+  for (let r = ringStart; r < ringEnd; r++) {
     const end = ends[r];
     if (end - start >= 6) {
-      let hxj = coords[end - 2];
-      let hyj = coords[end - 1];
+      let xj = coords[end - 2];
+      let yj = coords[end - 1];
       for (let i = start; i < end; i += 2) {
-        const hxi = coords[i];
-        const hyi = coords[i + 1];
-        if (hyi > y !== hyj > y && x < ((hxj - hxi) * (y - hyi)) / (hyj - hyi) + hxi) {
+        const xi = coords[i];
+        const yi = coords[i + 1];
+        if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) {
           inside = !inside;
         }
-        hxj = hxi;
-        hyj = hyi;
+        xj = xi;
+        yj = yi;
       }
+    }
+    // Fast exit: if outside the exterior ring or no holes exist, no need to check holes.
+    if (r === ringStart && (!inside || ringEnd - ringStart === 1)) {
+      return inside;
     }
     start = end;
   }
@@ -149,37 +134,67 @@ export function pointInFlatPolygon(
  * @param maxStepMeters - Optional maximum allowed segment length in meters. If <= 0 or omitted, only duplicate points are stripped.
  * @returns Flat coordinates and ends with subdivided/cleaned rings.
  */
-export function densifyFlatRings(
-  coords: ArrayLike<number>,
-  ends: ArrayLike<number>,
-  maxStepMeters = 0,
-): { coords: Float64Array; ends: Uint32Array } {
+const EMPTY_F64 = new Float64Array(0);
+const EMPTY_U32 = new Uint32Array(0);
+
+export function densifyFlatRings(coords: ArrayLike<number>, ends: ArrayLike<number>, maxStepMeters = 0): FlatRings {
   const numRings = ends.length;
   if (numRings === 0) {
-    return { coords: new Float64Array(0), ends: new Uint32Array(0) };
+    return { coords: EMPTY_F64, ends: EMPTY_U32 };
   }
 
   const maxStepM2 = maxStepMeters > 0 ? maxStepMeters * maxStepMeters : 0;
 
-  // Pass 1: Count required vertices to allocate exact TypedArray once (zero reallocations)
-  let totalVertices = 0;
-  let hasSubdivisions = false;
-  let hasDuplicates = false;
-  let validRingCount = 0;
+  // Lazy-allocated output buffers: only created if a ring is dropped, a duplicate is removed, or a segment is subdivided.
+  let outCoords: Float64Array = EMPTY_F64;
+  let outEnds: Uint32Array = EMPTY_U32;
+  let outCount = 0;
+  let outRingIdx = 0;
+
+  const initBuffers = (copyCoordsLen: number, copyRingsLen: number, extraCoords = 0): void => {
+    outCoords = new Float64Array(Math.max(coords.length + extraCoords, 64));
+    if (coords instanceof Float64Array) {
+      outCoords.set(coords.subarray(0, copyCoordsLen));
+    } else {
+      for (let k = 0; k < copyCoordsLen; k++) {
+        outCoords[k] = coords[k];
+      }
+    }
+    outEnds = new Uint32Array(numRings);
+    for (let k = 0; k < copyRingsLen; k++) {
+      outEnds[k] = ends[k];
+    }
+    outCount = copyCoordsLen;
+    outRingIdx = copyRingsLen;
+  };
+
+  const appendCoord = (lon: number, lat: number): void => {
+    if (outCount + 2 > outCoords.length) {
+      const next = new Float64Array(Math.max(outCoords.length * 2, outCount + 2));
+      next.set(outCoords.subarray(0, outCount));
+      outCoords = next;
+    }
+    outCoords[outCount++] = lon;
+    outCoords[outCount++] = lat;
+  };
 
   let start = 0;
   for (let r = 0; r < numRings; r++) {
     const end = ends[r];
-    const count = (end - start) >> 1;
-    if (count < 3) {
+    if ((end - start) >> 1 < 3) {
+      if (outCoords === EMPTY_F64) {
+        initBuffers(start, r);
+      }
       start = end;
       continue;
     }
 
-    validRingCount++;
-    let ringVertices = 1;
+    const ringStartIdx = outCoords !== EMPTY_F64 ? outCount : start;
     let prevLon = coords[start];
     let prevLat = coords[start + 1];
+    if (outCoords !== EMPTY_F64) {
+      appendCoord(prevLon, prevLat);
+    }
 
     const cosLat = Math.max(0.1, Math.cos((prevLat * Math.PI) / 180));
     const mPerDegLon = METERS_PER_DEG_LAT * cosLat;
@@ -188,73 +203,9 @@ export function densifyFlatRings(
       const currLon = coords[i];
       const currLat = coords[i + 1];
       if (currLon === prevLon && currLat === prevLat) {
-        hasDuplicates = true;
-        continue;
-      }
-      if (maxStepM2 > 0) {
-        const dx = (currLon - prevLon) * mPerDegLon;
-        const dy = (currLat - prevLat) * METERS_PER_DEG_LAT;
-        const d2 = dx * dx + dy * dy;
-        if (d2 > maxStepM2) {
-          const segLenM = Math.sqrt(d2);
-          const steps = Math.ceil(segLenM / maxStepMeters);
-          if (steps > 1) {
-            hasSubdivisions = true;
-            ringVertices += steps - 1;
-          }
+        if (outCoords === EMPTY_F64) {
+          initBuffers(i, r);
         }
-      }
-      ringVertices++;
-      prevLon = currLon;
-      prevLat = currLat;
-    }
-
-    if (ringVertices >= 3) {
-      totalVertices += ringVertices;
-    }
-    start = end;
-  }
-
-  // Fast path: if no points were added or removed and all rings valid
-  if (
-    !hasSubdivisions &&
-    !hasDuplicates &&
-    validRingCount === numRings &&
-    coords instanceof Float64Array &&
-    ends instanceof Uint32Array
-  ) {
-    return { coords, ends };
-  }
-
-  // Pass 2: Allocate exact output buffers and populate
-  const outCoords = new Float64Array(totalVertices * 2);
-  const outEnds = new Uint32Array(validRingCount);
-  let outCount = 0;
-  let outRingIdx = 0;
-
-  start = 0;
-  for (let r = 0; r < numRings; r++) {
-    const end = ends[r];
-    const count = (end - start) >> 1;
-    if (count < 3) {
-      start = end;
-      continue;
-    }
-
-    const ringStartIdx = outCount;
-    let prevLon = coords[start];
-    let prevLat = coords[start + 1];
-
-    outCoords[outCount++] = prevLon;
-    outCoords[outCount++] = prevLat;
-
-    const cosLat = Math.max(0.1, Math.cos((prevLat * Math.PI) / 180));
-    const mPerDegLon = METERS_PER_DEG_LAT * cosLat;
-
-    for (let i = start + 2; i < end; i += 2) {
-      const currLon = coords[i];
-      const currLat = coords[i + 1];
-      if (currLon === prevLon && currLat === prevLat) {
         continue;
       }
       if (maxStepM2 > 0) {
@@ -262,38 +213,48 @@ export function densifyFlatRings(
         const dy = (currLat - prevLat) * METERS_PER_DEG_LAT;
         const d2 = dx * dx + dy * dy;
         if (d2 > maxStepM2) {
-          const segLenM = Math.sqrt(d2);
-          const steps = Math.ceil(segLenM / maxStepMeters);
+          const steps = Math.ceil(Math.sqrt(d2) / maxStepMeters);
           if (steps > 1) {
+            if (outCoords === EMPTY_F64) {
+              initBuffers(i, r, (steps - 1) * 2);
+            }
             const invSteps = 1 / steps;
             const dLon = currLon - prevLon;
             const dLat = currLat - prevLat;
             for (let k = 1; k < steps; k++) {
               const t = k * invSteps;
-              outCoords[outCount++] = prevLon + dLon * t;
-              outCoords[outCount++] = prevLat + dLat * t;
+              appendCoord(prevLon + dLon * t, prevLat + dLat * t);
             }
           }
         }
       }
-      outCoords[outCount++] = currLon;
-      outCoords[outCount++] = currLat;
+      if (outCoords !== EMPTY_F64) {
+        appendCoord(currLon, currLat);
+      }
       prevLon = currLon;
       prevLat = currLat;
     }
 
-    const ringVertices = (outCount - ringStartIdx) >> 1;
-    if (ringVertices >= 3) {
-      outEnds[outRingIdx++] = outCount;
-    } else {
-      outCount = ringStartIdx;
+    if (outCoords !== EMPTY_F64) {
+      if ((outCount - ringStartIdx) >> 1 >= 3) {
+        outEnds[outRingIdx++] = outCount;
+      } else {
+        outCount = ringStartIdx;
+      }
     }
     start = end;
   }
 
+  if (outCoords === EMPTY_F64) {
+    return {
+      coords: coords instanceof Float64Array ? coords : Float64Array.from(coords),
+      ends: ends instanceof Uint32Array ? ends : Uint32Array.from(ends),
+    };
+  }
+
   return {
-    coords: outCoords,
-    ends: outRingIdx === validRingCount ? outEnds : outEnds.slice(0, outRingIdx),
+    coords: outCount === outCoords.length ? outCoords : outCoords.subarray(0, outCount),
+    ends: outRingIdx === outEnds.length ? outEnds : outEnds.subarray(0, outRingIdx),
   };
 }
 
@@ -319,32 +280,12 @@ export function simplifyDPStep(
   let maxSqDist = sqTol;
   let index = 0;
 
-  const p1 = points[first];
-  const p2 = points[last];
-  const x1 = p1[0];
-  const y1 = p1[1];
-  const dx = p2[0] - x1;
-  const dy = p2[1] - y1;
-  const l2 = dx * dx + dy * dy;
-  const invL2 = l2 > 0 ? 1 / l2 : 0;
+  const [x1, y1] = points[first];
+  const [x2, y2] = points[last];
 
   for (let i = first + 1; i < last; i++) {
     const pi = points[i];
-    const px = pi[0];
-    const py = pi[1];
-    let sqDist: number;
-    if (l2 === 0) {
-      const rx = px - x1;
-      const ry = py - y1;
-      sqDist = rx * rx + ry * ry;
-    } else {
-      let t = ((px - x1) * dx + (py - y1) * dy) * invL2;
-      if (t < 0) t = 0;
-      else if (t > 1) t = 1;
-      const rx = px - (x1 + dx * t);
-      const ry = py - (y1 + dy * t);
-      sqDist = rx * rx + ry * ry;
-    }
+    const sqDist = pointToSegmentSquared2D(pi[0], pi[1], x1, y1, x2, y2);
     if (sqDist > maxSqDist) {
       index = i;
       maxSqDist = sqDist;

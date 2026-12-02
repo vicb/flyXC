@@ -96,7 +96,7 @@ export enum Activity {
   LastValue = Unknown,
 }
 
-// Any update in this function should be reflected for the 3D airspaces.
+// Used by both 2D and 3D airspaces.
 export function isAirspaceVisible(
   icaoClass: Class,
   visibleClasses: Class[],
@@ -120,129 +120,85 @@ export function isAirspaceVisible(
   return false;
 }
 
+const CLASS_BY_NAME: Record<string, Class> = {
+  A: Class.A,
+  B: Class.B,
+  C: Class.C,
+  D: Class.D,
+  E: Class.E,
+  F: Class.F,
+  G: Class.G,
+  SUA: Class.SUA,
+};
+
 export function decodeClass(className: string): Class {
-  switch (className.toUpperCase()) {
-    case 'A':
-      return Class.A;
-    case 'B':
-      return Class.B;
-    case 'C':
-      return Class.C;
-    case 'D':
-      return Class.D;
-    case 'E':
-      return Class.E;
-    case 'F':
-      return Class.F;
-    case 'G':
-      return Class.G;
-    case 'SUA':
-      return Class.SUA;
-    default:
-      throw new Error(`Unknown class ${className}`);
+  const key = className.toUpperCase();
+  if (!Object.hasOwn(CLASS_BY_NAME, key)) {
+    throw new Error(`Unknown class ${className}`);
   }
+  return CLASS_BY_NAME[key];
 }
+
+const CLASS_NAMES: Record<Class, string> = {
+  [Class.A]: 'A',
+  [Class.B]: 'B',
+  [Class.C]: 'C',
+  [Class.D]: 'D',
+  [Class.E]: 'E',
+  [Class.F]: 'F',
+  [Class.G]: 'G',
+  [Class.SUA]: '',
+};
 
 export function getClassName(icaoClass: Class): string {
-  switch (icaoClass) {
-    case Class.A:
-      return 'A';
-    case Class.B:
-      return 'B';
-    case Class.C:
-      return 'C';
-    case Class.D:
-      return 'D';
-    case Class.E:
-      return 'E';
-    case Class.F:
-      return 'F';
-    case Class.G:
-      return 'G';
-    case Class.SUA:
-      return '';
-  }
+  return CLASS_NAMES[icaoClass];
 }
 
+const TYPE_NAMES: Record<Exclude<Type, Type.LastValue>, string> = {
+  [Type.Other]: '',
+  [Type.Restricted]: 'Restricted',
+  [Type.Danger]: 'Danger',
+  [Type.Prohibited]: 'Prohibited',
+  [Type.CTR]: 'CTR',
+  [Type.TMZ]: 'TMZ',
+  [Type.RMZ]: 'RMZ',
+  [Type.TMA]: 'TMA',
+  [Type.TRA]: 'TRA',
+  [Type.TSA]: 'TSA',
+  [Type.FIR]: 'FIR',
+  [Type.UIR]: 'UIR',
+  [Type.ADIZ]: 'ADIZ',
+  [Type.ATZ]: 'ATZ',
+  [Type.MATZ]: 'MATZ',
+  [Type.Airway]: 'Airway',
+  [Type.MTR]: 'MTR',
+  [Type.AlertArea]: 'Alert area',
+  [Type.WarningArea]: 'Warning area',
+  [Type.ProtectedArea]: 'Protected area',
+  [Type.HTZ]: 'HTZ',
+  [Type.GlidingSector]: 'Gliding',
+  [Type.TRP]: 'TRP',
+  [Type.TIZ]: 'TIZ',
+  [Type.TIA]: 'TIA',
+  [Type.MTA]: 'MTA',
+  [Type.CTA]: 'CTA',
+  [Type.ACC]: 'ACC',
+  [Type.RecreationalActivity]: 'Recreational activity',
+  [Type.LowAltitudeOverflightRestriction]: 'Low altitude restriction',
+  [Type.MRT]: 'MRT',
+  [Type.TFR]: 'TFR',
+  [Type.VFRSector]: 'VFR',
+  [Type.FISSector]: 'FIS',
+  [Type.LowerTrafficArea]: 'Lower traffic area',
+  [Type.UpperTrafficArea]: 'Upper traffic area',
+  [Type.MilitaryControlledTowerRegion]: 'Military controlled tower region',
+};
+
 export function getTypeName(type: Type): string {
-  switch (type) {
-    case Type.Other:
-      return '';
-    case Type.Restricted:
-      return 'Restricted';
-    case Type.Danger:
-      return 'Danger';
-    case Type.Prohibited:
-      return 'Prohibited';
-    case Type.CTR:
-      return 'CTR';
-    case Type.TMZ:
-      return 'TMZ';
-    case Type.RMZ:
-      return 'RMZ';
-    case Type.TMA:
-      return 'TMA';
-    case Type.TRA:
-      return 'TRA';
-    case Type.TSA:
-      return 'TSA';
-    case Type.FIR:
-      return 'FIR';
-    case Type.UIR:
-      return 'UIR';
-    case Type.ADIZ:
-      return 'ADIZ';
-    case Type.ATZ:
-      return 'ATZ';
-    case Type.MATZ:
-      return 'MATZ';
-    case Type.Airway:
-      return 'Airway';
-    case Type.MTR:
-      return 'MTR';
-    case Type.AlertArea:
-      return 'Alert area';
-    case Type.WarningArea:
-      return 'Warning area';
-    case Type.ProtectedArea:
-      return 'Protected area';
-    case Type.HTZ:
-      return 'HTZ';
-    case Type.GlidingSector:
-      return 'Gliding';
-    case Type.TRP:
-      return 'TRP';
-    case Type.TIZ:
-      return 'TIZ';
-    case Type.TIA:
-      return 'TIA';
-    case Type.MTA:
-      return 'MTA';
-    case Type.CTA:
-      return 'CTA';
-    case Type.ACC:
-      return 'ACC';
-    case Type.RecreationalActivity:
-      return 'Recreational activity';
-    case Type.LowAltitudeOverflightRestriction:
-      return 'Low altitude restriction';
-    case Type.MRT:
-      return 'MRT';
-    case Type.TFR:
-      return 'TFR';
-    case Type.VFRSector:
-      return 'VFR';
-    case Type.FISSector:
-      return 'FIS';
-    case Type.LowerTrafficArea:
-      return 'Lower traffic area';
-    case Type.UpperTrafficArea:
-      return 'Upper traffic area';
-    case Type.MilitaryControlledTowerRegion:
-      return 'Military controlled tower region';
-    case Type.LastValue:
-      throw new Error('Invalid type');
+  if (type === Type.LastValue) {
+    throw new Error('Invalid type');
   }
+  return TYPE_NAMES[type];
 }
 
 export interface AirspaceTyped {
@@ -317,7 +273,7 @@ export function toTypedAirspace(
 }
 
 // Pseudo type is legacy and only used for the color of the airspace as of now.
-// Any update in this function should be reflected in the 3D airspaces.
+// Used by both 2D and 3D airspaces.
 export function getAirspaceColorCategory(airspace: AirspaceTyped): AirspaceColorCategory {
   switch (airspace.icaoClass) {
     case Class.A:
@@ -617,7 +573,7 @@ function getAirspaceOverride(id: number, date: Date): Partial<AirspaceTyped> | u
         : undefined;
 
     case 2: // TMA CLERMONT 2.1 (VOL LIBRE)
-    case 3: // TMA CLERMONT 2.2 CHAMPEIX (VOL LIBRE)
+    case 3: // TMA CLERMONT 2.2 CHAMPEIX (VOL LIBRE): active on weekend/holiday or Mon-Fri in Apr-Oct or 12:00-23:59 UTC
       return {
         type: Type.TMA,
         icaoClass: Class.G,
@@ -638,7 +594,7 @@ function getAirspaceOverride(id: number, date: Date): Partial<AirspaceTyped> | u
         ...createTopM(isClermontLowerPeriod(tzDate) ? 2590 : isSaturday(tzDate) || isSunday(tzDate) ? 2895 : 2590),
       };
 
-    case 6: // TMA CLERMONT5.1 PUY DE DOME (VOL LIBRE)
+    case 6: // TMA CLERMONT 5.1 PUY DE DOME (VOL LIBRE): active on weekend/holiday or May-Oct or 12:00-23:59 UTC
       return {
         type: Type.TMA,
         icaoClass: Class.G,
