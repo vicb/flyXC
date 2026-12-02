@@ -79,7 +79,7 @@ describe('renderTiles', () => {
 
     const fetchInfoMap = new Map([
       [
-        123,
+        '10/0/0',
         {
           abort: new AbortController(),
           renderTo: new Map([[0, canvas]]),
@@ -88,7 +88,7 @@ describe('renderTiles', () => {
     ]);
 
     renderTiles(
-      123,
+      '10/0/0',
       fetchInfoMap,
       mockVectorTile,
       2000,
@@ -162,20 +162,36 @@ describe('AspMapType', () => {
     const fetchSpy = vi.spyOn(common, 'fetchPmtilesTile').mockImplementation(() => new Promise(() => undefined));
 
     try {
-      const overlay = new AspMapType(1000, 11, 14);
-      const c1 = overlay.getTile({ x: 2, y: 4 } as any, 14, document);
-      const c2 = overlay.getTile({ x: 3, y: 5 } as any, 14, document);
+      const overlay = new AspMapType(1000);
+      expect(overlay.tileSize.width).toBe(256);
+      expect(overlay.tileSize.height).toBe(256);
+
+      const outOfRange = overlay.getTile({ x: 0, y: 0 } as any, 1, document);
+      expect(outOfRange.tagName).toBe('DIV');
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      const c1 = overlay.getTile({ x: 2, y: 4 } as any, 11, document);
+      const c2 = overlay.getTile({ x: 3, y: 5 } as any, 11, document);
 
       expect(fetchSpy).toHaveBeenCalledTimes(1);
-      expect(fetchSpy).toHaveBeenCalledWith(expect.any(String), 11, 1, 2, expect.any(AbortSignal));
-      expect(c1.dataset.fetchKey).toBe(c2.dataset.fetchKey);
+      expect(fetchSpy).toHaveBeenCalledWith(expect.any(String), 10, 1, 2, expect.any(AbortSignal));
+      expect(c1.dataset.fetchKey).toBe('11/1/2');
+      expect(c2.dataset.fetchKey).toBe('11/1/2');
       expect(c1.dataset.renderKey).not.toBe(c2.dataset.renderKey);
       expect(overlay.fetchInfoMap.size).toBe(1);
-      expect(overlay.fetchInfoMap.get(Number(c1.dataset.fetchKey))?.renderTo.size).toBe(2);
+      expect(overlay.fetchInfoMap.get('11/1/2')?.renderTo.size).toBe(2);
+
+      // Different map zoom uses a distinct fetchKey so in-flight requests do not collide across zooms.
+      const c3 = overlay.getTile({ x: 4, y: 8 } as any, 12, document);
+      expect(c3.dataset.fetchKey).toBe('12/1/2');
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(overlay.fetchInfoMap.size).toBe(2);
 
       overlay.releaseTile(c1);
-      expect(overlay.fetchInfoMap.size).toBe(1);
+      expect(overlay.fetchInfoMap.size).toBe(2);
       overlay.releaseTile(c2);
+      expect(overlay.fetchInfoMap.size).toBe(1);
+      overlay.releaseTile(c3);
       expect(overlay.fetchInfoMap.size).toBe(0);
     } finally {
       fetchSpy.mockRestore();

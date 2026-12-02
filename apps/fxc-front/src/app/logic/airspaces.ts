@@ -15,7 +15,6 @@ import {
 import { classifyRingsFlat, FeatureType, VectorTile } from 'mapbox-vector-tile';
 
 const KEY_X_MULTIPLIER = 2 ** 25;
-const MAX_RENDER_TILE_SIZE = 4 * AIRSPACE_TILE_SIZE;
 
 // Information about a tile fetch.
 // A single tile can render to multiple canvas when mapZoom > MAX_AIRSPACE_TILE_ZOOM
@@ -164,80 +163,114 @@ export class AspMapType {
   types: Type[] = [];
   active_ = true;
   date = new Date();
-  private tileZoom?: number;
-  private fixedMapZoom?: number;
+  // FetchInfo indexed by fetch key (`${mapZoom}/${fetchX}/${fetchY}`).
+  fetchInfoMap: Map<string, FetchInfo> = new Map();
 
-  // FetchInfo indexed by fetch key.
-  fetchInfoMap: Map<number, FetchInfo> = new Map();
-
-  set active(value: boolean) {
-    this.active_ = value;
-    if (value == false) {
-      for (const info of this.fetchInfoMap.values()) {
-        info.abort.abort();
-        info.renderTo.clear();
-      }
-      this.fetchInfoMap.clear();
-    }
-  }
-
-  get active(): boolean {
-    return this.active_;
-  }
-
-  constructor(altitude: number, tileZoom: number, fixedMapZoom?: number) {
+  constructor(altitude: number, minZoom = 2, maxZoom = 17) {
     this.altitude = altitude || 1000;
-    if (fixedMapZoom != null) {
-      this.minZoom = this.maxZoom = fixedMapZoom;
-      this.tileZoom = tileZoom;
-      this.fixedMapZoom = fixedMapZoom;
-      const { renderSize } = getTileSize(fixedMapZoom, tileZoom);
-      this.tileSize = new google.maps.Size(renderSize, renderSize);
-    } else {
-      this.minZoom = 2;
-      this.maxZoom = tileZoom;
-      this.tileSize = new google.maps.Size(AIRSPACE_TILE_SIZE, AIRSPACE_TILE_SIZE);
-    }
+    this.minZoom = minZoom;
+    this.maxZoom = maxZoom;
+    this.tileSize = new google.maps.Size(AIRSPACE_TILE_SIZE, AIRSPACE_TILE_SIZE);
   }
 
-  getTile(coord: google.maps.Point, zoom: number, doc: Document): HTMLElement {
-    return getTile(
-      coord,
-      this.fixedMapZoom ?? zoom,
-      this.tileZoom ?? zoom,
-      doc,
-      this.altitude,
-      this.classes,
-      this.types,
-      this.active,
-      this.fetchInfoMap,
-      this.date,
-      this.opacity,
-    );
+  getTile(coord: Point, zoom: number, doc: Document): HTMLElement {
+    if (zoom < this.minZoom || zoom > this.maxZoom) {
+      return doc.createElement('div');
+    }
+
+    const tileZoom = Math.min(zoom, MAX_AIRSPACE_TILE_ZOOM);
+    const renderZoom = 2 ** (zoom - tileZoom);
+    const fetchX = Math.floor(coord.x / renderZoom);
+    const fetchY = Math.floor(coord.y / renderZoom);
+    const fetchKey = `${zoom}/${fetchX}/${fetchY}`;
+    const modX = ((coord.x % renderZoom) + renderZoom) % renderZoom;
+    const modY = ((coord.y % renderZoom) + renderZoom) % renderZoom;
+    const renderKey = getCoordKey(modX * AIRSPACE_TILE_SIZE, modY * AIRSPACE_TILE_SIZE);
+
+    const canvas = doc.createElement('canvas');
+    canvas.dataset.fetchKey = fetchKey;
+    canvas.dataset.renderKey = String(renderKey);
+
+    const fetchInfo = this.fetchInfoMap.get(fetchKey);
+    if (fetchInfo != null) {
+      // Google Maps can request the same tile again before releasing it (e.g. fractional zoom).
+      fetchInfo.renderTo.set(renderKey, canvas);
+      return canvas;
+    }
+
+    const abort = new AbortController();
+    this.fetchInfoMap.set(fetchKey, {
+      abort,
+      renderTo: new Map([[renderKey, canvas]]),
+    });
+
+    fetchPmtilesTile(
+      getAirspacePmtilesUrl(import.meta.env.VITE_AIRSPACE_SERVER),
+      tileZoom,
+      fetchX,
+      fetchY,
+      abort.signal,
+    )
+      .then((buffer) => {
+        if (buffer == null) {
+          if (this.fetchInfoMap.get(fetchKey)?.abort === abort) {
+            this.fetchInfoMap.delete(fetchKey);
+          }
+          return;
+        }
+        const vectorTile = new VectorTile(new Uint8Array(buffer));
+        renderTiles(
+          fetchKey,
+          this.fetchInfoMap,
+          vectorTile,
+          this.altitude,
+          this.classes,
+          this.types,
+          zoom,
+          tileZoom,
+          this.date,
+          this.opacity,
+        );
+      })
+      .catch((e) => {
+        if (this.fetchInfoMap.get(fetchKey)?.abort === abort) {
+          this.fetchInfoMap.delete(fetchKey);
+        }
+        if (e.name !== 'AbortError') {
+          throw e;
+        }
+      });
+
+    return canvas;
+  }
+
+  abortAll(): void {
+    for (const info of this.fetchInfoMap.values()) {
+      info.abort.abort();
+      info.renderTo.clear();
+    }
+    this.fetchInfoMap.clear();
   }
 
   releaseTile(el: HTMLElement): void {
     const fetchKey = el.dataset.fetchKey;
     if (fetchKey == null) {
-      // Only canvas have keys.
-      // Tiles without airspaces (div) have none.
       return;
     }
-    const fetchInfo = this.fetchInfoMap.get(Number(fetchKey));
+    const fetchInfo = this.fetchInfoMap.get(fetchKey);
     if (fetchInfo == null) {
-      // All the tiles for this fetch have been rendered
       return;
     }
-    const renderKey = el.dataset.renderKey;
-    if (renderKey != null && fetchInfo.renderTo.get(Number(renderKey)) == el) {
-      // There is a bug in Google Maps where a tile is fetched multiple times and then released.
-      // Only the tile from the last fetch should be release.
-      // We detect that by comparing the element passed to the one rendered to.
-      fetchInfo.renderTo.delete(Number(renderKey));
-      if (fetchInfo.renderTo.size == 0) {
-        // No more tile to render for this fetch, aborting.
+    const renderKeyStr = el.dataset.renderKey;
+    if (renderKeyStr == null) {
+      return;
+    }
+    const renderKey = Number(renderKeyStr);
+    if (fetchInfo.renderTo.get(renderKey) === el) {
+      fetchInfo.renderTo.delete(renderKey);
+      if (fetchInfo.renderTo.size === 0) {
         fetchInfo.abort.abort();
-        this.fetchInfoMap.delete(Number(fetchKey));
+        this.fetchInfoMap.delete(fetchKey);
       }
     }
   }
@@ -249,90 +282,6 @@ export class AspMapType {
     this.types = options.types;
     this.date = options.date;
   }
-
-  // minZoom and maxZoom are not taken into account by the Google Maps API for overlay map types.
-  // We need to manually activate the layers for the current zoom level.
-  setCurrentZoom(zoom: number): void {
-    this.active = zoom >= this.minZoom && zoom <= this.maxZoom;
-  }
-}
-
-// Fetch a vector tile and returns a canvas.
-// altitude is expressed in meters.
-function getTile(
-  coord: Point,
-  mapZoom: number,
-  tileZoom: number,
-  doc: Document,
-  altitude: number,
-  showClasses: Class[],
-  showTypes: Type[],
-  active: boolean,
-  fetchInfoMap: Map<number, FetchInfo>,
-  date: Date,
-  opacity: number,
-): HTMLElement {
-  if (!active) {
-    return doc.createElement('div');
-  }
-
-  const { renderSize, fetchSize } = getTileSize(mapZoom, tileZoom);
-  const renderZoom = fetchSize / renderSize;
-  // Coordinates of the tile to fetch.
-  const fetchX = Math.floor(coord.x / renderZoom);
-  const fetchY = Math.floor(coord.y / renderZoom);
-  const fetchKey = getCoordKey(fetchX, fetchY);
-  // Coordinates of the tile to render from the fetched tile.
-  const renderKey = getCoordKey((coord.x % renderZoom) * renderSize, (coord.y % renderZoom) * renderSize);
-
-  const canvas = doc.createElement('canvas');
-  canvas.dataset.fetchKey = String(fetchKey);
-  canvas.dataset.renderKey = String(renderKey);
-
-  const fetchInfo = fetchInfoMap.get(fetchKey);
-
-  if (fetchInfo != null) {
-    // There is a bug in Google Maps where the same tile is fetched again before being released.
-    // This seems to be linked to fractional zoom.
-    // In this case we only update the target canvas and keep the ongoing request.
-    fetchInfo.renderTo.set(renderKey, canvas);
-    return canvas;
-  }
-
-  const abort = new AbortController();
-
-  fetchInfoMap.set(fetchKey, {
-    abort,
-    renderTo: new Map([[renderKey, canvas]]),
-  });
-
-  fetchPmtilesTile(getAirspacePmtilesUrl(import.meta.env.VITE_AIRSPACE_SERVER), tileZoom, fetchX, fetchY, abort.signal)
-    .then((buffer) => {
-      if (buffer == null) {
-        return;
-      }
-      const vectorTile = new VectorTile(new Uint8Array(buffer));
-      renderTiles(
-        fetchKey,
-        fetchInfoMap,
-        vectorTile,
-        altitude,
-        showClasses,
-        showTypes,
-        mapZoom,
-        tileZoom,
-        date,
-        opacity,
-      );
-    })
-    .catch((e) => {
-      // AbortError are expected when aborting a request.
-      if (e.name !== 'AbortError') {
-        throw e;
-      }
-    });
-
-  return canvas;
 }
 
 /**
@@ -341,8 +290,8 @@ function getTile(
  * When the tileZoom is less than the mapZoom, the same tile can be rendered to multiple canvas.
  */
 export function renderTiles(
-  fetchKey: number,
-  fetchInfoMap: Map<number, FetchInfo>,
+  fetchKey: string,
+  fetchInfoMap: Map<string, FetchInfo>,
   vectorTile: VectorTile,
   altitude: number,
   showClasses: Class[],
@@ -364,8 +313,8 @@ export function renderTiles(
     return;
   }
 
-  const { renderSize, fetchSize } = getTileSize(mapZoom, tileZoom);
-  const renderZoom = fetchSize / renderSize;
+  const renderSize = AIRSPACE_TILE_SIZE;
+  const renderZoom = 2 ** (mapZoom - tileZoom);
 
   for (const [renderKey, canvas] of fetchInfo.renderTo) {
     const [renderX, renderY] = getXYFromCoordKey(renderKey);
@@ -443,16 +392,4 @@ function getCoordKey(x: number, y: number): number {
 // Computes x and y from a key.
 function getXYFromCoordKey(key: number): [x: number, y: number] {
   return [Math.floor(key / KEY_X_MULTIPLIER), key % KEY_X_MULTIPLIER];
-}
-
-// Return the tile sizes.
-//
-// fetchSize is the size of of a fetched tile.
-// renderSize is the size of a rendered tile.
-//
-// One fetched tile could be rendered with multiple tiles
-function getTileSize(mapZoom: number, tileZoom: number): { renderSize: number; fetchSize: number } {
-  const fetchSize = 2 ** (mapZoom - tileZoom) * AIRSPACE_TILE_SIZE;
-  const renderSize = Math.min(fetchSize, MAX_RENDER_TILE_SIZE);
-  return { renderSize, fetchSize };
 }
