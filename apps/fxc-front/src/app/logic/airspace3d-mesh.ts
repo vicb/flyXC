@@ -38,6 +38,8 @@ export interface AirspaceMeshData {
   positions: Float64Array;
   faces: Uint32Array;
   contourPaths?: number[][][];
+  /** 2D `[lon, lat]` perimeter paths for `GND` (`floorM === 0`) bases draped on an `on-the-ground` layer. */
+  groundContourPaths?: number[][][];
 }
 
 const sharedVertexSpace = new MeshGeoreferencedVertexSpace();
@@ -383,6 +385,38 @@ export interface ExtrudeAirspaceFootprintOptions {
   cullBounds?: Bounds2D;
 }
 
+function appendClippedGroundRun(
+  groundContourPaths: number[][][],
+  activeRun: number[][] | undefined,
+  lon: number,
+  lat: number,
+  h: number,
+  prevLon: number,
+  prevLat: number,
+  prevH: number,
+  isFirst: boolean,
+): number[][] | undefined {
+  if (h > 0) {
+    if (!activeRun) {
+      activeRun = [];
+      if (!isFirst && prevH <= 0) {
+        const t = prevH / (prevH - h);
+        activeRun.push([prevLon + t * (lon - prevLon), prevLat + t * (lat - prevLat)]);
+      }
+    }
+    activeRun.push([lon, lat]);
+    return activeRun;
+  }
+  if (activeRun) {
+    const t = prevH / (prevH - h);
+    activeRun.push([prevLon + t * (lon - prevLon), prevLat + t * (lat - prevLat)]);
+    if (activeRun.length >= 2) {
+      groundContourPaths.push(activeRun);
+    }
+  }
+  return undefined;
+}
+
 /**
  * Synchronously extrudes a cached 2D {@link AirspaceFootprint} into raw 3D vertex and index buffers.
  */
@@ -459,7 +493,9 @@ export function extrudeAirspaceFootprint(
 
   const positions = new Float64Array(totalVertices * 3);
   const faces = new Uint32Array(totalIndices);
-  const contourPaths: number[][][] = [];
+  const emitContours = !options?.skipContours;
+  const contourPaths: number[][][] | undefined = emitContours ? [] : undefined;
+  const groundContourPaths: number[][][] | undefined = emitContours ? [] : undefined;
   let vCursor = 0;
   let fCursor = 0;
 
@@ -471,10 +507,14 @@ export function extrudeAirspaceFootprint(
       start = end;
       continue;
     }
-    const emitContours = !options?.skipContours;
+    const emitFloorContours = emitContours && Math.abs(topOffset - floorOffset) > 0.1;
     const ringBase = vCursor;
     const topPath: number[][] | undefined = emitContours ? [] : undefined;
-    const floorPath: number[][] | undefined = emitContours ? [] : undefined;
+    const floorPath: number[][] | undefined = emitFloorContours && !sinkZeroFloor ? [] : undefined;
+    let activeGroundRun: number[][] | undefined;
+    let prevLon = 0;
+    let prevLat = 0;
+    let prevH = 0;
     for (let i = start; i < end; i += 2) {
       const lon = coords[i];
       const lat = coords[i + 1];
@@ -506,15 +546,35 @@ export function extrudeAirspaceFootprint(
 
       if (emitContours) {
         topPath!.push([lon, lat, topZ]);
-        floorPath!.push([lon, lat, nominalFloor + (sinkZeroFloor ? 2 : 0)]);
+        floorPath?.push([lon, lat, nominalFloor]);
+        if (emitFloorContours && sinkZeroFloor) {
+          const h = topZ - rawFloor;
+          activeGroundRun = appendClippedGroundRun(
+            groundContourPaths!,
+            activeGroundRun,
+            lon,
+            lat,
+            h,
+            prevLon,
+            prevLat,
+            prevH,
+            i === start,
+          );
+          prevLon = lon;
+          prevLat = lat;
+          prevH = h;
+        }
       }
     }
     if (emitContours) {
       if (topPath!.length >= 2) {
-        contourPaths.push(topPath!);
+        contourPaths!.push(topPath!);
       }
-      if (floorPath!.length >= 2 && Math.abs(topOffset - floorOffset) > 0.1) {
-        contourPaths.push(floorPath!);
+      if (floorPath && floorPath.length >= 2) {
+        contourPaths!.push(floorPath);
+      }
+      if (activeGroundRun && activeGroundRun.length >= 2) {
+        groundContourPaths!.push(activeGroundRun);
       }
     }
     for (let i = 0; i < count - 1; i++) {
@@ -553,17 +613,30 @@ export function extrudeAirspaceFootprint(
     });
   }
 
-  return { positions, faces, contourPaths };
+  if (!emitContours) {
+    return { positions, faces };
+  }
+
+  return {
+    positions,
+    faces,
+    contourPaths,
+    ...(groundContourPaths!.length > 0 ? { groundContourPaths } : {}),
+  };
 }
 
 /**
- * Merges multiple raw {@link AirspaceMeshData} contour line paths into a single path array for a 3D Polyline.
+ * Merges multiple raw {@link AirspaceMeshData} contour line paths into a single path array for an ArcGIS Polyline.
  */
-export function mergeContourPaths(parts: AirspaceMeshData[]): number[][][] {
+export function mergeContourPaths(
+  parts: AirspaceMeshData[],
+  key: 'contourPaths' | 'groundContourPaths' = 'contourPaths',
+): number[][][] {
   const merged: number[][][] = [];
   for (const part of parts) {
-    if (part.contourPaths) {
-      merged.push(...part.contourPaths);
+    const paths = part[key];
+    if (paths) {
+      merged.push(...paths);
     }
   }
   return merged;

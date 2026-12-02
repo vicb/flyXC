@@ -501,7 +501,7 @@ describe('buildAirspaceMesh', () => {
     const merged = mergeContourPaths([meshData!, meshData!]);
     expect(merged).toHaveLength(4);
 
-    // Ground-level airspaces have floor contour biased +2m above ground surface
+    // Ground-level airspaces (GND -> MSL above terrain) route their 2D floor contour to groundContourPaths
     const gndAirspace = makeAirspace({
       name: 'GND CONTOUR TEST',
       floorM: 0,
@@ -510,10 +510,44 @@ describe('buildAirspaceMesh', () => {
       topRefGnd: false,
     });
     const gndMeshData = extrudeAirspaceFootprint(footprint!, gndAirspace, 1, () => 200);
-    expect(gndMeshData?.contourPaths).toHaveLength(2);
-    const [gndTop, gndFloor] = gndMeshData!.contourPaths!;
+    expect(gndMeshData?.contourPaths).toHaveLength(1);
+    expect(gndMeshData?.groundContourPaths).toHaveLength(1);
+    const [gndTop] = gndMeshData!.contourPaths!;
+    const [gndFloor] = gndMeshData!.groundContourPaths!;
     expect(gndTop.every((pt) => pt[2] === 1000)).toBe(true);
-    expect(gndFloor.every((pt) => pt[2] === 202)).toBe(true);
+    expect(gndFloor).toHaveLength(wallVerts);
+    expect(gndFloor.every((pt) => pt.length === 2)).toBe(true);
+    expect(mergeContourPaths([gndMeshData!, gndMeshData!], 'groundContourPaths')).toHaveLength(2);
+
+    // When terrain exceeds an MSL ceiling on a GND airspace everywhere, emit only the ceiling contour
+    const buriedMeshData = extrudeAirspaceFootprint(footprint!, gndAirspace, 1, () => 1200);
+    expect(buriedMeshData?.contourPaths).toHaveLength(1);
+    expect(buriedMeshData?.groundContourPaths).toBeUndefined();
+
+    // Partial-peak (ZRT ALLEVARD style): terrain rises above topM on one corner, so groundContourPaths
+    // clips out the buried peak corner with interpolated crossings and never falls back to 3D contourPaths
+    const partialAirspace = makeAirspace({
+      name: 'ZRT ALLEVARD',
+      floorM: 0,
+      floorRefGnd: true,
+      topM: 1524,
+      topRefGnd: false,
+    });
+    const partialMeshData = extrudeAirspaceFootprint(footprint!, partialAirspace, 1, (lon, lat) =>
+      lon > 6.025 && lat > 45.025 ? 2100 : 400,
+    );
+    expect(partialMeshData?.contourPaths).toHaveLength(1);
+    expect(partialMeshData?.groundContourPaths).toBeDefined();
+    expect(partialMeshData!.groundContourPaths!.length).toBeGreaterThanOrEqual(1);
+    for (const run of partialMeshData!.groundContourPaths!) {
+      expect(run.length).toBeGreaterThanOrEqual(2);
+      expect(run.some(([lon, lat]) => lon > 6.045 && lat > 45.045)).toBe(false);
+    }
+
+    // skipContours omits both contourPaths and groundContourPaths
+    const skippedMeshData = extrudeAirspaceFootprint(footprint!, gndAirspace, 1, () => 200, { skipContours: true });
+    expect(skippedMeshData?.contourPaths).toBeUndefined();
+    expect(skippedMeshData?.groundContourPaths).toBeUndefined();
   });
 
   describe('computeTargetGridM & adaptive AGL triangulation', () => {
