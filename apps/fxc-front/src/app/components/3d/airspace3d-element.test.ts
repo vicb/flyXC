@@ -1826,6 +1826,180 @@ describe('Airspace3dElement', () => {
     await element.updateComplete;
     expect(groundGraphic.symbol).not.toBe(prevSymbol);
   });
+
+  it('sends knownIds (excluding reserved and LOD 0 items) and cacheGeneration to worker', async () => {
+    const view = makeMockView(10, 6.0, 45.45, 6.02, 45.47);
+    element.map = mockMap;
+    element.view = view;
+    (element as any).enabled = true;
+    (element as any).showAirspace = true;
+    await element.updateComplete;
+    await flushAsync();
+
+    const poly = {
+      ...flattenRings([
+        [
+          [6.0, 45.45],
+          [6.02, 45.45],
+          [6.02, 45.47],
+          [6.0, 45.47],
+          [6.0, 45.45],
+        ],
+      ]),
+      extent: { xmin: 6.0, ymin: 45.45, xmax: 6.02, ymax: 45.47 },
+    };
+    const mkItem = (id: number, lod = 1) => ({
+      category: AirspaceColorCategory.Other,
+      airspace: {
+        id,
+        type: Type.CTR,
+        icaoClass: Class.D,
+        floorM: 0,
+        topM: 1000,
+        floorRefGnd: false,
+        topRefGnd: false,
+      } as any,
+      polygon: poly,
+      footprint: { wallRings: poly, lod } as any,
+    });
+
+    (element as any).workerCacheGeneration = 3;
+    (element as any).currentAirspaces = [mkItem(1, 1), mkItem(501, 0), mkItem(502, 1), mkItem(503, 1)];
+
+    const postMessageSpy = vi.fn((req: any, transfer?: Transferable[]) => {
+      (element as any).pendingWorkerResolvers.get(req.id)?.({ id: req.id, items: [], isFinal: true });
+      return transfer;
+    });
+    vi.stubGlobal(
+      'Worker',
+      class {
+        terminate = vi.fn();
+      },
+    );
+    try {
+      (element as any).worker = { postMessage: postMessageSpy, terminate: vi.fn() };
+      (element as any).lastQueryKey = undefined;
+
+      await (element as any).refreshView();
+
+      expect(postMessageSpy).toHaveBeenCalledTimes(1);
+      const [req] = postMessageSpy.mock.calls[0];
+      expect(req.cacheGeneration).toBe(3);
+      expect(req.knownIds).toBeInstanceOf(Uint32Array);
+      expect(Array.from(req.knownIds)).toEqual([502, 503]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('reuses keptIds item references without re-extrusion, clears meshCache on cacheGeneration change, and resets on worker error', () => {
+    const view = makeMockView(10, 6.0, 45.45, 6.02, 45.47);
+    element.map = mockMap;
+    element.view = view;
+
+    const poly = {
+      ...flattenRings([
+        [
+          [6.0, 45.45],
+          [6.02, 45.45],
+          [6.02, 45.47],
+          [6.0, 45.47],
+          [6.0, 45.45],
+        ],
+      ]),
+      extent: { xmin: 6.0, ymin: 45.45, xmax: 6.02, ymax: 45.47 },
+    };
+    const fp = meshModule.buildAirspaceFootprint(poly, { floorRefGnd: false, topRefGnd: false } as any)!;
+    const mkItem = (id: number) => ({
+      category: AirspaceColorCategory.Other,
+      airspace: {
+        id,
+        name: `ASP ${id}`,
+        type: Type.CTR,
+        icaoClass: Class.D,
+        floorM: 500,
+        topM: 1500,
+        floorRefGnd: false,
+        topRefGnd: false,
+      } as any,
+      polygon: poly,
+      footprint: fp,
+    });
+
+    const item501 = mkItem(501);
+    const item502 = mkItem(502);
+    const item503 = mkItem(503);
+
+    vi.mocked(meshModule.extrudeAirspaceFootprint).mockClear();
+    (element as any).buildGeneration = 1;
+    (element as any).applyWorkerResponse({ id: 1, items: [item501, item502], cacheGeneration: 1 });
+    expect(vi.mocked(meshModule.extrudeAirspaceFootprint)).toHaveBeenCalledTimes(2);
+    expect((element as any).meshCache.size).toBe(2);
+
+    const cachedRef501 = (element as any).currentAirspaces[0];
+    const cachedMesh501 = cachedRef501.meshData;
+
+    // Next response keeps 501, drops 502, and adds 503.
+    vi.mocked(meshModule.extrudeAirspaceFootprint).mockClear();
+    (element as any).buildGeneration = 2;
+    (element as any).applyWorkerResponse({
+      id: 2,
+      keptIds: new Uint32Array([501]),
+      items: [item503],
+      cacheGeneration: 1,
+    });
+
+    expect((element as any).currentAirspaces).toHaveLength(2);
+    expect((element as any).currentAirspaces[0]).toBe(cachedRef501);
+    expect((element as any).currentAirspaces[0].meshData).toBe(cachedMesh501);
+    expect((element as any).currentAirspaces[1].airspace.id).toBe(503);
+    // Only the new item 503 is extruded; kept item 501 is reused as-is.
+    expect(vi.mocked(meshModule.extrudeAirspaceFootprint)).toHaveBeenCalledTimes(1);
+
+    // Worker cacheGeneration change clears meshCache and updates category graphic geometry even if attributes match.
+    const prevGraphic = hoisted.graphicsLayers[0].graphics.find((g: any) => !g.attributes.isAirspaceLine);
+    const prevGeom = prevGraphic.geometry;
+    const altPoly = {
+      ...flattenRings([
+        [
+          [6.0, 45.45],
+          [6.03, 45.45],
+          [6.03, 45.48],
+          [6.0, 45.48],
+          [6.0, 45.45],
+        ],
+      ]),
+      extent: { xmin: 6.0, ymin: 45.45, xmax: 6.03, ymax: 45.48 },
+    };
+    const item503Updated = { ...item503, polygon: altPoly, footprint: { ...fp, wallRings: altPoly } };
+    (element as any).buildGeneration = 3;
+    (element as any).applyWorkerResponse({ id: 3, items: [item501, item503Updated], cacheGeneration: 2 });
+    expect((element as any).workerCacheGeneration).toBe(2);
+    expect((element as any).meshCache.size).toBe(2);
+    expect(prevGraphic.geometry).not.toBe(prevGeom);
+
+    // Worker error resets workerCacheGeneration, and the restarted worker's first response clears meshCache.
+    vi.stubGlobal(
+      'Worker',
+      class {
+        terminate = vi.fn();
+      },
+    );
+    try {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const worker = (element as any).getWorker();
+      worker.onerror(new Error('worker crashed'));
+      expect((element as any).workerCacheGeneration).toBeUndefined();
+      expect((element as any).meshCache.size).toBe(2);
+
+      (element as any).buildGeneration = 4;
+      (element as any).applyWorkerResponse({ id: 4, items: [item501], cacheGeneration: 0 });
+      expect((element as any).workerCacheGeneration).toBe(0);
+      expect((element as any).meshCache.size).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('FlatAirspace3dElement', () => {

@@ -14,6 +14,7 @@ import {
   getPmtilesClient,
   getPmtilesVersion,
   isAirspaceVisible,
+  RESERVED_AIRSPACE_ID_MAX,
   setBoundedCache,
   toTypedAirspace,
   type Type,
@@ -56,6 +57,14 @@ export interface AirspaceWorkerRequest {
   showTypes: Type[];
   dateMs: number;
   tileServer: AirspaceServer;
+  /**
+   * Feature IDs of non-overridable airspaces (`id > RESERVED_AIRSPACE_ID_MAX`) whose final LOD 1
+   * footprint is already held by the caller from `cacheGeneration`. The worker returns matching
+   * visible IDs in `keptIds` instead of re-cloning their geometry and footprints.
+   */
+  knownIds?: Uint32Array;
+  /** Worker cache generation that produced `knownIds`. Ignored if the worker invalidated its caches. */
+  cacheGeneration?: number;
 }
 
 export interface AirspaceWorkerItem {
@@ -68,6 +77,10 @@ export interface AirspaceWorkerItem {
 export interface AirspaceWorkerResponse {
   id: number;
   items: AirspaceWorkerItem[];
+  /** Visible feature IDs from `request.knownIds` that the caller should reuse without re-cloning. */
+  keptIds?: Uint32Array;
+  /** Current worker cache generation; callers pass this back with `knownIds` and clear mesh caches if it changes. */
+  cacheGeneration?: number;
   /** Whether processing for this request ID is fully complete (default: true). */
   isFinal?: boolean;
   /** Whether items are deltas to merge into existing items rather than replacing them (default: false). */
@@ -85,6 +98,7 @@ const EMPTY_ENDS = new Uint32Array(0);
  *
  * - Unclipped Zoom-6 PMTiles deduplicated by feature ID.
  * - Bounded in-memory caches for decoded tiles (LRU) and 2D footprints, invalidated when remote PMTiles metadata changes.
+ * - Incremental `knownIds`/`keptIds` protocol to skip re-cloning unchanged footprints across worker boundaries.
  * - Progressive LOD (`LOD 0 → LOD 1`) and clearance-scaled grids (`computeTargetGridM`, down to 400m) for
  *   AGL ceilings (`topRefGnd`); single-pass 2000m grids for elevated AGL floors under MSL ceilings; dynamic
  *   ridge subdivision (`refineTerrainCapForRidges`) during DEM extrusion.
@@ -167,6 +181,12 @@ export class Airspace3dProcessor {
     }
 
     const seenIds = new Set<number>();
+    const knownSet =
+      (request.cacheGeneration == null || request.cacheGeneration === this.cacheGeneration) && request.knownIds?.length
+        ? new Set(request.knownIds)
+        : undefined;
+    const keptBuf = knownSet ? new Uint32Array(knownSet.size) : undefined;
+    let keptCount = 0;
     const items: AirspaceWorkerItem[] = [];
     const pendingRefinements: {
       item: AirspaceWorkerItem;
@@ -192,6 +212,11 @@ export class Airspace3dProcessor {
           (!airspace.floorRefGnd && !airspace.topRefGnd && airspace.topM <= airspace.floorM) ||
           !boundsOverlap(feat.extent, bounds)
         ) {
+          continue;
+        }
+
+        if (knownSet && keptBuf && feat.id > RESERVED_AIRSPACE_ID_MAX && knownSet.has(feat.id)) {
+          keptBuf[keptCount++] = feat.id;
           continue;
         }
 
@@ -231,8 +256,12 @@ export class Airspace3dProcessor {
       }
     }
 
+    const keptIds =
+      keptBuf && keptCount > 0 ? (keptCount === keptBuf.length ? keptBuf : keptBuf.subarray(0, keptCount)) : undefined;
+    const cacheGeneration = this.cacheGeneration;
+
     if (onProgress && pendingRefinements.length > 0) {
-      onProgress({ id: requestId, items: [...items], isFinal: false });
+      onProgress({ id: requestId, items: [...items], keptIds, cacheGeneration, isFinal: false });
 
       const refinedItems: AirspaceWorkerItem[] = [];
       for (const pending of pendingRefinements) {
@@ -250,13 +279,14 @@ export class Airspace3dProcessor {
       const finalResponse: AirspaceWorkerResponse = {
         id: requestId,
         items: refinedItems,
+        cacheGeneration,
         isDelta: true,
       };
       onProgress(finalResponse);
       return finalResponse;
     }
 
-    const singleResponse: AirspaceWorkerResponse = { id: requestId, items };
+    const singleResponse: AirspaceWorkerResponse = { id: requestId, items, keptIds, cacheGeneration };
     onProgress?.(singleResponse);
     return singleResponse;
   }
