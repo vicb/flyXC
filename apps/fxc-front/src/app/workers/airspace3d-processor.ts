@@ -76,7 +76,7 @@ export interface AirspaceWorkerResponse {
   error?: string;
 }
 
-const MAX_TILE_CACHE_SIZE = 128;
+export const MAX_TILE_CACHE_SIZE = 24;
 const MAX_FOOTPRINT_CACHE_SIZE = 1500;
 const EMPTY_COORDS = new Float64Array(0);
 const EMPTY_ENDS = new Uint32Array(0);
@@ -389,7 +389,7 @@ export class Airspace3dProcessor {
     if (feat.rawFeature && feat.tileX !== undefined && feat.tileY !== undefined) {
       const flat = feat.rawFeature.toFlatGeoGeometry(feat.tileX, feat.tileY, AIRSPACE_3D_TILE_ZOOM);
       feat.polygon = { coords: flat.coords, ends: flat.ends, extent: feat.extent };
-      // Release raw vector tile feature to free underlying PBF buffer and internal flatGeometry cache
+      // Release raw vector tile feature to free its internal geometry cache; the underlying PBF buffer is freed once all features in the tile are decoded or the tile is evicted from tileCache.
       feat.rawFeature = undefined;
       return feat.polygon;
     }
@@ -406,6 +406,9 @@ export class Airspace3dProcessor {
     const cacheKey = `${server}/${x}/${y}`;
     const cached = this.tileCache.get(cacheKey);
     if (cached) {
+      // Promote on hit so tileCache acts as an LRU cache.
+      this.tileCache.delete(cacheKey);
+      this.tileCache.set(cacheKey, cached);
       return cached;
     }
 
