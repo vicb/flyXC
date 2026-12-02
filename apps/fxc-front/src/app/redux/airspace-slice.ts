@@ -14,35 +14,18 @@ type AirspaceState = {
   use3d: boolean;
 };
 
-let initClasses = [Class.A, Class.B, Class.C, Class.D, Class.E];
-
-try {
-  const classes = localStorage.getItem('airspaceClasses');
-  if (classes) {
-    initClasses = JSON.parse(classes);
+function readStorage<T>(key: string, fallback: T, parse: (raw: string) => T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw != null ? parse(raw) : fallback;
+  } catch {
+    return fallback;
   }
-} catch (e) {
-  // empty
 }
 
-let initTypes = [Type.Prohibited, Type.Restricted, Type.Danger];
-
-try {
-  const types = localStorage.getItem('airspaceTypes');
-  if (types) {
-    initTypes = JSON.parse(types);
-  }
-} catch (e) {
-  // empty
-}
-
-let initUse3d = true;
-
-try {
-  initUse3d = localStorage.getItem('airspaceUse3d') !== 'false';
-} catch (e) {
-  // empty
-}
+const initClasses = readStorage<Class[]>('airspaceClasses', [Class.A, Class.B, Class.C, Class.D, Class.E], JSON.parse);
+const initTypes = readStorage<Type[]>('airspaceTypes', [Type.Prohibited, Type.Restricted, Type.Danger], JSON.parse);
+const initUse3d = readStorage('airspaceUse3d', true, (raw) => raw !== 'false');
 
 const initialState: AirspaceState = {
   maxAltitude: 3000,

@@ -24,7 +24,7 @@ export function getAirspaceMeshCacheKey(airspace: AirspaceTyped): number | strin
 }
 
 /**
- * Bounded LRU/FIFO cache for generated 3D airspace meshes.
+ * Bounded FIFO cache for generated 3D airspace meshes.
  * Encapsulates self-invalidating key resolution for overridable airspaces and LOD matching.
  */
 export class AirspaceMeshCache {

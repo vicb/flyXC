@@ -4,7 +4,7 @@ import { LitElement } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { connect } from 'pwa-helpers';
 
-import { AspMapType, AspZoomMapType, getAirspaceList, getAirspaceListHtml } from '../../logic/airspaces';
+import { AspMapType, getAirspaceList, getAirspaceListHtml } from '../../logic/airspaces';
 import * as airspaces from '../../redux/airspace-slice';
 import * as app from '../../redux/app-slice';
 import { selectTrackGndAlt, selectTrackLatLonAlt } from '../../redux/selectors/position';
@@ -47,7 +47,7 @@ export class AirspaceElement extends connect(store)(LitElement) {
     // Add the overlays for different zoom levels.
     this.overlays = [new AspMapType(this.maxAltitude, common.MAX_AIRSPACE_TILE_ZOOM)];
     for (let zoom = common.MAX_AIRSPACE_TILE_ZOOM + 1; zoom <= 17; zoom++) {
-      this.overlays.push(new AspZoomMapType(this.maxAltitude, common.MAX_AIRSPACE_TILE_ZOOM, zoom));
+      this.overlays.push(new AspMapType(this.maxAltitude, common.MAX_AIRSPACE_TILE_ZOOM, zoom));
     }
     this.setOverlaysZoom();
     this.info = new google.maps.InfoWindow({ disableAutoPan: true, headerDisabled: false, headerContent: 'Airspaces' });
@@ -108,8 +108,7 @@ export class AirspaceElement extends connect(store)(LitElement) {
 
   private async handleMapClick(latLng: google.maps.LatLng): Promise<void> {
     this.isMapClick = true;
-    // Use the track time or the current time
-    const date = this.track ? new Date(this.timeSec * 1000) : new Date();
+    const date = common.getEffectiveAirspaceDate(Boolean(this.track), this.timeSec);
     this.showAirspaceInfo({ lat: latLng.lat(), lon: latLng.lng(), alt: this.maxAltitude }, { date });
   }
 
@@ -138,15 +137,16 @@ export class AirspaceElement extends connect(store)(LitElement) {
   }
 
   private addOverlays(): void {
+    const date = common.getEffectiveAirspaceDate(Boolean(this.track), this.timeSec);
     this.overlays.forEach((o) => {
       if (this.map.overlayMapTypes) {
-        o.setAltitude(this.maxAltitude);
-        o.setOpacity(this.opacity);
-        o.showClasses(this.showClasses);
-        o.showTypes(this.showTypes);
-        // Use the track time or the current time
-        const date = this.track ? new Date(this.timeSec * 1000) : new Date();
-        o.setDate(date);
+        o.configure({
+          altitude: this.maxAltitude,
+          opacity: this.opacity,
+          classes: this.showClasses,
+          types: this.showTypes,
+          date,
+        });
         this.map.overlayMapTypes.push(o as any);
       }
     });
@@ -155,7 +155,7 @@ export class AirspaceElement extends connect(store)(LitElement) {
   private removeOverlays(): void {
     for (let i = this.map.overlayMapTypes.getLength() - 1; i >= 0; i--) {
       const o = this.map.overlayMapTypes.getAt(i);
-      if (o instanceof AspMapType || o instanceof AspZoomMapType) {
+      if (o instanceof AspMapType) {
         this.map.overlayMapTypes.removeAt(i);
       }
     }

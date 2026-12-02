@@ -201,9 +201,9 @@ export function buildAirspaceVectorTileStyle({
             [
               'match',
               typeExpr,
-              [Type.CTR, Type.TMA, Type.ATZ, Type.CTA, Type.Prohibited, Type.RMZ],
+              [Type.CTR, Type.TMA, Type.ATZ, Type.CTA, Type.Prohibited],
               ASP_COLOR_PROHIBITED,
-              [Type.TMZ, Type.GlidingSector, Type.Restricted, Type.LowAltitudeOverflightRestriction],
+              [Type.TMZ, Type.RMZ, Type.GlidingSector, Type.Restricted, Type.LowAltitudeOverflightRestriction],
               ASP_COLOR_RESTRICTED,
               Type.Danger,
               ASP_COLOR_DANGER,

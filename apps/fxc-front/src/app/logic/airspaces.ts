@@ -152,16 +152,20 @@ export function getAirspaceHtmlDescription(airspace: AirspaceTyped): string {
 
 // Airspaces MapType.
 // altitude is expressed in meters.
+// Airspaces Map Type.
+// When `fixedMapZoom` is provided, tiles from `tileZoom` (PMTiles max zoom) are overzoomed to `fixedMapZoom`.
 export class AspMapType {
   altitude = 1000;
   opacity = 70;
-  minZoom = 0;
+  minZoom = 2;
   maxZoom = 0;
   tileSize: google.maps.Size;
   classes: Class[] = [];
   types: Type[] = [];
   active_ = true;
   date = new Date();
+  private tileZoom?: number;
+  private fixedMapZoom?: number;
 
   // FetchInfo indexed by fetch key.
   fetchInfoMap: Map<number, FetchInfo> = new Map();
@@ -181,19 +185,26 @@ export class AspMapType {
     return this.active_;
   }
 
-  // Use this layer to display tile up to maxZoom.
-  constructor(altitude: number, maxZoom: number) {
+  constructor(altitude: number, tileZoom: number, fixedMapZoom?: number) {
     this.altitude = altitude || 1000;
-    this.minZoom = 2;
-    this.maxZoom = maxZoom;
-    this.tileSize = new google.maps.Size(AIRSPACE_TILE_SIZE, AIRSPACE_TILE_SIZE);
+    if (fixedMapZoom != null) {
+      this.minZoom = this.maxZoom = fixedMapZoom;
+      this.tileZoom = tileZoom;
+      this.fixedMapZoom = fixedMapZoom;
+      const { renderSize } = getTileSize(fixedMapZoom, tileZoom);
+      this.tileSize = new google.maps.Size(renderSize, renderSize);
+    } else {
+      this.minZoom = 2;
+      this.maxZoom = tileZoom;
+      this.tileSize = new google.maps.Size(AIRSPACE_TILE_SIZE, AIRSPACE_TILE_SIZE);
+    }
   }
 
   getTile(coord: google.maps.Point, zoom: number, doc: Document): HTMLElement {
     return getTile(
       coord,
-      zoom,
-      zoom,
+      this.fixedMapZoom ?? zoom,
+      this.tileZoom ?? zoom,
       doc,
       this.altitude,
       this.classes,
@@ -205,7 +216,6 @@ export class AspMapType {
     );
   }
 
-  // @ts-ignore
   releaseTile(el: HTMLElement): void {
     const fetchKey = el.dataset.fetchKey;
     if (fetchKey == null) {
@@ -232,65 +242,18 @@ export class AspMapType {
     }
   }
 
-  setAltitude(altitude: number): void {
-    this.altitude = altitude;
-  }
-
-  setOpacity(opacity: number): void {
-    this.opacity = opacity;
-  }
-
-  showClasses(classes: Class[]): void {
-    this.classes = classes;
-  }
-
-  showTypes(types: Type[]): void {
-    this.types = types;
-  }
-
-  setDate(date: Date): void {
-    this.date = date;
+  configure(options: { altitude: number; opacity: number; classes: Class[]; types: Type[]; date: Date }): void {
+    this.altitude = options.altitude;
+    this.opacity = options.opacity;
+    this.classes = options.classes;
+    this.types = options.types;
+    this.date = options.date;
   }
 
   // minZoom and maxZoom are not taken into account by the Google Maps API for overlay map types.
   // We need to manually activate the layers for the current zoom level.
   setCurrentZoom(zoom: number): void {
     this.active = zoom >= this.minZoom && zoom <= this.maxZoom;
-  }
-}
-
-// Airspaces Map Type used when tiles are not available at the current zoom level.
-// Tiles from a lower level are over zoomed.
-// altitude is expressed in meters.
-export class AspZoomMapType extends AspMapType {
-  // Zoom level of the tiles.
-  tileZoom = 0;
-  // Zoom level of the map.
-  mapZoom = 0;
-
-  constructor(altitude: number, tileZoom: number, mapZoom: number) {
-    super(altitude, mapZoom);
-    this.mapZoom = this.minZoom = mapZoom;
-    this.tileZoom = tileZoom;
-    const { renderSize } = getTileSize(mapZoom, tileZoom);
-    this.tileSize = new google.maps.Size(renderSize, renderSize);
-  }
-
-  // @ts-ignore
-  getTile(coord: google.maps.Point, zoom: number, doc: Document): HTMLElement {
-    return getTile(
-      coord,
-      this.mapZoom,
-      this.tileZoom,
-      doc,
-      this.altitude,
-      this.classes,
-      this.types,
-      this.active,
-      this.fetchInfoMap,
-      this.date,
-      this.opacity,
-    );
   }
 }
 
@@ -318,7 +281,7 @@ function getTile(
   // Coordinates of the tile to fetch.
   const fetchX = Math.floor(coord.x / renderZoom);
   const fetchY = Math.floor(coord.y / renderZoom);
-  const fetchKey = getCoordKey(coord.x, coord.y);
+  const fetchKey = getCoordKey(fetchX, fetchY);
   // Coordinates of the tile to render from the fetched tile.
   const renderKey = getCoordKey((coord.x % renderZoom) * renderSize, (coord.y % renderZoom) * renderSize);
 
@@ -405,7 +368,7 @@ export function renderTiles(
   const renderZoom = fetchSize / renderSize;
 
   for (const [renderKey, canvas] of fetchInfo.renderTo) {
-    const [renderX, renderZ] = getXYFromCoordKey(renderKey);
+    const [renderX, renderY] = getXYFromCoordKey(renderKey);
     const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
     canvas.height = canvas.width = renderSize;
     canvas.style.imageRendering = 'crisp-edges';
@@ -428,8 +391,8 @@ export function renderTiles(
       if (
         maxX * scale < renderX - 1 ||
         minX * scale > renderX + renderSize + 1 ||
-        maxY * scale < renderZ - 1 ||
-        minY * scale > renderZ + renderSize + 1
+        maxY * scale < renderY - 1 ||
+        minY * scale > renderY + renderSize + 1
       ) {
         continue;
       }
@@ -457,10 +420,10 @@ export function renderTiles(
           const ringEnd = ends[ringIdx++];
           ctx.moveTo(
             Math.round(coords[coordIdx] * scale) - renderX,
-            Math.round(coords[coordIdx + 1] * scale) - renderZ,
+            Math.round(coords[coordIdx + 1] * scale) - renderY,
           );
           for (let i = coordIdx + 2; i < ringEnd; i += 2) {
-            ctx.lineTo(Math.round(coords[i] * scale) - renderX, Math.round(coords[i + 1] * scale) - renderZ);
+            ctx.lineTo(Math.round(coords[i] * scale) - renderX, Math.round(coords[i + 1] * scale) - renderY);
           }
           coordIdx = ringEnd;
         }
