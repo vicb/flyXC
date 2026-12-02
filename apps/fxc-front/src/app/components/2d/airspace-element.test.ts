@@ -112,4 +112,26 @@ describe('AirspaceElement', () => {
 
     el.remove();
   });
+
+  it('updates opacity in-place without removing or re-adding overlays', async () => {
+    const mockMap = createMockMap(10);
+    const el = document.createElement('airspace-element') as AirspaceElement;
+    el.map = mockMap as any;
+    document.body.appendChild(el);
+
+    store.dispatch(airspaces.setShow(true));
+    await el.updateComplete;
+    mockMap.overlayMapTypes.push.mockClear();
+    mockMap.overlayMapTypes.removeAt.mockClear();
+
+    const setOpacitySpy = vi.spyOn(mockMap.overlays[0] as AspMapType, 'setOpacity');
+    store.dispatch(airspaces.setOpacity(30));
+    await el.updateComplete;
+
+    expect(setOpacitySpy).toHaveBeenCalledWith(30);
+    expect(mockMap.overlayMapTypes.removeAt).not.toHaveBeenCalled();
+    expect(mockMap.overlayMapTypes.push).not.toHaveBeenCalled();
+
+    el.remove();
+  });
 });

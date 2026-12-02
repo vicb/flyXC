@@ -97,7 +97,6 @@ describe('renderTiles', () => {
       10,
       10,
       new Date('2025-06-01T12:00:00Z'),
-      50,
     );
 
     // Only insideFeature should decode polygons and draw paths
@@ -124,8 +123,7 @@ describe('renderTiles', () => {
     const spanningFeature = makeMockFeature({
       id: 103,
       type: FeatureType.POLYGON,
-      // At mapZoom = 11, tileZoom = 10: renderSize = 256, renderZoom = 2, scale = (256 / 4096) * 2 = 0.125.
-      // bbox [100, 100, 3000, 500] spans [12.5, 375] across (0, 0) and (256, 0).
+      // Spans both (0, 0) and (1024, 0) canvases at renderZoom = 2 (scale = 0.5)
       bbox: [100, 100, 3000, 500],
     });
 
@@ -157,6 +155,8 @@ describe('renderTiles', () => {
 
     const t1 = makeCanvas();
     const t2 = makeCanvas();
+    // At mapZoom = 11, tileZoom = 10: renderSize = 256, renderZoom = 2, scale = (256 / 4096) * 2 = 0.125.
+    // bbox [100, 100, 3000, 500] spans [12.5, 375] across (0, 0) and (256, 0).
     const renderKey2 = 256 * 2 ** 25;
     const fetchInfoMap = new Map([
       [
@@ -181,7 +181,6 @@ describe('renderTiles', () => {
       11,
       10,
       new Date('2025-06-01T12:00:00Z'),
-      50,
     );
 
     expect(hiddenByAlt.bbox).not.toHaveBeenCalled();
@@ -226,7 +225,6 @@ describe('renderTiles', () => {
       10,
       10,
       new Date('2025-06-01T12:00:00Z'),
-      50,
     );
 
     expect(getContextSpy).not.toHaveBeenCalled();
@@ -324,7 +322,7 @@ describe('getAirspaceListHtml', () => {
 });
 
 describe('AspMapType', () => {
-  it('deduplicates overzoomed tile fetches by parent fetchKey', () => {
+  it('deduplicates overzoomed tile fetches by parent fetchKey across multi-zoom ranges', () => {
     const prevGoogle = (globalThis as any).google;
     (globalThis as any).google = {
       maps: {
@@ -370,6 +368,43 @@ describe('AspMapType', () => {
       expect(overlay.fetchInfoMap.size).toBe(1);
       overlay.releaseTile(c3);
       expect(overlay.fetchInfoMap.size).toBe(0);
+    } finally {
+      fetchSpy.mockRestore();
+      (globalThis as any).google = prevGoogle;
+    }
+  });
+
+  it('updates canvas CSS opacity in-place on live tiles and stops after releaseTile', () => {
+    const prevGoogle = (globalThis as any).google;
+    (globalThis as any).google = {
+      maps: {
+        Size: class {
+          constructor(
+            public width: number,
+            public height: number,
+          ) {}
+        },
+      },
+    };
+    const fetchSpy = vi.spyOn(common, 'fetchPmtilesTile').mockImplementation(() => new Promise(() => undefined));
+
+    try {
+      const overlay = new AspMapType(1000);
+      overlay.setOpacity(30);
+      const c1 = overlay.getTile({ x: 1, y: 2 } as any, 10, document);
+      expect(c1.style.opacity).toBe('0.5');
+
+      overlay.setOpacity(60);
+      expect(c1.style.opacity).toBe('1');
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      overlay.releaseTile(c1);
+      expect(overlay.fetchInfoMap.size).toBe(0);
+      expect((c1 as HTMLCanvasElement).width).toBe(0);
+      expect((c1 as HTMLCanvasElement).height).toBe(0);
+
+      overlay.setOpacity(15);
+      expect(c1.style.opacity).toBe('1');
     } finally {
       fetchSpy.mockRestore();
       (globalThis as any).google = prevGoogle;
