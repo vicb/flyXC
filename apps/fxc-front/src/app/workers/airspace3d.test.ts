@@ -4,7 +4,7 @@ import * as idb from 'idb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AirspacePolygonLike } from '../logic/airspace3d-mesh';
-import { Airspace3dProcessor } from './airspace3d-processor';
+import { Airspace3dProcessor, MAX_TILE_CACHE_SIZE } from './airspace3d-processor';
 
 vi.mock('idb', async (importOriginal) => {
   const actual = await importOriginal<typeof idb>();
@@ -422,6 +422,31 @@ describe('airspace3d-processor', () => {
       } finally {
         vi.unstubAllGlobals();
       }
+    });
+
+    it('bounds tileCache to MAX_TILE_CACHE_SIZE with LRU eviction', async () => {
+      const fetchSpy = vi.spyOn(common, 'fetchPmtilesTile').mockResolvedValue(null);
+
+      for (let x = 0; x < MAX_TILE_CACHE_SIZE; x++) {
+        await processor.fetchDecodedTile(x, 0, 6, 'cloud');
+      }
+      expect(fetchSpy).toHaveBeenCalledTimes(MAX_TILE_CACHE_SIZE);
+      expect((processor as any).tileCache.size).toBe(MAX_TILE_CACHE_SIZE);
+
+      // Re-fetching tile 0 hits cache and promotes it as most recently used.
+      await processor.fetchDecodedTile(0, 0, 6, 'cloud');
+      expect(fetchSpy).toHaveBeenCalledTimes(MAX_TILE_CACHE_SIZE);
+
+      // Fetching one more tile evicts tile 1 (the least recently used), not tile 0.
+      await processor.fetchDecodedTile(MAX_TILE_CACHE_SIZE, 0, 6, 'cloud');
+      expect(fetchSpy).toHaveBeenCalledTimes(MAX_TILE_CACHE_SIZE + 1);
+      expect((processor as any).tileCache.size).toBe(MAX_TILE_CACHE_SIZE);
+
+      await processor.fetchDecodedTile(0, 0, 6, 'cloud');
+      expect(fetchSpy).toHaveBeenCalledTimes(MAX_TILE_CACHE_SIZE + 1);
+
+      await processor.fetchDecodedTile(1, 0, 6, 'cloud');
+      expect(fetchSpy).toHaveBeenCalledTimes(MAX_TILE_CACHE_SIZE + 2);
     });
   });
 });
