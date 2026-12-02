@@ -1,15 +1,9 @@
 import * as common from '@flyxc/common';
 import { Class, Type } from '@flyxc/common';
-import * as idb from 'idb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AirspacePolygonLike } from '../logic/airspace3d-mesh';
 import { Airspace3dProcessor, MAX_TILE_CACHE_SIZE } from './airspace3d-processor';
-
-vi.mock('idb', async (importOriginal) => {
-  const actual = await importOriginal<typeof idb>();
-  return { ...actual, openDB: vi.fn(actual.openDB) };
-});
 
 function makeTestPolygon(ring: [number, number][], extent?: any): AirspacePolygonLike {
   const coords = new Float64Array(ring.length * 2);
@@ -279,52 +273,19 @@ describe('airspace3d-processor', () => {
       expect(res.items[0].airspace.name).toBe('CROSS TILE TMA');
     });
 
-    function createMockDb(getImpl?: (store: string, key: string) => Promise<unknown>) {
-      const clear = vi.fn().mockResolvedValue(undefined);
-      const put = vi.fn().mockResolvedValue(undefined);
-      return {
-        get: vi.fn().mockImplementation(getImpl ?? (() => Promise.resolve(undefined))),
-        clear,
-        put,
-        transaction: vi.fn().mockReturnValue({
-          objectStore: () => ({ clear, put }),
-          done: Promise.resolve(),
-        }),
-      };
-    }
-
-    it('clears cache when remote timestamp differs even if date is identical', async () => {
-      const mockDb = createMockDb((store, key) => {
-        if (store === 'metadata' && key === 'version') return Promise.resolve('1700000000000');
-        return Promise.resolve(undefined);
-      });
-
-      (processor as any).getDb = vi.fn().mockResolvedValue(mockDb);
-
-      vi.spyOn(common, 'getPmtilesVersion').mockResolvedValueOnce('1700000099000');
-
-      await (processor as any).checkRemoteDate('cloud');
-
-      expect(mockDb.clear).toHaveBeenCalledWith();
-      expect(mockDb.put).toHaveBeenCalledWith('1700000099000', 'version');
-    });
-
     it('allows retry on subsequent calls if remote date fetch fails', async () => {
-      const mockDb = createMockDb();
-      (processor as any).getDb = vi.fn().mockResolvedValue(mockDb);
-
       // First attempt fails
       vi.spyOn(common, 'getPmtilesVersion').mockRejectedValueOnce(new Error('HTTP 500'));
 
       await (processor as any).checkRemoteDate('cloud');
-      expect(mockDb.clear).not.toHaveBeenCalled();
+      expect((processor as any).lastDateCheckTime).toBe(0);
+      expect((processor as any).lastObservedVersion).toBeUndefined();
 
       // Second attempt succeeds
       vi.spyOn(common, 'getPmtilesVersion').mockResolvedValueOnce('1700000099000');
 
       await (processor as any).checkRemoteDate('cloud');
-      expect(mockDb.clear).toHaveBeenCalledWith();
-      expect(mockDb.put).toHaveBeenCalledWith('1700000099000', 'version');
+      expect((processor as any).lastObservedVersion).toBe('1700000099000');
     });
 
     it('releases rawFeature after lazy decoding in getDecodedPolygon to free PBF buffer', () => {
@@ -351,8 +312,7 @@ describe('airspace3d-processor', () => {
       expect(feat.polygon).toBe(poly);
     });
 
-    it('invalidates memory caches on remote version change even when IndexedDB is unavailable', async () => {
-      (processor as any).getDb = vi.fn().mockResolvedValue(null);
+    it('invalidates caches on remote version change', async () => {
       (processor as any).tileCache.set('tile-1', Promise.resolve([]));
       (processor as any).footprintCache.set(1, {} as any);
 
@@ -392,36 +352,6 @@ describe('airspace3d-processor', () => {
       const res404 = await processor.fetchDecodedTile(3, 4, 6, 'cloud');
       expect(res404).toBeNull();
       expect((processor as any).tileCache.size).toBe(1);
-    });
-
-    it('bypasses IndexedDB without hanging when openDB is blocked and closes connection on blocking', async () => {
-      vi.stubGlobal('indexedDB', {});
-      try {
-        let callbacks: idb.OpenDBCallbacks<unknown> | undefined;
-        let resolveOpen!: (db: any) => void;
-        vi.mocked(idb.openDB).mockImplementationOnce((_name, _version, cb) => {
-          callbacks = cb;
-          return new Promise((res) => {
-            resolveOpen = res;
-          });
-        });
-
-        const dbPromise = (processor as any).getDb();
-        callbacks?.blocked?.(1, 2, {} as any);
-        expect(await dbPromise).toBeNull();
-
-        // Once the older tab closes and upgrade finishes, connection is adopted and closes cleanly on future blocking
-        const close = vi.fn();
-        resolveOpen({ close });
-        await Promise.resolve();
-        expect(await (processor as any).getDb()).toEqual({ close });
-
-        callbacks?.blocking?.(2, 3, { target: { close } } as any);
-        expect(close).toHaveBeenCalled();
-        expect((processor as any).dbPromise).toBeNull();
-      } finally {
-        vi.unstubAllGlobals();
-      }
     });
 
     it('bounds tileCache to MAX_TILE_CACHE_SIZE with LRU eviction', async () => {

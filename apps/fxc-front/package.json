@@ -19,7 +19,6 @@
     "d3-delaunay": "catalog:",
     "earcut": "catalog:",
     "geolib": "catalog:default",
-    "idb": "catalog:",
     "lit": "catalog:default",
     "mapbox-vector-tile": "catalog:default",
     "micro-typed-events": "^1.0.2",

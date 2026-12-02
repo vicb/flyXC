@@ -18,7 +18,6 @@ import {
   toTypedAirspace,
   type Type,
 } from '@flyxc/common';
-import { type IDBPDatabase, openDB } from 'idb';
 import { type Feature, FeatureType, VectorTile } from 'mapbox-vector-tile';
 
 import {
@@ -36,7 +35,7 @@ export interface TileCoord {
 /**
  * Intermediate airspace feature parsed from a zoom-6 vector tile.
  * Full polygon coordinate extraction (`toFlatGeoGeometry`) is deferred until needed (`getDecodedPolygon`)
- * so features culled by viewport/altitude/visibility filters or served from IndexedDB skip PBF decoding.
+ * so features culled by viewport/altitude/visibility filters or already in `footprintCache` skip PBF decoding.
  */
 export interface DecodedTileFeature {
   id: number;
@@ -85,7 +84,7 @@ const EMPTY_ENDS = new Uint32Array(0);
  * Background pipeline for fetching, decoding, caching, and triangulating 3D airspace volumes.
  *
  * - Unclipped Zoom-6 PMTiles deduplicated by feature ID.
- * - Two-tier footprint cache (in-memory L1 + IndexedDB L2, invalidated when remote PMTiles metadata changes).
+ * - Bounded in-memory caches for decoded tiles (LRU) and 2D footprints, invalidated when remote PMTiles metadata changes.
  * - Progressive LOD (`LOD 0 → LOD 1`) and clearance-scaled grids (`computeTargetGridM`, down to 400m) for
  *   AGL ceilings (`topRefGnd`); single-pass 2000m grids for elevated AGL floors under MSL ceilings; dynamic
  *   ridge subdivision (`refineTerrainCapForRidges`) during DEM extrusion.
@@ -94,69 +93,15 @@ export class Airspace3dProcessor {
   private tileCache = new Map<string, Promise<DecodedTileFeature[] | null>>();
   private footprintCache = new Map<number, { polygon: AirspacePolygonLike; footprint: AirspaceFootprint }>();
   private lastRequestId = 0;
-  private dbPromise: Promise<IDBPDatabase | null> | null = null;
   private lastDateCheckTime = 0;
   private lastCheckedServer?: AirspaceServer;
   private lastObservedVersion?: string;
   private cacheGeneration = 0;
 
-  private invalidateMemoryCaches(): void {
+  private invalidateCaches(): void {
     this.cacheGeneration++;
     this.footprintCache.clear();
     this.tileCache.clear();
-  }
-
-  private invalidateAllCaches(): void {
-    this.invalidateMemoryCaches();
-    this.lastDateCheckTime = 0;
-    void this.withDb((db) => db.clear('footprints'));
-  }
-
-  private getDb(): Promise<IDBPDatabase | null> {
-    if (typeof indexedDB === 'undefined') {
-      return Promise.resolve(null);
-    }
-    if (!this.dbPromise) {
-      this.dbPromise = new Promise<IDBPDatabase | null>((resolve) => {
-        let openedDb: IDBPDatabase | null = null;
-        openDB('flyxc-airspaces-3d', 2, {
-          upgrade(db, oldVersion) {
-            if (oldVersion < 1) {
-              db.createObjectStore('metadata');
-              db.createObjectStore('footprints');
-            } else {
-              // Drop persisted v1 footprints when grid spacing / flatCap reuse rules change.
-              if (db.objectStoreNames.contains('footprints')) {
-                db.deleteObjectStore('footprints');
-              }
-              db.createObjectStore('footprints');
-            }
-          },
-          blocked() {
-            // Older tab holds v1 open without versionchange handler; bypass IDB rather than hanging tile loads.
-            resolve(null);
-          },
-          blocking: (_currentVersion, _blockedVersion, event) => {
-            (event.target as IDBDatabase | null)?.close?.();
-            openedDb?.close();
-            this.dbPromise = null;
-          },
-          terminated: () => {
-            this.dbPromise = null;
-          },
-        })
-          .then((db) => {
-            openedDb = db;
-            this.dbPromise = Promise.resolve(db);
-            resolve(db);
-          })
-          .catch(() => {
-            this.dbPromise = null;
-            resolve(null);
-          });
-      });
-    }
-    return this.dbPromise;
   }
 
   private async checkRemoteDate(server: AirspaceServer): Promise<void> {
@@ -167,58 +112,21 @@ export class Airspace3dProcessor {
     this.lastCheckedServer = server;
     this.lastDateCheckTime = now;
     try {
-      const db = await this.getDb();
-      const remoteVersion = await getPmtilesVersion(getAirspace3dPmtilesUrl(server));
+      const url = getAirspace3dPmtilesUrl(server);
+      const remoteVersion = await getPmtilesVersion(url);
       if (!remoteVersion) {
         return;
       }
-      const storedVersion = db ? await db.get('metadata', 'version') : undefined;
-      const hadPreviousVersion = storedVersion != null || this.lastObservedVersion != null;
-      const versionChanged = db
-        ? storedVersion !== remoteVersion
-        : this.lastObservedVersion != null && this.lastObservedVersion !== remoteVersion;
-
-      if (versionChanged) {
-        if (hadPreviousVersion) {
-          // Bust the client URL only when replacing a known previous version so first-time loads hit CDN cache.
-          getPmtilesClient(getAirspace3dPmtilesUrl(server), true);
-        }
-        this.invalidateMemoryCaches();
-        if (db) {
-          const tx = db.transaction(['footprints', 'metadata'], 'readwrite');
-          await Promise.all([
-            tx.objectStore('footprints').clear(),
-            tx.objectStore('metadata').put(remoteVersion, 'version'),
-            tx.done,
-          ]);
-        }
+      if (this.lastObservedVersion != null && this.lastObservedVersion !== remoteVersion) {
+        // Bust the client URL only when replacing a known previous version so first-time loads hit CDN cache.
+        getPmtilesClient(url, true);
+        this.invalidateCaches();
       }
       this.lastObservedVersion = remoteVersion;
     } catch {
       // Allow retry on subsequent calls if network threw
       this.lastDateCheckTime = 0;
     }
-  }
-
-  private async withDb<T>(fn: (db: IDBPDatabase) => Promise<T>): Promise<T | null> {
-    try {
-      const db = await this.getDb();
-      return db ? await fn(db) : null;
-    } catch {
-      return null;
-    }
-  }
-
-  private cacheFootprint(
-    id: number,
-    entry: { polygon: AirspacePolygonLike; footprint: AirspaceFootprint },
-    generation: number,
-  ): void {
-    if (generation !== this.cacheGeneration) {
-      return;
-    }
-    setBoundedCache(this.footprintCache, MAX_FOOTPRINT_CACHE_SIZE, id, entry);
-    void this.withDb((db) => db.put('footprints', entry, id));
   }
 
   public async process(
@@ -234,16 +142,15 @@ export class Airspace3dProcessor {
     const { tiles, bounds, maxAltitude, showClasses, showTypes, dateMs, tileServer } = request;
     const date = new Date(dateMs);
 
-    // Sync IndexedDB cache with remote PMTiles metadata/ETag
+    // Check remote PMTiles metadata/ETag and invalidate caches on version change.
     await this.checkRemoteDate(tileServer);
 
-    let fetchGeneration = this.cacheGeneration;
+    const fetchGeneration = this.cacheGeneration;
     let decodedTiles: (DecodedTileFeature[] | null)[];
     const fetchAll = () => Promise.all(tiles.map((t) => this.fetchDecodedTile(t.x, t.y, t.z, tileServer)));
     try {
       decodedTiles = await fetchAll();
       if (fetchGeneration !== this.cacheGeneration && requestId === this.lastRequestId) {
-        fetchGeneration = this.cacheGeneration;
         decodedTiles = await fetchAll();
       }
     } catch (error) {
@@ -272,9 +179,6 @@ export class Airspace3dProcessor {
         continue;
       }
       for (const feat of features) {
-        if (requestId < this.lastRequestId) {
-          return { id: requestId, items: [] };
-        }
         if (seenIds.has(feat.id)) {
           continue;
         }
@@ -291,16 +195,7 @@ export class Airspace3dProcessor {
           continue;
         }
 
-        let cachedFp = this.footprintCache.get(feat.id);
-        if (!cachedFp) {
-          const idbRecord = await this.withDb<
-            { polygon: AirspacePolygonLike; footprint: AirspaceFootprint } | undefined
-          >((db) => db.get('footprints', feat.id));
-          if (idbRecord && fetchGeneration === this.cacheGeneration) {
-            cachedFp = idbRecord;
-            setBoundedCache(this.footprintCache, MAX_FOOTPRINT_CACHE_SIZE, feat.id, cachedFp);
-          }
-        }
+        const cachedFp = this.footprintCache.get(feat.id);
 
         const polygon: AirspacePolygonLike = cachedFp?.polygon ?? feat.polygon ?? this.getDecodedPolygon(feat);
 
@@ -314,7 +209,7 @@ export class Airspace3dProcessor {
             if (built) {
               footprint = built;
               if (!isProgressive) {
-                this.cacheFootprint(feat.id, { polygon, footprint }, fetchGeneration);
+                setBoundedCache(this.footprintCache, MAX_FOOTPRINT_CACHE_SIZE, feat.id, { polygon, footprint });
               }
             }
           }
@@ -341,26 +236,15 @@ export class Airspace3dProcessor {
 
       const refinedItems: AirspaceWorkerItem[] = [];
       for (const pending of pendingRefinements) {
-        if (requestId < this.lastRequestId) {
-          return { id: requestId, items: [] };
-        }
         const fineFootprint = buildAirspaceFootprint(pending.polygon, pending.airspace, { coarse: false });
         if (fineFootprint) {
           pending.item.footprint = fineFootprint;
-          this.cacheFootprint(
-            pending.item.airspace.id,
-            {
-              polygon: pending.polygon,
-              footprint: fineFootprint,
-            },
-            fetchGeneration,
-          );
+          setBoundedCache(this.footprintCache, MAX_FOOTPRINT_CACHE_SIZE, pending.item.airspace.id, {
+            polygon: pending.polygon,
+            footprint: fineFootprint,
+          });
           refinedItems.push(pending.item);
         }
-      }
-
-      if (requestId < this.lastRequestId) {
-        return { id: requestId, items: [] };
       }
 
       const finalResponse: AirspaceWorkerResponse = {
@@ -377,9 +261,10 @@ export class Airspace3dProcessor {
     return singleResponse;
   }
 
-  public async clear(): Promise<void> {
-    this.invalidateMemoryCaches();
-    await this.withDb((db) => db.clear('footprints'));
+  public clear(): void {
+    this.invalidateCaches();
+    this.lastDateCheckTime = 0;
+    this.lastObservedVersion = undefined;
   }
 
   private getDecodedPolygon(feat: DecodedTileFeature): AirspacePolygonLike {
@@ -416,7 +301,7 @@ export class Airspace3dProcessor {
     const promise = (async (): Promise<DecodedTileFeature[] | null> => {
       try {
         const buffer = await fetchPmtilesTile(url, AIRSPACE_3D_TILE_ZOOM, x, y, undefined, () => {
-          this.invalidateAllCaches();
+          this.clear();
         });
         if (buffer == null) {
           return null;
