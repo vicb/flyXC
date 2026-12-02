@@ -73,11 +73,12 @@ export class AirspaceElement extends connect(store)(LitElement) {
         (changedProperties.has('maxAltitude') ||
           changedProperties.has('showClasses') ||
           changedProperties.has('showTypes') ||
-          changedProperties.has('track') ||
-          changedProperties.has('opacity'))
+          changedProperties.has('track'))
       ) {
         this.removeOverlay();
         this.addOverlay();
+      } else if (changedProperties.has('opacity')) {
+        this.overlay?.setOpacity(this.opacity);
       }
       if (this.track && changedProperties.has('timeSec') && !this.isMapClick) {
         const point = selectTrackLatLonAlt(store.getState())(this.timeSec) as common.LatLonAlt;
@@ -159,7 +160,7 @@ export class AirspaceElement extends connect(store)(LitElement) {
         }
       }
     }
-    this.overlay?.abortAll();
+    this.overlay?.clear();
   }
 
   protected createRenderRoot(): HTMLElement {

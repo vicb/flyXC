@@ -1,10 +1,12 @@
 import type { AirspaceString, AirspaceTyped, Class, LatLon, Point, Type } from '@flyxc/common';
 import {
   AIRSPACE_TILE_SIZE,
+  AirspaceColorCategory,
   applyOverrides,
+  ASP_CATEGORY_COLOR,
   fetchPmtilesTile,
   getAirspaceCategory,
-  getAirspaceColor,
+  getAirspaceColorCategory,
   getAirspacePmtilesUrl,
   getPixelCoordinates,
   isAirspaceVisible,
@@ -15,6 +17,27 @@ import {
 import { classifyRingsFlat, FeatureType, VectorTile } from 'mapbox-vector-tile';
 
 const KEY_X_MULTIPLIER = 2 ** 25;
+const BASE_FILL_OPACITY = 60;
+const BASE_STROKE_OPACITY = 68;
+
+function makeStyles(opacityPercent: number): Record<AirspaceColorCategory, string> {
+  const alphaHex = Math.round((opacityPercent * 255) / 100)
+    .toString(16)
+    .padStart(2, '0');
+  return {
+    [AirspaceColorCategory.Prohibited]: `${ASP_CATEGORY_COLOR[AirspaceColorCategory.Prohibited]}${alphaHex}`,
+    [AirspaceColorCategory.Restricted]: `${ASP_CATEGORY_COLOR[AirspaceColorCategory.Restricted]}${alphaHex}`,
+    [AirspaceColorCategory.Danger]: `${ASP_CATEGORY_COLOR[AirspaceColorCategory.Danger]}${alphaHex}`,
+    [AirspaceColorCategory.Other]: `${ASP_CATEGORY_COLOR[AirspaceColorCategory.Other]}${alphaHex}`,
+  };
+}
+
+const FILL_STYLES = makeStyles(BASE_FILL_OPACITY);
+const STROKE_STYLES = makeStyles(BASE_STROKE_OPACITY);
+
+function getCanvasOpacity(opacityPercent: number): string {
+  return String(Math.min(1, Math.max(0, opacityPercent / BASE_FILL_OPACITY)));
+}
 
 // Information about a tile fetch.
 // A single tile can render to multiple canvas when mapZoom > MAX_AIRSPACE_TILE_ZOOM
@@ -152,20 +175,19 @@ export function getAirspaceHtmlDescription(airspace: AirspaceTyped): string {
   return `<b>${prefix}${airspace.name}</b><br>↧${airspace.floorLabel} ↥${airspace.topLabel}`;
 }
 
-// Airspaces MapType.
-// altitude is expressed in meters.
-// Airspaces Map Type.
-// When `fixedMapZoom` is provided, tiles from `tileZoom` (PMTiles max zoom) are overzoomed to `fixedMapZoom`.
+// Airspaces Map Type covering `[minZoom, maxZoom]` using 256×256 tiles.
+// Tiles above `MAX_AIRSPACE_TILE_ZOOM` are overzoomed from `MAX_AIRSPACE_TILE_ZOOM`.
 export class AspMapType {
   altitude = 1000;
   opacity = 70;
   minZoom = 2;
-  maxZoom = 0;
+  maxZoom = 17;
   tileSize: google.maps.Size;
   classes: Class[] = [];
   types: Type[] = [];
-  active_ = true;
   date = new Date();
+  private tiles = new Set<HTMLCanvasElement>();
+
   // FetchInfo indexed by fetch key (`${mapZoom}/${fetchX}/${fetchY}`).
   fetchInfoMap: Map<string, FetchInfo> = new Map();
 
@@ -195,6 +217,8 @@ export class AspMapType {
     canvas.width = canvas.height = 0;
     canvas.dataset.fetchKey = fetchKey;
     canvas.dataset.renderKey = String(renderKey);
+    canvas.style.opacity = getCanvasOpacity(this.opacity);
+    this.tiles.add(canvas);
 
     const fetchInfo = this.fetchInfoMap.get(fetchKey);
     if (fetchInfo != null) {
@@ -234,7 +258,6 @@ export class AspMapType {
           zoom,
           tileZoom,
           this.date,
-          this.opacity,
         );
       })
       .catch((e) => {
@@ -249,16 +272,21 @@ export class AspMapType {
     return canvas;
   }
 
-  abortAll(): void {
+  clear(): void {
     for (const info of this.fetchInfoMap.values()) {
       info.abort.abort();
       info.renderTo.clear();
     }
     this.fetchInfoMap.clear();
+    for (const tile of this.tiles) {
+      tile.width = tile.height = 0;
+    }
+    this.tiles.clear();
   }
 
   releaseTile(el: HTMLElement): void {
     if (el instanceof HTMLCanvasElement) {
+      this.tiles.delete(el);
       el.width = el.height = 0;
     }
     const fetchKey = el.dataset.fetchKey;
@@ -283,12 +311,20 @@ export class AspMapType {
     }
   }
 
+  setOpacity(opacity: number): void {
+    this.opacity = opacity;
+    const cssOpacity = getCanvasOpacity(opacity);
+    for (const tile of this.tiles) {
+      tile.style.opacity = cssOpacity;
+    }
+  }
+
   configure(options: { altitude: number; opacity: number; classes: Class[]; types: Type[]; date: Date }): void {
     this.altitude = options.altitude;
-    this.opacity = options.opacity;
     this.classes = options.classes;
     this.types = options.types;
     this.date = options.date;
+    this.setOpacity(options.opacity);
   }
 }
 
@@ -319,7 +355,6 @@ export function renderTiles(
   mapZoom: number,
   tileZoom: number,
   date: Date,
-  opacity: number,
 ) {
   const fetchInfo = fetchInfoMap.get(fetchKey);
   if (fetchInfo == null) {
@@ -389,8 +424,9 @@ export function renderTiles(
       if (!coords) {
         ({ coords, ends } = f.loadFlatGeometry());
         polygonEnds = classifyRingsFlat(coords, ends);
-        fillStyle = getAirspaceColor(airspace, opacity);
-        strokeStyle = getAirspaceColor(airspace, opacity + 5);
+        const cat = getAirspaceColorCategory(airspace);
+        fillStyle = FILL_STYLES[cat];
+        strokeStyle = STROKE_STYLES[cat];
       }
 
       const ctx = (target.ctx ??= initTileCanvas(target.canvas, renderSize));
