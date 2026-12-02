@@ -1,5 +1,5 @@
 import * as common from '@flyxc/common';
-import { Class, Type } from '@flyxc/common';
+import { Class, RESERVED_AIRSPACE_ID_MAX, Type } from '@flyxc/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AirspacePolygonLike } from '../logic/airspace3d-mesh';
@@ -377,6 +377,218 @@ describe('airspace3d-processor', () => {
 
       await processor.fetchDecodedTile(1, 0, 6, 'cloud');
       expect(fetchSpy).toHaveBeenCalledTimes(MAX_TILE_CACHE_SIZE + 2);
+    });
+
+    it('returns keptIds and skips decoding for knownIds while dropping filtered-out IDs and never skipping reserved IDs', async () => {
+      const makeRawFeature = (id: number, ring: [number, number][], overrides: Partial<common.AirspaceTyped> = {}) => {
+        const coords = new Float64Array(ring.length * 2);
+        for (let i = 0; i < ring.length; i++) {
+          coords[i * 2] = ring[i][0];
+          coords[i * 2 + 1] = ring[i][1];
+        }
+        const rawFeature = {
+          toFlatGeoGeometry: vi.fn().mockReturnValue({
+            coords,
+            ends: new Uint32Array([coords.length]),
+          }),
+        };
+        return {
+          id,
+          baseAirspace: {
+            id,
+            name: `ASP ${id}`,
+            country: 'FR',
+            floorM: 500,
+            floorLabel: '500m MSL',
+            floorRefGnd: false,
+            topM: 1500,
+            topLabel: '1500m MSL',
+            topRefGnd: false,
+            type: Type.CTR,
+            icaoClass: Class.D,
+            activity: 0,
+            ...overrides,
+          },
+          extent: { xmin: 5.8, ymin: 45.1, xmax: 6.0, ymax: 45.3 },
+          rawFeature,
+          tileX: 33,
+          tileY: 22,
+        };
+      };
+
+      const ring: [number, number][] = [
+        [5.8, 45.1],
+        [6.0, 45.1],
+        [6.0, 45.3],
+        [5.8, 45.3],
+        [5.8, 45.1],
+      ];
+      const knownVisible = makeRawFeature(501, ring);
+      const knownFilteredOut = makeRawFeature(502, ring, { floorM: 5000, topM: 6000 });
+      const reservedKnown = makeRawFeature(1, ring);
+      const newlyVisible = makeRawFeature(503, ring);
+      const knownVisibleSpy = knownVisible.rawFeature.toFlatGeoGeometry;
+      const knownFilteredSpy = knownFilteredOut.rawFeature.toFlatGeoGeometry;
+      const reservedDecodeSpy = reservedKnown.rawFeature.toFlatGeoGeometry;
+      const newDecodeSpy = newlyVisible.rawFeature.toFlatGeoGeometry;
+
+      (processor as any).fetchDecodedTile = vi
+        .fn()
+        .mockResolvedValue([knownVisible, knownFilteredOut, reservedKnown, newlyVisible]);
+
+      const res = await processor.process({
+        id: 1,
+        tiles: [{ x: 33, y: 22, z: 6 }],
+        bounds: { xmin: 5, ymin: 45, xmax: 7, ymax: 46 },
+        maxAltitude: 3000,
+        showClasses: [Class.D],
+        showTypes: [Type.CTR],
+        dateMs: Date.now(),
+        tileServer: 'cloud',
+        knownIds: new Uint32Array([1, 501, 502]),
+        cacheGeneration: 0,
+      });
+
+      expect(res.cacheGeneration).toBe(0);
+      expect(Array.from(res.keptIds ?? [])).toEqual([501]);
+      expect(res.items.map((i) => i.airspace.id)).toEqual([1, 503]);
+      // Known non-reserved features skip PBF decoding entirely; reserved and new features decode.
+      expect(knownVisibleSpy).not.toHaveBeenCalled();
+      expect(knownFilteredSpy).not.toHaveBeenCalled();
+      expect(reservedDecodeSpy).toHaveBeenCalledTimes(1);
+      expect(newDecodeSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores knownIds when cacheGeneration mismatches after cache invalidation', async () => {
+      const poly = makeTestPolygon(
+        [
+          [5.8, 45.1],
+          [6.0, 45.1],
+          [6.0, 45.3],
+          [5.8, 45.3],
+          [5.8, 45.1],
+        ],
+        { xmin: 5.8, ymin: 45.1, xmax: 6.0, ymax: 45.3 },
+      );
+      (processor as any).fetchDecodedTile = vi.fn().mockResolvedValue([
+        {
+          id: 601,
+          baseAirspace: {
+            id: 601,
+            name: 'ASP 601',
+            country: 'FR',
+            floorM: 500,
+            floorLabel: '500m MSL',
+            floorRefGnd: false,
+            topM: 1500,
+            topLabel: '1500m MSL',
+            topRefGnd: false,
+            type: Type.CTR,
+            icaoClass: Class.D,
+            activity: 0,
+          },
+          polygon: poly,
+          extent: poly.extent,
+        },
+      ]);
+
+      processor.clear();
+
+      const res = await processor.process({
+        id: 1,
+        tiles: [{ x: 33, y: 22, z: 6 }],
+        bounds: { xmin: 5, ymin: 45, xmax: 7, ymax: 46 },
+        maxAltitude: 3000,
+        showClasses: [Class.D],
+        showTypes: [Type.CTR],
+        dateMs: Date.now(),
+        tileServer: 'cloud',
+        knownIds: new Uint32Array([RESERVED_AIRSPACE_ID_MAX + 501]),
+        cacheGeneration: 0,
+      });
+
+      expect(res.cacheGeneration).toBe(1);
+      expect(res.keptIds).toBeUndefined();
+      expect(res.items.map((i) => i.airspace.id)).toEqual([601]);
+    });
+
+    it('emits keptIds only on Pass 1 and omits keptIds on Pass 2 progressive delta', async () => {
+      const poly = makeTestPolygon(
+        [
+          [5.8, 45.1],
+          [6.2, 45.1],
+          [6.2, 45.5],
+          [5.8, 45.5],
+          [5.8, 45.1],
+        ],
+        { xmin: 5.8, ymin: 45.1, xmax: 6.2, ymax: 45.5 },
+      );
+      (processor as any).fetchDecodedTile = vi.fn().mockResolvedValue([
+        {
+          id: 701,
+          baseAirspace: {
+            id: 701,
+            name: 'KNOWN MSL',
+            country: 'FR',
+            floorM: 500,
+            floorLabel: '500m MSL',
+            floorRefGnd: false,
+            topM: 1500,
+            topLabel: '1500m MSL',
+            topRefGnd: false,
+            type: Type.CTR,
+            icaoClass: Class.D,
+            activity: 0,
+          },
+          polygon: poly,
+          extent: poly.extent,
+        },
+        {
+          id: 702,
+          baseAirspace: {
+            id: 702,
+            name: 'NEW GND',
+            country: 'FR',
+            floorM: 300,
+            floorLabel: '300m AGL',
+            floorRefGnd: true,
+            topM: 1500,
+            topLabel: '1500m AGL',
+            topRefGnd: true,
+            type: Type.CTR,
+            icaoClass: Class.D,
+            activity: 0,
+          },
+          polygon: poly,
+          extent: poly.extent,
+        },
+      ]);
+
+      const stages: any[] = [];
+      const finalRes = await processor.process(
+        {
+          id: 1,
+          tiles: [{ x: 33, y: 22, z: 6 }],
+          bounds: { xmin: 5, ymin: 45, xmax: 7, ymax: 46 },
+          maxAltitude: 3000,
+          showClasses: [Class.D],
+          showTypes: [Type.CTR],
+          dateMs: Date.now(),
+          tileServer: 'cloud',
+          knownIds: new Uint32Array([701]),
+          cacheGeneration: 0,
+        },
+        (p) => stages.push(p),
+      );
+
+      expect(stages).toHaveLength(2);
+      expect(stages[0].isFinal).toBe(false);
+      expect(Array.from(stages[0].keptIds ?? [])).toEqual([701]);
+      expect(stages[0].items.map((i: any) => i.airspace.id)).toEqual([702]);
+      expect(stages[1].isDelta).toBe(true);
+      expect(stages[1].keptIds).toBeUndefined();
+      expect(stages[1].items.map((i: any) => i.airspace.id)).toEqual([702]);
+      expect(finalRes.keptIds).toBeUndefined();
     });
   });
 });

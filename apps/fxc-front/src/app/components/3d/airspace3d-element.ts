@@ -21,6 +21,7 @@ import {
   fnv1aMix,
   getEffectiveAirspaceDate,
   MAX_AIRSPACE_TILE_ZOOM,
+  RESERVED_AIRSPACE_ID_MAX,
   type Type,
 } from '@flyxc/common';
 import type { PropertyValues } from 'lit';
@@ -141,6 +142,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
   private worker?: Worker;
   private fallbackProcessor?: Airspace3dProcessor;
   private pendingWorkerResolvers = new Map<number, (res: AirspaceWorkerResponse) => void>();
+  private workerCacheGeneration?: number;
 
   stateChanged(state: RootState): void {
     this.maxAltitude = airspaces.selectMaxAltitude(state);
@@ -220,6 +222,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     this.fallbackProcessor?.clear();
     this.fallbackProcessor = undefined;
     this.pendingWorkerResolvers.clear();
+    this.workerCacheGeneration = undefined;
   }
 
   /**
@@ -516,6 +519,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       this.worker.onerror = (err) => {
         console.error('Airspace3d Worker error:', err);
         this.lastQueryKey = undefined;
+        this.workerCacheGeneration = undefined;
         this.resolvePendingWorkers();
         this.worker?.terminate();
         this.worker = undefined;
@@ -547,8 +551,16 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       return;
     }
 
+    if (response.cacheGeneration !== undefined && response.cacheGeneration !== this.workerCacheGeneration) {
+      this.meshCache.clear();
+      this.workerCacheGeneration = response.cacheGeneration;
+    }
+
     if (response.isDelta) {
-      const deltaMap = new Map(response.items.map((item) => [item.airspace.id, item]));
+      const deltaMap = new Map<number, CachedAirspaceItem>();
+      for (const item of response.items) {
+        deltaMap.set(item.airspace.id, item);
+      }
       for (const item of this.currentAirspaces) {
         const delta = deltaMap.get(item.airspace.id);
         if (delta) {
@@ -556,6 +568,26 @@ export class Airspace3dElement extends connect(store)(LitElement) {
           this.hydrateFromCache(item);
         }
       }
+    } else if (response.keptIds && response.keptIds.length > 0) {
+      const prevById = new Map<number, CachedAirspaceItem>();
+      for (const item of this.currentAirspaces) {
+        prevById.set(item.airspace.id, item);
+      }
+      const nextAirspaces: CachedAirspaceItem[] = [];
+      for (const id of response.keptIds) {
+        const existing = prevById.get(id);
+        if (existing) {
+          if (existing.meshData == null || this.getCullWindow(existing.polygon.extent)?.cullKey !== existing.cullKey) {
+            this.hydrateFromCache(existing);
+          }
+          nextAirspaces.push(existing);
+        }
+      }
+      for (const item of response.items as CachedAirspaceItem[]) {
+        this.hydrateFromCache(item);
+        nextAirspaces.push(item);
+      }
+      this.currentAirspaces = nextAirspaces;
     } else {
       this.currentAirspaces = response.items as CachedAirspaceItem[];
       for (const item of this.currentAirspaces) {
@@ -601,6 +633,20 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     const generation = ++this.buildGeneration;
     this.resolvePendingWorkers(generation);
 
+    let knownIds: Uint32Array | undefined;
+    if (this.workerCacheGeneration !== undefined && this.currentAirspaces.length > 0) {
+      const ids = new Uint32Array(this.currentAirspaces.length);
+      let count = 0;
+      for (const item of this.currentAirspaces) {
+        if (item.airspace.id > RESERVED_AIRSPACE_ID_MAX && (item.footprint.lod ?? 1) >= 1) {
+          ids[count++] = item.airspace.id;
+        }
+      }
+      if (count > 0) {
+        knownIds = count === ids.length ? ids : ids.subarray(0, count);
+      }
+    }
+
     const request: AirspaceWorkerRequest = {
       id: generation,
       tiles,
@@ -610,6 +656,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       showTypes: this.showTypes,
       dateMs: date.getTime(),
       tileServer: import.meta.env.VITE_AIRSPACE_SERVER,
+      ...(knownIds ? { knownIds, cacheGeneration: this.workerCacheGeneration } : {}),
     };
 
     this.lastQueryKey = queryKey;
@@ -780,9 +827,10 @@ export class Airspace3dElement extends connect(store)(LitElement) {
    */
   private populateCategoryBuckets(): void {
     const multInt = Math.round(this.multiplier * 100);
+    const baseSig = fnv1aMix(fnv1aMix(FNV1A_OFFSET_BASIS, multInt), this.workerCacheGeneration ?? 0);
     for (const bucket of this.categoryBuckets.values()) {
       bucket.parts.length = 0;
-      bucket.sigHash = fnv1aMix(FNV1A_OFFSET_BASIS, multInt);
+      bucket.sigHash = baseSig;
     }
     for (const item of this.currentAirspaces) {
       if (!item.meshData) {
