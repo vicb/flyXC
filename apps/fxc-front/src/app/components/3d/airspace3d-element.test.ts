@@ -1728,12 +1728,7 @@ describe('Airspace3dElement', () => {
       faces: new Uint32Array([0, 1, 2]),
       contourPaths: opts?.skipContours
         ? undefined
-        : [
-            [
-              [6, 45, 1500],
-              [6.1, 45, 1500],
-            ],
-          ],
+        : { coords: new Float64Array([6, 45, 1500, 6.1, 45, 1500]), ends: new Uint32Array([6]) },
     }));
 
     (element as any).buildGeneration = 1;
@@ -1790,12 +1785,7 @@ describe('Airspace3dElement', () => {
     vi.mocked(meshModule.extrudeAirspaceFootprint).mockReturnValue({
       positions: new Float64Array([6, 45, 500, 6.1, 45, 500, 6.1, 45.1, 1500]),
       faces: new Uint32Array([0, 1, 2]),
-      contourPaths: [
-        [
-          [6, 45, 1500],
-          [6.1, 45, 1500],
-        ],
-      ],
+      contourPaths: { coords: new Float64Array([6, 45, 1500, 6.1, 45, 1500]), ends: new Uint32Array([6]) },
     });
 
     (element as any).buildGeneration = 1;
@@ -1807,18 +1797,8 @@ describe('Airspace3dElement', () => {
     vi.mocked(meshModule.extrudeAirspaceFootprint).mockReturnValue({
       positions: new Float64Array([6, 45, -250, 6.1, 45, -250, 6.1, 45.1, 1000]),
       faces: new Uint32Array([0, 1, 2]),
-      contourPaths: [
-        [
-          [6, 45, 1000],
-          [6.1, 45, 1000],
-        ],
-      ],
-      groundContourPaths: [
-        [
-          [6, 45],
-          [6.1, 45],
-        ],
-      ],
+      contourPaths: { coords: new Float64Array([6, 45, 1000, 6.1, 45, 1000]), ends: new Uint32Array([6]) },
+      groundContourPaths: { coords: new Float64Array([6, 45, 6.1, 45]), ends: new Uint32Array([4]) },
     });
 
     (element as any).applyWorkerResponse({
