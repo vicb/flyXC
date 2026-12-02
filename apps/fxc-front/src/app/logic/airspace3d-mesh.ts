@@ -10,6 +10,7 @@ import {
   type BuildFootprintOptions,
   computeMinimumAglClearanceM,
   computeTargetGridM,
+  forEachRingVertex,
   packEdgeKey,
   triangulateCapWithGrid2D,
   type Triangulated2D,
@@ -82,13 +83,59 @@ export function computeGroundSignature(polygon: AirspacePolygonLike, sampleGroun
 const RIDGE_REFINE_MAX_PASSES = 3;
 const RIDGE_REFINE_MIN_EDGE_M2 = 180 * 180;
 
+function expandRefinedWallRings(
+  wallRings: FlatRings,
+  usesRawCoords: boolean,
+  refinedXy: Float64Array,
+  edgeMidpoint: Map<number, number>,
+  vertRemap?: Int32Array,
+): FlatRings {
+  const outCoords: number[] = [];
+  const outEnds: number[] = [];
+  let lastRing = -1;
+
+  const emitSegment = (a: number, b: number) => {
+    const mid = edgeMidpoint.get(packEdgeKey(a, b));
+    if (mid !== undefined && mid >= 0) {
+      emitSegment(a, mid);
+      emitSegment(mid, b);
+    } else {
+      outCoords.push(refinedXy[b * 2], refinedXy[b * 2 + 1]);
+    }
+  };
+
+  forEachRingVertex(
+    wallRings,
+    (vA, vB, lonA, latA, lonB, latB, ringIdx, isFirstInRing) => {
+      if (isFirstInRing) {
+        if (lastRing >= 0) {
+          outEnds.push(outCoords.length);
+        }
+        lastRing = ringIdx;
+        outCoords.push(lonA, latA);
+      }
+      const a = vertRemap ? vertRemap[vA] : vA;
+      const b = vertRemap ? vertRemap[vB] : vB;
+      if (a >= 0 && b >= 0) {
+        emitSegment(a, b);
+      } else {
+        outCoords.push(lonB, latB);
+      }
+    },
+    usesRawCoords,
+  );
+  if (lastRing >= 0) {
+    outEnds.push(outCoords.length);
+  }
+
+  return { coords: new Float64Array(outCoords), ends: new Uint32Array(outEnds) };
+}
+
 /**
  * Refines a terrain-cap triangulation via conforming (Red-Green) active-set subdivision
- * wherever terrain ridges protrude upward through an edge midpoint or triangle centroid.
- *
- * Uses an interleaved `xy` `Float64Array`, exact Euler-bounded face buffers (`faceLen + addedVerts * 6`),
- * and primitive `Map<number, number>` edge entries to minimize CPU, memory, and GC pressure.
- * Perimeter edges are reconstructed on-demand from wall rings and are never split so caps stay flush with vertical walls.
+ * wherever terrain ridges protrude upward through an edge midpoint or triangle centroid,
+ * and adaptively splits steep ground-referenced perimeter edges (both ridges and valleys)
+ * so walls, caps, and contour lines stay stitched together.
  */
 function refineTerrainCapForRidges(
   tri: Triangulated2D,
@@ -98,10 +145,11 @@ function refineTerrainCapForRidges(
   sampleGroundZ: GroundSampler,
   maxPasses = RIDGE_REFINE_MAX_PASSES,
   vertRemap?: Int32Array,
-): { tri: Triangulated2D; gnds: Float64Array } {
+  usesRawCoords = false,
+): { tri: Triangulated2D; gnds: Float64Array; edgeMidpoint?: Map<number, number>; boundarySplit: boolean } {
   const initVerts = tri.xy.length / 2;
   if (initVerts === 0 || tri.faces.length === 0) {
-    return { tri, gnds: new Float64Array(0) };
+    return { tri, gnds: new Float64Array(0), boundarySplit: false };
   }
 
   let vertCount = initVerts;
@@ -119,15 +167,15 @@ function refineTerrainCapForRidges(
   }
 
   if (maxPasses <= 0) {
-    return { tri, gnds };
+    return { tri, gnds, boundarySplit: false };
   }
 
   const cosLat = Math.max(0.1, Math.cos(((minLat + maxLat) * 0.5 * Math.PI) / 180));
   const mPerDegLon = METERS_PER_DEG_LAT * cosLat;
   const tau = clamp(clearanceM * 0.3, 35, 100) * multiplier;
-  const boundarySegments = buildBoundarySegmentSet(wallRings, vertRemap);
-  // Value >= 0: split vertex index; -1: tested and unsplit (cached across passes)
+  const boundarySegments = buildBoundarySegmentSet(wallRings, vertRemap, usesRawCoords);
   const edgeMidpoint = new Map<number, number>();
+  let boundarySplit = false;
 
   const addVertex = (lon: number, lat: number, gnd: number): number => {
     if (vertCount === vertCap) {
@@ -152,10 +200,7 @@ function refineTerrainCapForRidges(
     if (cached !== undefined && (cached >= 0 || !forceSplit)) {
       return cached;
     }
-    if (boundarySegments?.has(key)) {
-      edgeMidpoint.set(key, -1);
-      return -1;
-    }
+    const isBoundary = boundarySegments.has(key);
     const lonA = xy[a * 2];
     const latA = xy[a * 2 + 1];
     const lonB = xy[b * 2];
@@ -169,9 +214,15 @@ function refineTerrainCapForRidges(
     const midLon = (lonA + lonB) * 0.5;
     const midLat = (latA + latB) * 0.5;
     const gMid = sampleGroundZ(midLon, midLat);
-    if (forceSplit || gMid - (gnds[a] + gnds[b]) * 0.5 > tau) {
+    const diff = gMid - (gnds[a] + gnds[b]) * 0.5;
+    if (forceSplit || (isBoundary ? Math.abs(diff) > tau : diff > tau)) {
       const midIdx = addVertex(midLon, midLat, gMid);
       edgeMidpoint.set(key, midIdx);
+      if (isBoundary) {
+        boundarySplit = true;
+        boundarySegments.add(packEdgeKey(a, midIdx));
+        boundarySegments.add(packEdgeKey(midIdx, b));
+      }
       return midIdx;
     }
     edgeMidpoint.set(key, -1);
@@ -276,12 +327,14 @@ function refineTerrainCapForRidges(
   }
 
   if (vertCount === initVerts) {
-    return { tri, gnds };
+    return { tri, gnds, boundarySplit: false };
   }
 
   return {
     tri: { xy: xy.subarray(0, vertCount * 2), faces: faces.subarray(0, faceLen) },
     gnds: gnds.subarray(0, vertCount),
+    edgeMidpoint,
+    boundarySplit,
   };
 }
 
@@ -438,7 +491,9 @@ export function extrudeAirspaceFootprint(
   let terrainGnds: Float64Array | undefined;
   let terrainTri = footprint.terrainCap;
   let culledBaseTerrainTri: Triangulated2D | undefined;
+  let refinedWallRings = footprint.wallRings;
   if (terrainTri && (airspace.topRefGnd || (needFloorCap && airspace.floorRefGnd))) {
+    const usesRawCoords = terrainTri.xy === footprint.wallRings.coords;
     let vertRemap: Int32Array | undefined;
     if (cullBounds) {
       ({ tri: terrainTri, vertRemap } = filterTriangulationToBounds(terrainTri, cullBounds));
@@ -454,9 +509,19 @@ export function extrudeAirspaceFootprint(
       sampleGroundZ,
       maxPasses,
       vertRemap,
+      usesRawCoords,
     );
     terrainTri = refined.tri;
     terrainGnds = refined.gnds;
+    if (refined.boundarySplit && refined.edgeMidpoint) {
+      refinedWallRings = expandRefinedWallRings(
+        footprint.wallRings,
+        usesRawCoords,
+        terrainTri.xy,
+        refined.edgeMidpoint,
+        vertRemap,
+      );
+    }
   }
 
   let flatTri = culledBaseTerrainTri ?? footprint.flatCap;
@@ -467,7 +532,7 @@ export function extrudeAirspaceFootprint(
   const topTri = airspace.topRefGnd ? terrainTri : flatTri;
   const floorTri = needFloorCap ? (airspace.floorRefGnd ? terrainTri : flatTri) : undefined;
 
-  const activeWallRings = cullBounds ? cullWallRingsToBounds(footprint.wallRings, cullBounds) : footprint.wallRings;
+  const activeWallRings = cullBounds ? cullWallRingsToBounds(refinedWallRings, cullBounds) : refinedWallRings;
   const { coords, ends } = activeWallRings;
   const numRings = ends.length;
   const minRingVerts = cullBounds ? 2 : 3;
