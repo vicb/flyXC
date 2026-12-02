@@ -1,9 +1,9 @@
 import * as common from '@flyxc/common';
 import { type AirspaceTyped, Class, Type } from '@flyxc/common';
-import { FeatureType } from 'mapbox-vector-tile';
+import { FeatureType, VectorTile } from 'mapbox-vector-tile';
 import { describe, expect, it, vi } from 'vitest';
 
-import { AspMapType, getAirspaceListHtml, MAX_AIRSPACE_LIST_ITEMS, renderTiles } from './airspaces';
+import { AspMapType, getAirspaceList, getAirspaceListHtml, MAX_AIRSPACE_LIST_ITEMS, renderTiles } from './airspaces';
 
 describe('renderTiles', () => {
   function makeMockFeature(opts: {
@@ -17,7 +17,7 @@ describe('renderTiles', () => {
       id: opts.id,
       type: opts.type,
       extent: opts.extent ?? 4096,
-      bbox: () => opts.bbox,
+      bbox: vi.fn(() => opts.bbox),
       properties: {
         name: `Airspace ${opts.id}`,
         icaoClass: Class.D,
@@ -107,6 +107,183 @@ describe('renderTiles', () => {
     expect(ctx.fill).toHaveBeenCalledTimes(1);
     expect(ctx.stroke).toHaveBeenCalledTimes(1);
   });
+
+  it('skips bbox/geometry decode for filtered features and decodes shared features once across canvases', () => {
+    const hiddenByAlt = makeMockFeature({
+      id: 101,
+      type: FeatureType.POLYGON,
+      bbox: [100, 100, 500, 500],
+      properties: { floorM: 2500 },
+    });
+    const hiddenByClass = makeMockFeature({
+      id: 102,
+      type: FeatureType.POLYGON,
+      bbox: [100, 100, 500, 500],
+      properties: { icaoClass: Class.A, type: Type.Prohibited },
+    });
+    const spanningFeature = makeMockFeature({
+      id: 103,
+      type: FeatureType.POLYGON,
+      // At mapZoom = 11, tileZoom = 10: renderSize = 256, renderZoom = 2, scale = (256 / 4096) * 2 = 0.125.
+      // bbox [100, 100, 3000, 500] spans [12.5, 375] across (0, 0) and (256, 0).
+      bbox: [100, 100, 3000, 500],
+    });
+
+    const features = [hiddenByAlt, hiddenByClass, spanningFeature];
+    const mockLayer = {
+      length: features.length,
+      [Symbol.iterator]: () => features[Symbol.iterator](),
+    };
+    const mockVectorTile: any = {
+      getLayer: (name: string) => (name === 'asp' ? mockLayer : undefined),
+    };
+
+    const makeCanvas = () => {
+      const ctx = {
+        scale: vi.fn(),
+        beginPath: vi.fn(),
+        moveTo: vi.fn(),
+        lineTo: vi.fn(),
+        closePath: vi.fn(),
+        fill: vi.fn(),
+        stroke: vi.fn(),
+        fillStyle: '',
+        strokeStyle: '',
+      };
+      const canvas = document.createElement('canvas');
+      canvas.getContext = vi.fn(() => ctx as any);
+      return { canvas, ctx };
+    };
+
+    const t1 = makeCanvas();
+    const t2 = makeCanvas();
+    const renderKey2 = 256 * 2 ** 25;
+    const fetchInfoMap = new Map([
+      [
+        '11/0/0',
+        {
+          abort: new AbortController(),
+          renderTo: new Map([
+            [0, t1.canvas],
+            [renderKey2, t2.canvas],
+          ]),
+        },
+      ],
+    ]);
+
+    renderTiles(
+      '11/0/0',
+      fetchInfoMap,
+      mockVectorTile,
+      2000,
+      [Class.D],
+      [Type.CTR],
+      11,
+      10,
+      new Date('2025-06-01T12:00:00Z'),
+      50,
+    );
+
+    expect(hiddenByAlt.bbox).not.toHaveBeenCalled();
+    expect(hiddenByAlt.loadFlatGeometry).not.toHaveBeenCalled();
+    expect(hiddenByClass.bbox).not.toHaveBeenCalled();
+    expect(hiddenByClass.loadFlatGeometry).not.toHaveBeenCalled();
+    expect(spanningFeature.bbox).toHaveBeenCalledTimes(1);
+    expect(spanningFeature.loadFlatGeometry).toHaveBeenCalledTimes(1);
+    expect(t1.ctx.fill).toHaveBeenCalledTimes(1);
+    expect(t2.ctx.fill).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves non-overlapping target canvases at 0x0 without creating a 2D context', () => {
+    const emptyLayer = {
+      length: 0,
+      [Symbol.iterator]: () => [][Symbol.iterator](),
+    };
+    const mockVectorTile: any = {
+      getLayer: (name: string) => (name === 'asp' ? emptyLayer : undefined),
+    };
+
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 0;
+    const getContextSpy = vi.spyOn(canvas, 'getContext');
+    const fetchInfoMap = new Map([
+      [
+        '10/0/0',
+        {
+          abort: new AbortController(),
+          renderTo: new Map([[0, canvas]]),
+        },
+      ],
+    ]);
+
+    renderTiles(
+      '10/0/0',
+      fetchInfoMap,
+      mockVectorTile,
+      2000,
+      [Class.D],
+      [Type.CTR],
+      10,
+      10,
+      new Date('2025-06-01T12:00:00Z'),
+      50,
+    );
+
+    expect(getContextSpy).not.toHaveBeenCalled();
+    expect(canvas.width).toBe(0);
+    expect(canvas.height).toBe(0);
+  });
+});
+
+describe('getAirspaceList', () => {
+  it('checks altitude and visibility before calling isInFeature', async () => {
+    const makeFeat = (id: number, props: Record<string, unknown>) => ({
+      id,
+      type: FeatureType.POLYGON,
+      extent: 4096,
+      bbox: () => [0, 0, 100, 100],
+      properties: {
+        name: `ASP ${id}`,
+        icaoClass: Class.D,
+        type: Type.CTR,
+        floorM: 0,
+        topM: 1000,
+        ...props,
+      },
+      loadFlatGeometry: () => ({ coords: [0, 0, 100, 0, 100, 100, 0, 0], ends: [8] }),
+    });
+
+    const filteredFloor = makeFeat(101, { floorM: 2500 });
+    const filteredClass = makeFeat(102, { icaoClass: Class.A, type: Type.Prohibited });
+    const matched = makeFeat(103, {});
+    const features = [filteredFloor, filteredClass, matched];
+
+    const fetchSpy = vi.spyOn(common, 'fetchPmtilesTile').mockResolvedValue(new ArrayBuffer(0));
+    const layerSpy = vi.spyOn(VectorTile.prototype, 'getLayer').mockReturnValue({
+      length: features.length,
+      [Symbol.iterator]: () => features[Symbol.iterator](),
+    } as any);
+    const inFeatSpy = vi.spyOn(common, 'isInFeature').mockReturnValue(true);
+
+    try {
+      const list = await getAirspaceList({
+        latLon: { lat: 45, lon: 6 },
+        zoom: 10,
+        altitude: 1500,
+        visibleClasses: [Class.D],
+        visibleTypes: [Type.CTR],
+        date: new Date('2025-06-01T12:00:00Z'),
+      });
+
+      expect(inFeatSpy).toHaveBeenCalledTimes(1);
+      expect(inFeatSpy).toHaveBeenCalledWith(expect.anything(), matched, 0);
+      expect(list.map((a) => a.id)).toEqual([103]);
+    } finally {
+      fetchSpy.mockRestore();
+      layerSpy.mockRestore();
+      inFeatSpy.mockRestore();
+    }
+  });
 });
 
 describe('getAirspaceListHtml', () => {
@@ -192,6 +369,36 @@ describe('AspMapType', () => {
       overlay.releaseTile(c2);
       expect(overlay.fetchInfoMap.size).toBe(1);
       overlay.releaseTile(c3);
+      expect(overlay.fetchInfoMap.size).toBe(0);
+    } finally {
+      fetchSpy.mockRestore();
+      (globalThis as any).google = prevGoogle;
+    }
+  });
+
+  it('initializes canvases at 0x0 and clears fetchInfoMap on 404 (null buffer)', async () => {
+    const prevGoogle = (globalThis as any).google;
+    (globalThis as any).google = {
+      maps: {
+        Size: class {
+          constructor(
+            public width: number,
+            public height: number,
+          ) {}
+        },
+      },
+    };
+    const fetchSpy = vi.spyOn(common, 'fetchPmtilesTile').mockResolvedValue(null);
+
+    try {
+      const overlay = new AspMapType(1000);
+      const canvas = overlay.getTile({ x: 1, y: 2 } as any, 10, document) as HTMLCanvasElement;
+      expect(canvas.width).toBe(0);
+      expect(canvas.height).toBe(0);
+      expect(overlay.fetchInfoMap.size).toBe(1);
+
+      await Promise.resolve();
+      await Promise.resolve();
       expect(overlay.fetchInfoMap.size).toBe(0);
     } finally {
       fetchSpy.mockRestore();
