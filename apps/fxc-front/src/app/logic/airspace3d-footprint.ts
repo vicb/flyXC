@@ -71,9 +71,19 @@ export function packEdgeKey(a: number, b: number): number {
   return a < b ? a * 10_000_000 + b : b * 10_000_000 + a;
 }
 
-function forEachRingVertex(
+export function forEachRingVertex(
   { coords, ends }: FlatRings,
-  fn: (idx: number, nextIdx: number, lon: number, lat: number, nextLon: number, nextLat: number) => void,
+  fn: (
+    idx: number,
+    nextIdx: number,
+    lon: number,
+    lat: number,
+    nextLon: number,
+    nextLat: number,
+    ringIdx: number,
+    isFirstInRing: boolean,
+  ) => void,
+  usesRawCoords = false,
 ): void {
   for (let r = 0, start = 0, baseIdx = 0; r < ends.length; r++) {
     const end = ends[r];
@@ -81,15 +91,18 @@ function forEachRingVertex(
     if (count > 1 && coords[start] === coords[end - 2] && coords[start + 1] === coords[end - 1]) {
       count--;
     }
+    const ringBase = usesRawCoords ? start >> 1 : baseIdx;
     for (let i = 0; i < count; i++) {
       const next = (i + 1) % count;
       fn(
-        baseIdx + i,
-        baseIdx + next,
+        ringBase + i,
+        ringBase + next,
         coords[start + i * 2],
         coords[start + i * 2 + 1],
         coords[start + next * 2],
         coords[start + next * 2 + 1],
+        r,
+        i === 0,
       );
     }
     baseIdx += count;
@@ -101,15 +114,23 @@ function forEachRingVertex(
  * Builds a fast lookup set of packed edge keys for perimeter wall edges in flat rings.
  * Constructed on-demand during terrain ridge refinement so boundary edges stay flush with vertical walls.
  */
-export function buildBoundarySegmentSet(wallRings: FlatRings, vertRemap?: Int32Array): Set<number> {
+export function buildBoundarySegmentSet(
+  wallRings: FlatRings,
+  vertRemap?: Int32Array,
+  usesRawCoords = false,
+): Set<number> {
   const boundarySegments = new Set<number>();
-  forEachRingVertex(wallRings, (i, next) => {
-    const a = vertRemap ? vertRemap[i] : i;
-    const b = vertRemap ? vertRemap[next] : next;
-    if (a >= 0 && b >= 0) {
-      boundarySegments.add(packEdgeKey(a, b));
-    }
-  });
+  forEachRingVertex(
+    wallRings,
+    (i, next) => {
+      const a = vertRemap ? vertRemap[i] : i;
+      const b = vertRemap ? vertRemap[next] : next;
+      if (a >= 0 && b >= 0) {
+        boundarySegments.add(packEdgeKey(a, b));
+      }
+    },
+    usesRawCoords,
+  );
   return boundarySegments;
 }
 
@@ -130,10 +151,22 @@ function triangulateSinglePolygon2D(
     }
   }
   const indices = earcut(polyCoords, holeIndices, 2);
-  if (coordStart > 0) {
-    const vertOffset = coordStart >> 1;
+  const vertOffset = coordStart >> 1;
+  // Canonicalize any duplicate closing vertex index (e.g. index 4 on a clockwise closed square)
+  // back to the ring's start vertex so boundarySegments and expandRefinedWallRings match faces.
+  let closingRemap: Map<number, number> | undefined;
+  for (let r = ringStart; r < ringEnd; r++) {
+    const rStart = r === 0 ? 0 : ends[r - 1];
+    const rEnd = ends[r];
+    if (rEnd - rStart >= 4 && coords[rStart] === coords[rEnd - 2] && coords[rStart + 1] === coords[rEnd - 1]) {
+      closingRemap ??= new Map();
+      closingRemap.set((rEnd - 2 - coordStart) >> 1, (rStart - coordStart) >> 1);
+    }
+  }
+  if (vertOffset > 0 || closingRemap) {
     for (let i = 0; i < indices.length; i++) {
-      indices[i] += vertOffset;
+      const idx = closingRemap?.get(indices[i]) ?? indices[i];
+      indices[i] = idx + vertOffset;
     }
   }
   return indices;

@@ -608,13 +608,15 @@ describe('buildAirspaceMesh', () => {
       assertValidMeshIndices(meshData.positions, meshData.faces);
 
       // Ridge refinement must have subdivided triangles beyond the initial coarse grid
-      const wallRingVerts = footprint!.wallRings.ends[0] / 2;
+      // and refined perimeter walls/contours where the east-west ridge crosses the boundary
+      const baseWallRingVerts = footprint!.wallRings.ends[0] / 2;
+      const wallRingVerts = meshData.contourPaths![0].length;
+      expect(wallRingVerts).toBeGreaterThan(baseWallRingVerts);
       const wallFaceCount = (wallRingVerts - 1) * 2;
       const capFaceCount = (meshData.faces.length - wallFaceCount * 3) / 6;
       expect(capFaceCount).toBeGreaterThan(baseFaceCount);
 
-      // Every cap vertex (including valley vertices and newly split ridge vertices) must sit
-      // strictly at exact ground + 300 (floor) or exact ground + 1000 (top) with zero valley inflation
+      // Every wall + cap vertex must sit strictly at exact ground + 300 (floor) or exact ground + 1000 (top)
       const wallVertCount = wallRingVerts * 2;
       let ridgeVertCount = 0;
       for (let i = wallVertCount; i < meshData.positions.length / 3; i++) {
@@ -901,6 +903,130 @@ describe('buildAirspaceMesh', () => {
         triArea += Math.abs((x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)) * 0.5;
       }
       expect(triArea).toBeCloseTo(40 - 1.3 * 1.5 - 0.8 * 1.8, 2);
+    });
+
+    it('adaptively refines ground-referenced perimeter edges on ridges and valleys while keeping flat terrain unsplit', () => {
+      const polygon = makeSquarePolygon(6.0, 45.0, 0.04); // ~4.4km square
+      const airspace = makeAirspace({
+        floorM: 300,
+        floorRefGnd: true,
+        topM: 1000,
+        topRefGnd: true,
+      });
+      const footprint = buildAirspaceFootprint(polygon, airspace, { maxEdgeM: 1500 })!;
+      const baseVerts = footprint.wallRings.ends[0] / 2;
+
+      // 1. Flat terrain: zero boundary splits
+      const flatMesh = extrudeAirspaceFootprint(footprint, airspace, 1, () => 500)!;
+      expect(flatMesh.contourPaths![0]).toHaveLength(baseVerts);
+
+      // 2. Boundary ridge AND boundary valley crossing the perimeter
+      const sampleRidgeAndValley = (lon: number, lat: number) => {
+        if (Math.abs(lat - 45.02) < 0.004) {
+          return 1700 - (Math.abs(lat - 45.02) / 0.004) * 700;
+        }
+        if (Math.abs(lon - 6.02) < 0.004) {
+          return 300 + (Math.abs(lon - 6.02) / 0.004) * 700;
+        }
+        return 1000;
+      };
+      const mesh = extrudeAirspaceFootprint(footprint, airspace, 1, sampleRidgeAndValley)!;
+      assertValidMeshIndices(mesh.positions, mesh.faces);
+      const [topPath, floorPath] = mesh.contourPaths!;
+      expect(topPath.length).toBeGreaterThan(baseVerts);
+      expect(floorPath).toHaveLength(topPath.length);
+      expect(topPath[0]).toEqual(topPath[topPath.length - 1]);
+
+      // Verify both ridge (gnd > 1400) and valley (gnd < 600) split points exist on the perimeter
+      expect(topPath.some(([lon, lat]) => sampleRidgeAndValley(lon, lat) > 1400)).toBe(true);
+      expect(topPath.some(([lon, lat]) => sampleRidgeAndValley(lon, lat) < 600)).toBe(true);
+
+      // Every top contour vertex must match an actual vertex in the extruded top cap
+      const wallVertCount = topPath.length * 2;
+      const capCoords = new Set<string>();
+      for (let i = wallVertCount; i < mesh.positions.length / 3; i++) {
+        capCoords.add(
+          `${mesh.positions[i * 3].toFixed(6)},${mesh.positions[i * 3 + 1].toFixed(6)},${mesh.positions[i * 3 + 2].toFixed(2)}`,
+        );
+      }
+      for (const [lon, lat, z] of topPath) {
+        expect(capCoords.has(`${lon.toFixed(6)},${lat.toFixed(6)},${z.toFixed(2)}`)).toBe(true);
+      }
+    });
+
+    it('preserves boundary ridge refinement under cullBounds and on small multi-ring polygons (usesRawCoords)', () => {
+      // 1. cullBounds + boundary ridge
+      const widePoly = makeSquarePolygon(5.0, 44.0, 2.0);
+      const wideAirspace = makeAirspace({ floorM: 0, floorRefGnd: true, topM: 500, topRefGnd: true });
+      const wideFp = buildAirspaceFootprint(widePoly, wideAirspace)!;
+      const sampleRidge = (_lon: number, lat: number) =>
+        Math.abs(lat - 45.0) < 0.005 ? 1600 - (Math.abs(lat - 45.0) / 0.005) * 600 : 1000;
+      const culledMesh = extrudeAirspaceFootprint(wideFp, wideAirspace, 1, sampleRidge, {
+        cullBounds: { xmin: 4.9, xmax: 5.2, ymin: 44.9, ymax: 45.1 },
+      })!;
+      expect(culledMesh).not.toBeNull();
+      assertValidMeshIndices(culledMesh.positions, culledMesh.faces);
+      expect(culledMesh.contourPaths!.length).toBeGreaterThan(0);
+
+      // 2. Small multi-ring polygon with hole (falls back to triangulateFlatRings2D, usesRawCoords = true)
+      const outer = [
+        [6.0, 45.0],
+        [6.01, 45.0],
+        [6.01, 45.01],
+        [6.0, 45.01],
+        [6.0, 45.0],
+      ];
+      const hole = [
+        [6.003, 45.003],
+        [6.007, 45.003],
+        [6.007, 45.007],
+        [6.003, 45.007],
+        [6.003, 45.003],
+      ];
+      const flat = flattenRings([outer, hole]);
+      const smallPoly: AirspacePolygonLike = {
+        coords: flat.coords,
+        ends: flat.ends,
+        extent: { xmin: 6.0, ymin: 45.0, xmax: 6.01, ymax: 45.01 },
+      };
+      const smallAirspace = makeAirspace({ floorM: 0, floorRefGnd: true, topM: 400, topRefGnd: true });
+      const smallFp = buildAirspaceFootprint(smallPoly, smallAirspace)!;
+      expect(smallFp.terrainCap?.xy === smallFp.wallRings.coords).toBe(true);
+
+      const smallRidge = (_lon: number, lat: number) =>
+        Math.abs(lat - 45.005) < 0.002 ? 1500 - (Math.abs(lat - 45.005) / 0.002) * 500 : 1000;
+      const smallMesh = extrudeAirspaceFootprint(smallFp, smallAirspace, 1, smallRidge)!;
+      assertValidMeshIndices(smallMesh.positions, smallMesh.faces);
+      expect(smallMesh.contourPaths).toHaveLength(2);
+      for (const path of smallMesh.contourPaths!) {
+        expect(path.length).toBeGreaterThan(5);
+        expect(path[0]).toEqual(path[path.length - 1]);
+      }
+
+      // 3. Clockwise small closed square: earcut retains closing index 4 unless canonicalized to 0
+      const cwSquare = [
+        [6.0, 45.0],
+        [6.0, 45.002],
+        [6.002, 45.002],
+        [6.002, 45.0],
+        [6.0, 45.0],
+      ];
+      const cwFlat = flattenRings([cwSquare]);
+      const cwPoly: AirspacePolygonLike = {
+        coords: cwFlat.coords,
+        ends: cwFlat.ends,
+        extent: { xmin: 6.0, ymin: 45.0, xmax: 6.002, ymax: 45.002 },
+      };
+      const cwFp = buildAirspaceFootprint(cwPoly, smallAirspace)!;
+      expect(cwFp.terrainCap?.xy === cwFp.wallRings.coords).toBe(true);
+      expect(Math.max(...cwFp.terrainCap!.faces)).toBe(3);
+
+      // Valley along edge (0, 1) (lon = 6.0, midpoint lat = 45.001) must split when canonicalized
+      const cwValley = (lon: number, lat: number) => (lon < 6.0005 && Math.abs(lat - 45.001) < 0.0005 ? 400 : 1000);
+      const cwMesh = extrudeAirspaceFootprint(cwFp, smallAirspace, 1, cwValley)!;
+      assertValidMeshIndices(cwMesh.positions, cwMesh.faces);
+      const cwPaths = mergeContourPaths([cwMesh]);
+      expect(cwPaths[0].length).toBeGreaterThan(5);
     });
   });
 });
