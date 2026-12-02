@@ -118,9 +118,12 @@ export class Airspace3dElement extends connect(store)(LitElement) {
   private timeSec = 0;
   private graphicsLayer?: GraphicsLayer;
   private graphicsLayerView?: LayerView;
+  private groundLineLayer?: GraphicsLayer;
+  private groundLineLayerView?: LayerView;
   private categoryGraphics = new Map<AirspaceColorCategory, Graphic>();
   private categorySymbols = new Map<AirspaceColorCategory, MeshSymbol3D>();
   private categoryLineGraphics = new Map<AirspaceColorCategory, Graphic>();
+  private categoryGroundLineGraphics = new Map<AirspaceColorCategory, Graphic>();
   private categoryLineSymbols = new Map<AirspaceColorCategory, LineSymbol3D>();
   private highlightGraphic?: Graphic;
   private highlightedAirspaceId?: number;
@@ -228,13 +231,14 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       return;
     }
     const uid = this.graphicsLayerView?.uid;
+    const groundUid = this.groundLineLayerView?.uid;
     const stage = (this.view as any)?.stage;
     const stageLayers = stage?._layers as Record<string, any> | undefined;
-    if (!uid || !stageLayers) {
+    if ((!uid && !groundUid) || !stageLayers) {
       return;
     }
     for (const sl of Object.values(stageLayers)) {
-      if (sl?.apiLayerViewUid === uid) {
+      if (sl?.apiLayerViewUid === uid || (groundUid && sl?.apiLayerViewUid === groundUid)) {
         sl.pickable = pickable;
       }
     }
@@ -422,21 +426,42 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     }
   }
 
+  private createManagedGraphicsLayer(
+    mode: 'absolute-height' | 'on-the-ground',
+    isCurrent: (layer: GraphicsLayer) => boolean,
+    onLayerView: (layerView: LayerView) => void,
+  ): GraphicsLayer {
+    const layer = new GraphicsLayer({ elevationInfo: { mode } });
+    this.map.add(layer);
+    void this.view?.whenLayerView?.(layer)?.then((layerView) => {
+      if (isCurrent(layer)) {
+        onLayerView(layerView);
+        this.setPickable(false);
+      }
+    });
+    return layer;
+  }
+
   private ensureGraphicsLayer(): GraphicsLayer {
-    if (!this.graphicsLayer) {
-      const layer = new GraphicsLayer({
-        elevationInfo: { mode: 'absolute-height' },
-      });
-      this.graphicsLayer = layer;
-      this.map.add(layer);
-      void this.view?.whenLayerView?.(layer)?.then((layerView) => {
-        if (this.graphicsLayer === layer) {
-          this.graphicsLayerView = layerView;
-          this.setPickable(false);
-        }
-      });
-    }
+    this.graphicsLayer ??= this.createManagedGraphicsLayer(
+      'absolute-height',
+      (layer) => this.graphicsLayer === layer,
+      (layerView) => {
+        this.graphicsLayerView = layerView;
+      },
+    );
     return this.graphicsLayer;
+  }
+
+  private ensureGroundLineLayer(): GraphicsLayer {
+    this.groundLineLayer ??= this.createManagedGraphicsLayer(
+      'on-the-ground',
+      (layer) => this.groundLineLayer === layer,
+      (layerView) => {
+        this.groundLineLayerView = layerView;
+      },
+    );
+    return this.groundLineLayer;
   }
 
   private removeGraphicsLayer(): void {
@@ -447,11 +472,15 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     this.categoryGraphics.clear();
     destroyGraphics(this.categoryLineGraphics.values());
     this.categoryLineGraphics.clear();
+    destroyGraphics(this.categoryGroundLineGraphics.values());
+    this.categoryGroundLineGraphics.clear();
     this.categorySymbols.clear();
     this.categoryLineSymbols.clear();
     this.graphicsLayerView = undefined;
+    this.groundLineLayerView = undefined;
     this.lastQueryKey = undefined;
     this.graphicsLayer = destroyLayer(this.map, this.graphicsLayer);
+    this.groundLineLayer = destroyLayer(this.map, this.groundLineLayer);
   }
 
   private resolvePendingWorkers(beforeGeneration?: number): void {
@@ -713,12 +742,13 @@ export class Airspace3dElement extends connect(store)(LitElement) {
           : computeGroundSignature(item.polygon, sampleGroundZ)
         : undefined;
       const targetLod = item.footprint.lod ?? 1;
+      const hasContours = item.meshData?.contourPaths != null || item.meshData?.groundContourPaths != null;
       if (
         item.meshData != null &&
         item.meshLod === targetLod &&
         item.cullKey === cullKey &&
         (!isGroundRef || item.groundSignature === sig) &&
-        (skipContours || item.meshData.contourPaths != null)
+        (skipContours || hasContours)
       ) {
         continue;
       }
@@ -767,9 +797,10 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         h = fnv1aMix(h, item.cullKey ?? 0);
         h = fnv1aMix(h, item.airspace.floorM);
         h = fnv1aMix(h, item.airspace.topM);
+        const hasContours = item.meshData.contourPaths != null || item.meshData.groundContourPaths != null;
         bucket.sigHash = fnv1aMix(
           h,
-          (item.airspace.floorRefGnd ? 1 : 0) | (item.airspace.topRefGnd ? 2 : 0) | (item.meshData.contourPaths ? 4 : 0),
+          (item.airspace.floorRefGnd ? 1 : 0) | (item.airspace.topRefGnd ? 2 : 0) | (hasContours ? 4 : 0),
         );
       }
     }
@@ -781,6 +812,8 @@ export class Airspace3dElement extends connect(store)(LitElement) {
   private syncCategoryGraphics(layer: GraphicsLayer, categoriesToUpdate: Iterable<AirspaceColorCategory>): void {
     const toRemove: Graphic[] = [];
     const toAdd: Graphic[] = [];
+    const toGroundRemove: Graphic[] = [];
+    const toGroundAdd: Graphic[] = [];
 
     for (const category of categoriesToUpdate) {
       const bucket = this.categoryBuckets.get(category);
@@ -788,9 +821,13 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       const nextSig = parts ? bucket!.sigHash >>> 0 : 0;
       const prevGraphic = this.categoryGraphics.get(category);
       const prevLineGraphic = this.categoryLineGraphics.get(category);
+      const prevGroundLineGraphic = this.categoryGroundLineGraphics.get(category);
       if (
-        (nextSig === 0 && !prevGraphic && !prevLineGraphic) ||
-        (nextSig !== 0 && prevGraphic?.attributes?.sig === nextSig && prevLineGraphic?.attributes?.sig === nextSig)
+        (nextSig === 0 && !prevGraphic && !prevLineGraphic && !prevGroundLineGraphic) ||
+        (nextSig !== 0 &&
+          prevGraphic?.attributes?.sig === nextSig &&
+          prevLineGraphic?.attributes?.sig === nextSig &&
+          (!prevGroundLineGraphic || prevGroundLineGraphic.attributes?.sig === nextSig))
       ) {
         continue;
       }
@@ -822,6 +859,22 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         toAdd,
         toRemove,
       );
+
+      const groundContourPaths = parts ? mergeContourPaths(parts, 'groundContourPaths') : [];
+      const groundPolyline =
+        groundContourPaths.length > 0
+          ? new Polyline({ paths: groundContourPaths, hasZ: false, spatialReference: { wkid: 4326 } })
+          : null;
+      syncCategoryGraphic(
+        this.categoryGroundLineGraphics,
+        category,
+        groundPolyline,
+        nextSig,
+        this.getCategoryLineSymbol,
+        { isAirspace: true, isAirspaceLine: true, isGroundLine: true },
+        toGroundAdd,
+        toGroundRemove,
+      );
     }
 
     if (toRemove.length > 0) {
@@ -831,7 +884,14 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     if (toAdd.length > 0) {
       layer.addMany(toAdd);
     }
-    if (toRemove.length > 0 || toAdd.length > 0) {
+    if (toGroundRemove.length > 0) {
+      this.groundLineLayer?.removeMany(toGroundRemove);
+      destroyGraphics(toGroundRemove);
+    }
+    if (toGroundAdd.length > 0) {
+      this.ensureGroundLineLayer().addMany(toGroundAdd);
+    }
+    if (toRemove.length > 0 || toAdd.length > 0 || toGroundRemove.length > 0 || toGroundAdd.length > 0) {
       this.setPickable(false);
     }
   }
@@ -842,8 +902,10 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     for (const [category, graphic] of this.categoryGraphics.entries()) {
       graphic.symbol = this.getCategorySymbol(category);
     }
-    for (const [category, lineGraphic] of this.categoryLineGraphics.entries()) {
-      lineGraphic.symbol = this.getCategoryLineSymbol(category);
+    for (const map of [this.categoryLineGraphics, this.categoryGroundLineGraphics]) {
+      for (const [category, lineGraphic] of map.entries()) {
+        lineGraphic.symbol = this.getCategoryLineSymbol(category);
+      }
     }
   }
 

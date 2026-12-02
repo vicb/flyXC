@@ -627,11 +627,14 @@ describe('Airspace3dElement', () => {
     await vi.advanceTimersByTimeAsync(260);
     await flushAsync();
 
-    expect(hoisted.graphicsLayers).toHaveLength(1);
+    expect(hoisted.graphicsLayers).toHaveLength(2);
+    expect(hoisted.graphicsLayers[0].elevationInfo).toEqual({ mode: 'absolute-height' });
+    expect(hoisted.graphicsLayers[1].elevationInfo).toEqual({ mode: 'on-the-ground' });
     expect(hoisted.graphicsLayers[0].graphics.length).toBe(2);
+    expect(hoisted.graphicsLayers[1].graphics.length).toBe(1);
     expect(hoisted.graphicsLayers[0].graphics.every((g: any) => g.attributes.isAirspace)).toBe(true);
 
-    // Zooming back below MIN_3D_ZOOM removes and destroys the 3D GraphicsLayer.
+    // Zooming back below MIN_3D_ZOOM removes and destroys both 3D GraphicsLayers.
     view.zoom = 9;
     for (const entry of hoisted.watchEntries) {
       if (!entry.removed) {
@@ -641,6 +644,7 @@ describe('Airspace3dElement', () => {
     await flushAsync();
 
     expect(hoisted.graphicsLayers[0].destroyed).toBe(true);
+    expect(hoisted.graphicsLayers[1].destroyed).toBe(true);
     expect(mockMap.layers).toHaveLength(0);
   });
 
@@ -672,15 +676,16 @@ describe('Airspace3dElement', () => {
     await vi.advanceTimersByTimeAsync(260);
     await flushAsync();
 
-    expect(hoisted.graphicsLayers).toHaveLength(1);
-    expect(mockMap.layers).toHaveLength(1);
+    expect(hoisted.graphicsLayers).toHaveLength(2);
+    expect(mockMap.layers).toHaveLength(2);
 
-    // Disabling clears the layer
+    // Disabling clears both layers
     element.enabled = false;
     await element.updateComplete;
     await flushAsync();
 
     expect(hoisted.graphicsLayers[0].destroyed).toBe(true);
+    expect(hoisted.graphicsLayers[1].destroyed).toBe(true);
     expect(mockMap.layers).toHaveLength(0);
   });
 
@@ -899,13 +904,14 @@ describe('Airspace3dElement', () => {
     await element.updateComplete;
     await flushAsync();
 
-    expect(hoisted.graphicsLayers).toHaveLength(1);
+    expect(hoisted.graphicsLayers).toHaveLength(2);
     expect(view.stage.renderer.navigationDepthCache.getMinimalDepthForArea()).toBeNull();
     hoisted.state.showAirspace = false;
     store.dispatch({ type: 'TEST_HIDE' });
     await element.updateComplete;
 
     expect(hoisted.graphicsLayers[0].destroyed).toBe(true);
+    expect(hoisted.graphicsLayers[1].destroyed).toBe(true);
     expect(mockMap.layers).toHaveLength(0);
     expect(view.stage.renderer.navigationDepthCache.getMinimalDepthForArea()).toBe(500);
 
@@ -1720,7 +1726,14 @@ describe('Airspace3dElement', () => {
     vi.mocked(meshModule.extrudeAirspaceFootprint).mockImplementation((_fp, _asp, _mult, _sample, opts) => ({
       positions: new Float64Array([6, 45, 500, 6.1, 45, 500, 6.1, 45.1, 1500]),
       faces: new Uint32Array([0, 1, 2]),
-      contourPaths: opts?.skipContours ? undefined : [[[6, 45, 1500], [6.1, 45, 1500]]],
+      contourPaths: opts?.skipContours
+        ? undefined
+        : [
+            [
+              [6, 45, 1500],
+              [6.1, 45, 1500],
+            ],
+          ],
     }));
 
     (element as any).buildGeneration = 1;
@@ -1745,6 +1758,93 @@ describe('Airspace3dElement', () => {
       expect.objectContaining({ skipContours: false }),
     );
     expect((element as any).categoryLineGraphics.size).toBe(1);
+  });
+
+  it('drapes GND base contours on an on-the-ground layer and omits it for MSL-only airspaces', async () => {
+    const view = makeMockView(10, 6.0, 45.0, 6.1, 45.1);
+    element.map = mockMap;
+    element.view = view;
+    await element.updateComplete;
+    await flushAsync();
+
+    // 1. MSL-only airspace: only the absolute-height GraphicsLayer is created
+    const mslItem = {
+      category: common.AirspaceColorCategory.Prohibited,
+      airspace: {
+        id: RESERVED_AIRSPACE_ID_MAX + 88,
+        type: Type.CTR,
+        icaoClass: Class.D,
+        floorM: 500,
+        topM: 1500,
+        floorRefGnd: false,
+        topRefGnd: false,
+      } as any,
+      polygon: {
+        coords: new Float64Array([6.0, 45.0, 6.1, 45.0, 6.1, 45.1, 6.0, 45.1, 6.0, 45.0]),
+        ends: new Uint32Array([10]),
+        extent: { xmin: 6.0, ymin: 45.0, xmax: 6.1, ymax: 45.1 },
+      },
+      footprint: { wallRings: { coords: new Float64Array(0), ends: new Uint32Array(0) }, lod: 1 } as any,
+    };
+
+    vi.mocked(meshModule.extrudeAirspaceFootprint).mockReturnValue({
+      positions: new Float64Array([6, 45, 500, 6.1, 45, 500, 6.1, 45.1, 1500]),
+      faces: new Uint32Array([0, 1, 2]),
+      contourPaths: [
+        [
+          [6, 45, 1500],
+          [6.1, 45, 1500],
+        ],
+      ],
+    });
+
+    (element as any).buildGeneration = 1;
+    (element as any).applyWorkerResponse({ id: 1, items: [{ ...mslItem }], isFinal: true });
+    expect(mockMap.layers).toHaveLength(1);
+    expect((element as any).categoryGroundLineGraphics.size).toBe(0);
+
+    // 2. GND airspace: creates on-the-ground GraphicsLayer with 2D polyline and updates symbol on opacity change
+    vi.mocked(meshModule.extrudeAirspaceFootprint).mockReturnValue({
+      positions: new Float64Array([6, 45, -250, 6.1, 45, -250, 6.1, 45.1, 1000]),
+      faces: new Uint32Array([0, 1, 2]),
+      contourPaths: [
+        [
+          [6, 45, 1000],
+          [6.1, 45, 1000],
+        ],
+      ],
+      groundContourPaths: [
+        [
+          [6, 45],
+          [6.1, 45],
+        ],
+      ],
+    });
+
+    (element as any).applyWorkerResponse({
+      id: 1,
+      items: [
+        {
+          ...mslItem,
+          airspace: { ...mslItem.airspace, id: RESERVED_AIRSPACE_ID_MAX + 89, floorM: 0, floorRefGnd: true },
+        },
+      ],
+      isFinal: true,
+    });
+
+    expect(mockMap.layers).toHaveLength(2);
+    const groundLayer = mockMap.layers[1] as any;
+    expect(groundLayer.elevationInfo).toEqual({ mode: 'on-the-ground' });
+    expect(groundLayer.graphics).toHaveLength(1);
+    const groundGraphic = groundLayer.graphics[0];
+    expect(groundGraphic.geometry.hasZ).toBe(false);
+    expect(groundGraphic.attributes.isGroundLine).toBe(true);
+
+    const prevSymbol = groundGraphic.symbol;
+    hoisted.state.opacity = 30;
+    store.dispatch({ type: 'TEST_OPACITY_GND' });
+    await element.updateComplete;
+    expect(groundGraphic.symbol).not.toBe(prevSymbol);
   });
 });
 
