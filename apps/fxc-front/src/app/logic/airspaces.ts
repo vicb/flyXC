@@ -97,7 +97,7 @@ export async function getAirspaceList({
 
   const airspaces: AirspaceTyped[] = [];
   for (const f of layer) {
-    if (f.type !== FeatureType.POLYGON || !isInFeature(px, f, marginPx)) {
+    if (f.type !== FeatureType.POLYGON) {
       continue;
     }
     const airspace = applyOverrides(toTypedAirspace(f.properties, f.id), date);
@@ -112,6 +112,9 @@ export async function getAirspaceList({
       }
     }
     if (!isAirspaceVisible(airspace.icaoClass, visibleClasses, airspace.type, visibleTypes)) {
+      continue;
+    }
+    if (!isInFeature(px, f, marginPx)) {
       continue;
     }
     airspaces.push(airspace);
@@ -188,6 +191,8 @@ export class AspMapType {
     const renderKey = getCoordKey(modX * AIRSPACE_TILE_SIZE, modY * AIRSPACE_TILE_SIZE);
 
     const canvas = doc.createElement('canvas');
+    // Start at 0x0 so empty/unrendered tiles allocate no backing bitmap until drawn.
+    canvas.width = canvas.height = 0;
     canvas.dataset.fetchKey = fetchKey;
     canvas.dataset.renderKey = String(renderKey);
 
@@ -253,6 +258,9 @@ export class AspMapType {
   }
 
   releaseTile(el: HTMLElement): void {
+    if (el instanceof HTMLCanvasElement) {
+      el.width = el.height = 0;
+    }
     const fetchKey = el.dataset.fetchKey;
     if (fetchKey == null) {
       return;
@@ -284,6 +292,18 @@ export class AspMapType {
   }
 }
 
+function initTileCanvas(canvas: HTMLCanvasElement, renderSize: number): CanvasRenderingContext2D {
+  const dpr = typeof devicePixelRatio !== 'undefined' && devicePixelRatio === 2 ? 2 : 1;
+  canvas.width = canvas.height = renderSize * dpr;
+  canvas.style.imageRendering = 'crisp-edges';
+  const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
+  if (dpr === 2) {
+    canvas.style.width = canvas.style.height = `${renderSize}px`;
+    ctx.scale(2, 2);
+  }
+  return ctx;
+}
+
 /**
  * Render tiles after a fetch.
  *
@@ -308,6 +328,10 @@ export function renderTiles(
   }
   fetchInfoMap.delete(fetchKey);
 
+  if (fetchInfo.renderTo.size === 0) {
+    return;
+  }
+
   const layer = vectorTile.getLayer<AirspaceString>('asp');
   if (!layer) {
     return;
@@ -316,63 +340,73 @@ export function renderTiles(
   const renderSize = AIRSPACE_TILE_SIZE;
   const renderZoom = 2 ** (mapZoom - tileZoom);
 
-  for (const [renderKey, canvas] of fetchInfo.renderTo) {
-    const [renderX, renderY] = getXYFromCoordKey(renderKey);
-    const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
-    canvas.height = canvas.width = renderSize;
-    canvas.style.imageRendering = 'crisp-edges';
+  const targets: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D | null; rx: number; ry: number }[] = [];
+  let minRx = Infinity;
+  let maxRx = -Infinity;
+  let minRy = Infinity;
+  let maxRy = -Infinity;
 
-    if (devicePixelRatio == 2) {
-      canvas.style.width = `${canvas.width}px`;
-      canvas.style.height = `${canvas.height}px`;
-      canvas.width *= 2;
-      canvas.height *= 2;
-      ctx.scale(2, 2);
+  for (const [renderKey, canvas] of fetchInfo.renderTo) {
+    const rx = Math.floor(renderKey / KEY_X_MULTIPLIER);
+    const ry = renderKey % KEY_X_MULTIPLIER;
+    targets.push({ canvas, ctx: null, rx, ry });
+    if (rx < minRx) minRx = rx;
+    if (rx > maxRx) maxRx = rx;
+    if (ry < minRy) minRy = ry;
+    if (ry > maxRy) maxRy = ry;
+  }
+
+  for (const f of layer) {
+    if (f.type !== FeatureType.POLYGON) {
+      continue;
+    }
+    const airspace = applyOverrides(toTypedAirspace(f.properties, f.id), date);
+    if (airspace.floorM >= altitude || !isAirspaceVisible(airspace.icaoClass, showClasses, airspace.type, showTypes)) {
+      continue;
+    }
+    const scale = (renderSize / f.extent) * renderZoom;
+    const [rawMinX, rawMinY, rawMaxX, rawMaxY] = f.bbox();
+    const bMinX = rawMinX * scale;
+    const bMinY = rawMinY * scale;
+    const bMaxX = rawMaxX * scale;
+    const bMaxY = rawMaxY * scale;
+    if (bMaxX < minRx - 1 || bMinX > maxRx + renderSize + 1 || bMaxY < minRy - 1 || bMinY > maxRy + renderSize + 1) {
+      continue;
     }
 
-    for (const f of layer) {
-      if (f.type !== FeatureType.POLYGON) {
-        continue;
-      }
-      const ratio = renderSize / f.extent;
-      const scale = ratio * renderZoom;
-      const [minX, minY, maxX, maxY] = f.bbox();
-      if (
-        maxX * scale < renderX - 1 ||
-        minX * scale > renderX + renderSize + 1 ||
-        maxY * scale < renderY - 1 ||
-        minY * scale > renderY + renderSize + 1
-      ) {
+    let coords: ArrayLike<number> | undefined;
+    let ends: ArrayLike<number> | undefined;
+    let polygonEnds: ArrayLike<number> | undefined;
+    let fillStyle = '';
+    let strokeStyle = '';
+
+    for (const target of targets) {
+      const { rx, ry } = target;
+      if (bMaxX < rx - 1 || bMinX > rx + renderSize + 1 || bMaxY < ry - 1 || bMinY > ry + renderSize + 1) {
         continue;
       }
 
-      const airspace = applyOverrides(toTypedAirspace(f.properties, f.id), date);
-      if (
-        airspace.floorM >= altitude ||
-        !isAirspaceVisible(airspace.icaoClass, showClasses, airspace.type, showTypes)
-      ) {
-        continue;
+      if (!coords) {
+        ({ coords, ends } = f.loadFlatGeometry());
+        polygonEnds = classifyRingsFlat(coords, ends);
+        fillStyle = getAirspaceColor(airspace, opacity);
+        strokeStyle = getAirspaceColor(airspace, opacity + 5);
       }
 
-      ctx.fillStyle = getAirspaceColor(airspace, opacity);
-      ctx.strokeStyle = getAirspaceColor(airspace, opacity + 5);
-
-      const { coords, ends } = f.loadFlatGeometry();
-      const polygonEnds = classifyRingsFlat(coords, ends);
+      const ctx = (target.ctx ??= initTileCanvas(target.canvas, renderSize));
+      ctx.fillStyle = fillStyle;
+      ctx.strokeStyle = strokeStyle;
 
       let ringIdx = 0;
       let coordIdx = 0;
-      for (let p = 0; p < polygonEnds.length; p++) {
-        const polyEnd = polygonEnds[p];
+      for (let p = 0; p < polygonEnds!.length; p++) {
+        const polyEnd = polygonEnds![p];
         ctx.beginPath();
         while (ringIdx < polyEnd) {
-          const ringEnd = ends[ringIdx++];
-          ctx.moveTo(
-            Math.round(coords[coordIdx] * scale) - renderX,
-            Math.round(coords[coordIdx + 1] * scale) - renderY,
-          );
+          const ringEnd = ends![ringIdx++];
+          ctx.moveTo(Math.round(coords[coordIdx] * scale) - rx, Math.round(coords[coordIdx + 1] * scale) - ry);
           for (let i = coordIdx + 2; i < ringEnd; i += 2) {
-            ctx.lineTo(Math.round(coords[i] * scale) - renderX, Math.round(coords[i + 1] * scale) - renderY);
+            ctx.lineTo(Math.round(coords[i] * scale) - rx, Math.round(coords[i + 1] * scale) - ry);
           }
           coordIdx = ringEnd;
         }
@@ -387,9 +421,4 @@ export function renderTiles(
 // Computes a key from x and y.
 function getCoordKey(x: number, y: number): number {
   return x * KEY_X_MULTIPLIER + y;
-}
-
-// Computes x and y from a key.
-function getXYFromCoordKey(key: number): [x: number, y: number] {
-  return [Math.floor(key / KEY_X_MULTIPLIER), key % KEY_X_MULTIPLIER];
 }
