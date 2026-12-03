@@ -515,7 +515,18 @@ export class Map3dElement extends connect(store)(LitElement) {
             18px Roboto,
             arial,
             sans-serif !important;
-          margin-bottom: 10px;
+        }
+        #map3d {
+          --arcgis-view-color-focus: transparent;
+        }
+        .top-right-controls {
+          position: absolute;
+          top: 5px;
+          right: 2px;
+          display: flex;
+          flex-direction: column;
+          align-items: flex-end;
+          gap: 10px;
         }
         .ad {
           position: absolute;
@@ -544,16 +555,17 @@ export class Map3dElement extends connect(store)(LitElement) {
             }
           }}
         ></arcgis-popup>
-        <controls3d-element slot="top-left"></controls3d-element>
-        <select
-          id="layers"
-          slot="top-right"
-          @change=${(e: any) => this.map?.set('basemap', this.basemaps[e.target.value])}
-        >
-          ${Object.getOwnPropertyNames(this.basemaps).map((name) => html`<option value="${name}">${name}</option>`)}
-        </select>
-        <arcgis-compass slot="top-right"></arcgis-compass>
-        <arcgis-navigation-toggle slot="top-right"></arcgis-navigation-toggle>
+        <controls3d-element></controls3d-element>
+        <div class="top-right-controls">
+          <select
+            id="layers"
+            @change=${(e: any) => this.map?.set('basemap', this.basemaps[e.target.value])}
+          >
+            ${Object.getOwnPropertyNames(this.basemaps).map((name) => html`<option value="${name}">${name}</option>`)}
+          </select>
+          <arcgis-compass></arcgis-compass>
+          <arcgis-navigation-toggle></arcgis-navigation-toggle>
+        </div>
         ${when(
           this.country === 'FR' && !this.isFromFfvl,
           () =>

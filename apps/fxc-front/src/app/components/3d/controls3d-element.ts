@@ -16,12 +16,16 @@ export class Controls3dElement extends LitElement {
   static get styles(): CSSResult {
     return css`
       :host {
+        position: absolute;
+        top: 0;
+        left: 0;
         display: block;
         font:
           12px 'Nobile',
           verdana,
           sans-serif;
         height: 1px;
+        margin: 3px 3px 0 0;
         box-shadow: none !important;
       }
     `;
