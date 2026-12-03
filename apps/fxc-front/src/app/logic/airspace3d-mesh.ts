@@ -26,6 +26,10 @@ export {
 };
 
 const GND_BASE_SINK_M = 250;
+// 32x32 repeating tile with one 2px diagonal stripe (1 stripe per 400m matches 3 stripes per 1200m on 96x96).
+const FLOOR_PATTERN_SCALE_M = 400;
+const FLOOR_STRIPE_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAwElEQVR42sXXWwqAMAxE0bt0F+BOu4iIqCCi9pVMBL970DadwY6nmNlqZovw3dcrnIunIbgkWQjunyMDwfOfqBG8bQwlgq/dqULwd0QUCGrnNBpBy7CIRNA6saIQ9IzNCAS9s9sbwcgF4olg9BbzQjBzlXogmL3PZxF4hIoZBF7JZhSBZ7waQeCd8XoRRATNHgRRabcVQWTkbkEQnftrCBTl4w+BqgF9IVDWsDcE6i74RJBRSO8IslrxhSCzmu+CDY04InNnTDIlAAAAAElFTkSuQmCC';
 
 /**
  * Synchronous terrain elevation sampler returning exaggerated ground elevation in meters at `(lon, lat)`.
@@ -38,6 +42,8 @@ export type GroundSampler = (lon: number, lat: number) => number;
 export interface AirspaceMeshData {
   positions: Float64Array;
   faces: Uint32Array;
+  /** Index in `faces` where elevated floor cap triangles start (walls + ceiling occupy `0..floorFaceStart`). */
+  floorFaceStart?: number;
   /** 3D `[lon, lat, z]` perimeter paths for airspace ceilings. */
   topContourPaths?: FlatRings;
   /** 3D `[lon, lat, z]` perimeter paths for elevated (`!GND`) airspace floors. */
@@ -53,6 +59,15 @@ const sharedMeshMaterial = {
   doubleSided: true,
   unlit: true,
 };
+
+// ArcGIS MeshTexture.from checks `instanceof ImageData`, which is absent in jsdom unit tests.
+const floorMeshMaterial =
+  typeof ImageData === 'undefined'
+    ? sharedMeshMaterial
+    : {
+        ...sharedMeshMaterial,
+        colorTexture: { url: FLOOR_STRIPE_DATA_URL, wrap: 'repeat' as const, transparent: true },
+      };
 
 /**
  * Computes a fast ground-elevation checksum at representative points of a polygon so
@@ -697,6 +712,7 @@ export function extrudeAirspaceFootprint(
     vCursor += topTri.xy.length / 2;
     fCursor += topTri.faces.length;
   }
+  const floorFaceStart = fCursor;
   if (floorTri) {
     writeCap(positions, faces, vCursor, fCursor, floorTri, (idx) => {
       if (!airspace.floorRefGnd) {
@@ -708,12 +724,13 @@ export function extrudeAirspaceFootprint(
   }
 
   if (!emitContours) {
-    return { positions, faces };
+    return { positions, faces, floorFaceStart };
   }
 
   return {
     positions,
     faces,
+    floorFaceStart,
     topContourPaths: {
       coords: contourCursor === contourCoords!.length ? contourCoords! : contourCoords!.subarray(0, contourCursor),
       ends: new Uint32Array(contourEnds!),
@@ -763,18 +780,48 @@ export function mergeContourPaths(
 /**
  * Creates an ArcGIS {@link Mesh} geometry from 3D vertex positions and face indices.
  */
-export function createMesh(positions: Float64Array, faces: Uint32Array): Mesh {
+export function createMesh(positions: Float64Array, faces: Uint32Array, floorFaceStart = faces.length): Mesh {
+  const hasFloor = faces.length > floorFaceStart;
+  let uv: Float32Array<ArrayBuffer> | undefined;
+  if (hasFloor) {
+    const numVerts = positions.length / 3;
+    uv = new Float32Array(numVerts * 2);
+    if (numVerts > 0) {
+      const uvLatPerDeg = 111_000 / FLOOR_PATTERN_SCALE_M;
+      const originLon = positions[0];
+      const originLat = positions[1];
+      const uvLonPerDeg = uvLatPerDeg * Math.cos((originLat * Math.PI) / 180);
+      for (let i = 0; i < numVerts; i++) {
+        uv[i * 2] = (positions[i * 3] - originLon) * uvLonPerDeg;
+        uv[i * 2 + 1] = (positions[i * 3 + 1] - originLat) * uvLatPerDeg;
+      }
+    }
+  }
+
+  const components = [];
+  if (floorFaceStart > 0) {
+    components.push({
+      faces: (hasFloor ? faces.subarray(0, floorFaceStart) : faces) as Uint32Array<ArrayBuffer>,
+      shading: 'flat' as const,
+      material: sharedMeshMaterial,
+    });
+  }
+  if (hasFloor) {
+    components.push({
+      faces: faces.subarray(floorFaceStart) as Uint32Array<ArrayBuffer>,
+      shading: 'flat' as const,
+      material: floorMeshMaterial,
+    });
+  }
+
   return new Mesh({
     spatialReference: { wkid: 4326 },
     vertexSpace: sharedVertexSpace,
-    vertexAttributes: { position: positions as Float64Array<ArrayBuffer> },
-    components: [
-      {
-        faces: faces as Uint32Array<ArrayBuffer>,
-        shading: 'flat',
-        material: sharedMeshMaterial,
-      },
-    ],
+    vertexAttributes: {
+      position: positions as Float64Array<ArrayBuffer>,
+      ...(uv ? { uv } : {}),
+    },
+    components,
   });
 }
 
@@ -787,15 +834,22 @@ export function mergeMeshData(parts: AirspaceMeshData[]): Mesh | null {
   }
   if (parts.length === 1) {
     const part = parts[0];
-    return part.positions.length > 0 && part.faces.length > 0 ? createMesh(part.positions, part.faces) : null;
+    return part.positions.length > 0 && part.faces.length > 0
+      ? createMesh(part.positions, part.faces, part.floorFaceStart)
+      : null;
   }
 
   let totalPos = 0;
-  let totalFaces = 0;
+  let totalBodyFaces = 0;
+  let totalFloorFaces = 0;
   for (const part of parts) {
     totalPos += part.positions.length;
-    totalFaces += part.faces.length;
+    const len = part.faces.length;
+    const fStart = part.floorFaceStart ?? len;
+    totalBodyFaces += fStart;
+    totalFloorFaces += len - fStart;
   }
+  const totalFaces = totalBodyFaces + totalFloorFaces;
   if (totalPos === 0 || totalFaces === 0) {
     return null;
   }
@@ -803,18 +857,23 @@ export function mergeMeshData(parts: AirspaceMeshData[]): Mesh | null {
   const positions = new Float64Array(totalPos);
   const faces = new Uint32Array(totalFaces);
   let posOffset = 0;
-  let faceOffset = 0;
+  let bodyOffset = 0;
+  let floorOffset = totalBodyFaces;
 
   for (const part of parts) {
     const baseVertex = posOffset / 3;
     positions.set(part.positions, posOffset);
     const srcFaces = part.faces;
-    for (let i = 0; i < srcFaces.length; i++) {
-      faces[faceOffset + i] = baseVertex + srcFaces[i];
+    const len = srcFaces.length;
+    const fStart = part.floorFaceStart ?? len;
+    for (let i = 0; i < fStart; i++) {
+      faces[bodyOffset++] = baseVertex + srcFaces[i];
+    }
+    for (let i = fStart; i < len; i++) {
+      faces[floorOffset++] = baseVertex + srcFaces[i];
     }
     posOffset += part.positions.length;
-    faceOffset += srcFaces.length;
   }
 
-  return createMesh(positions, faces);
+  return createMesh(positions, faces, totalBodyFaces);
 }

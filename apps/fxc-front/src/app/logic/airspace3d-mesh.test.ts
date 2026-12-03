@@ -559,6 +559,7 @@ describe('buildAirspaceMesh', () => {
     // skipContours omits topContourPaths, floorContourPaths, and groundContourPaths
     const skippedMeshData = extrudeAirspaceFootprint(footprint!, gndAirspace, 1, () => 200, { skipContours: true });
     expect(skippedMeshData?.topContourPaths).toBeUndefined();
+    expect(skippedMeshData?.floorContourPaths).toBeUndefined();
     expect(skippedMeshData?.groundContourPaths).toBeUndefined();
   });
 
