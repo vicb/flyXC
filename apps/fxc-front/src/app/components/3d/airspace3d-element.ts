@@ -124,8 +124,10 @@ export class Airspace3dElement extends connect(store)(LitElement) {
   private categoryGraphics = new Map<AirspaceColorCategory, Graphic>();
   private categorySymbols = new Map<AirspaceColorCategory, MeshSymbol3D>();
   private categoryLineGraphics = new Map<AirspaceColorCategory, Graphic>();
+  private categoryFloorLineGraphics = new Map<AirspaceColorCategory, Graphic>();
   private categoryGroundLineGraphics = new Map<AirspaceColorCategory, Graphic>();
   private categoryLineSymbols = new Map<AirspaceColorCategory, LineSymbol3D>();
+  private categoryFloorLineSymbols = new Map<AirspaceColorCategory, LineSymbol3D>();
   private highlightGraphic?: Graphic;
   private highlightedAirspaceId?: number;
   private highlightedMeshData?: AirspaceMeshData;
@@ -475,10 +477,13 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     this.categoryGraphics.clear();
     destroyGraphics(this.categoryLineGraphics.values());
     this.categoryLineGraphics.clear();
+    destroyGraphics(this.categoryFloorLineGraphics.values());
+    this.categoryFloorLineGraphics.clear();
     destroyGraphics(this.categoryGroundLineGraphics.values());
     this.categoryGroundLineGraphics.clear();
     this.categorySymbols.clear();
     this.categoryLineSymbols.clear();
+    this.categoryFloorLineSymbols.clear();
     this.graphicsLayerView = undefined;
     this.groundLineLayerView = undefined;
     this.lastQueryKey = undefined;
@@ -692,6 +697,15 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     return symbol;
   };
 
+  private getCategoryFloorLineSymbol = (category: AirspaceColorCategory): LineSymbol3D => {
+    let symbol = this.categoryFloorLineSymbols.get(category);
+    if (!symbol) {
+      symbol = createAirspaceLineSymbol(category, this.opacity, true);
+      this.categoryFloorLineSymbols.set(category, symbol);
+    }
+    return symbol;
+  };
+
   /**
    * Rebuilds 3D airspace geometry and updates GPU graphics layers.
    *
@@ -699,7 +713,8 @@ export class Airspace3dElement extends connect(store)(LitElement) {
    * 1. Selective re-extrusion, regional culling & Distance LOD: Pure MSL airspaces are extruded once and cached permanently.
    *    Ground-referenced airspaces re-extrude only when their terrain signature changes, oversized polygons (> 4°) cull
    *    to a quantized window around the view center, and distant airspaces skip ridge refinement (> 30 km) and contours (> 40 km).
-   * 2. Category Batch Merging: Concatenates meshes and contours into at most 4 Mesh + 4 3D Polyline + 4 ground-draped Polyline graphics.
+   * 2. Category Batch Merging: Concatenates meshes and contours into at most 4 Mesh + 4 solid 3D ceiling
+   *    Polyline + 4 dashed 3D floor Polyline + 4 dashed ground-draped Polyline graphics.
    * 3. FNV-1a Signature Hashing: Skips GPU graphic reallocation when a category's signature is unchanged.
    */
   private rebuildMeshes(onlyGroundRef: boolean): void {
@@ -789,7 +804,10 @@ export class Airspace3dElement extends connect(store)(LitElement) {
           : computeGroundSignature(item.polygon, sampleGroundZ)
         : undefined;
       const targetLod = item.footprint.lod ?? 1;
-      const hasContours = item.meshData?.contourPaths != null || item.meshData?.groundContourPaths != null;
+      const hasContours =
+        item.meshData?.topContourPaths != null ||
+        item.meshData?.floorContourPaths != null ||
+        item.meshData?.groundContourPaths != null;
       if (
         item.meshData != null &&
         item.meshLod === targetLod &&
@@ -845,7 +863,10 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         h = fnv1aMix(h, item.cullKey ?? 0);
         h = fnv1aMix(h, item.airspace.floorM);
         h = fnv1aMix(h, item.airspace.topM);
-        const hasContours = item.meshData.contourPaths != null || item.meshData.groundContourPaths != null;
+        const hasContours =
+          item.meshData.topContourPaths != null ||
+          item.meshData.floorContourPaths != null ||
+          item.meshData.groundContourPaths != null;
         bucket.sigHash = fnv1aMix(
           h,
           (item.airspace.floorRefGnd ? 1 : 0) | (item.airspace.topRefGnd ? 2 : 0) | (hasContours ? 4 : 0),
@@ -869,12 +890,14 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       const nextSig = parts ? bucket!.sigHash >>> 0 : 0;
       const prevGraphic = this.categoryGraphics.get(category);
       const prevLineGraphic = this.categoryLineGraphics.get(category);
+      const prevFloorLineGraphic = this.categoryFloorLineGraphics.get(category);
       const prevGroundLineGraphic = this.categoryGroundLineGraphics.get(category);
       if (
-        (nextSig === 0 && !prevGraphic && !prevLineGraphic && !prevGroundLineGraphic) ||
+        (nextSig === 0 && !prevGraphic && !prevLineGraphic && !prevFloorLineGraphic && !prevGroundLineGraphic) ||
         (nextSig !== 0 &&
           prevGraphic?.attributes?.sig === nextSig &&
           prevLineGraphic?.attributes?.sig === nextSig &&
+          (!prevFloorLineGraphic || prevFloorLineGraphic.attributes?.sig === nextSig) &&
           (!prevGroundLineGraphic || prevGroundLineGraphic.attributes?.sig === nextSig))
       ) {
         continue;
@@ -892,10 +915,10 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         toRemove,
       );
 
-      const contourPaths = parts ? mergeContourPaths(parts) : [];
+      const topContourPaths = parts ? mergeContourPaths(parts) : [];
       const polyline =
-        contourPaths.length > 0
-          ? new Polyline({ paths: contourPaths, hasZ: true, spatialReference: { wkid: 4326 } })
+        topContourPaths.length > 0
+          ? new Polyline({ paths: topContourPaths, hasZ: true, spatialReference: { wkid: 4326 } })
           : null;
       syncCategoryGraphic(
         this.categoryLineGraphics,
@@ -904,6 +927,22 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         nextSig,
         this.getCategoryLineSymbol,
         { isAirspace: true, isAirspaceLine: true },
+        toAdd,
+        toRemove,
+      );
+
+      const floorContourPaths = parts ? mergeContourPaths(parts, 'floorContourPaths') : [];
+      const floorPolyline =
+        floorContourPaths.length > 0
+          ? new Polyline({ paths: floorContourPaths, hasZ: true, spatialReference: { wkid: 4326 } })
+          : null;
+      syncCategoryGraphic(
+        this.categoryFloorLineGraphics,
+        category,
+        floorPolyline,
+        nextSig,
+        this.getCategoryFloorLineSymbol,
+        { isAirspace: true, isAirspaceLine: true, isFloorLine: true },
         toAdd,
         toRemove,
       );
@@ -918,7 +957,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         category,
         groundPolyline,
         nextSig,
-        this.getCategoryLineSymbol,
+        this.getCategoryFloorLineSymbol,
         { isAirspace: true, isAirspaceLine: true, isGroundLine: true },
         toGroundAdd,
         toGroundRemove,
@@ -947,12 +986,16 @@ export class Airspace3dElement extends connect(store)(LitElement) {
   private updateGraphicOpacities(): void {
     this.categorySymbols.clear();
     this.categoryLineSymbols.clear();
+    this.categoryFloorLineSymbols.clear();
     for (const [category, graphic] of this.categoryGraphics.entries()) {
       graphic.symbol = this.getCategorySymbol(category);
     }
-    for (const map of [this.categoryLineGraphics, this.categoryGroundLineGraphics]) {
+    for (const [category, lineGraphic] of this.categoryLineGraphics.entries()) {
+      lineGraphic.symbol = this.getCategoryLineSymbol(category);
+    }
+    for (const map of [this.categoryFloorLineGraphics, this.categoryGroundLineGraphics]) {
       for (const [category, lineGraphic] of map.entries()) {
-        lineGraphic.symbol = this.getCategoryLineSymbol(category);
+        lineGraphic.symbol = this.getCategoryFloorLineSymbol(category);
       }
     }
   }

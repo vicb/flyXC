@@ -38,7 +38,10 @@ export type GroundSampler = (lon: number, lat: number) => number;
 export interface AirspaceMeshData {
   positions: Float64Array;
   faces: Uint32Array;
-  contourPaths?: FlatRings;
+  /** 3D `[lon, lat, z]` perimeter paths for airspace ceilings. */
+  topContourPaths?: FlatRings;
+  /** 3D `[lon, lat, z]` perimeter paths for elevated (`!GND`) airspace floors. */
+  floorContourPaths?: FlatRings;
   /** 2D `[lon, lat]` perimeter paths for `GND` (`floorM === 0`) bases draped on an `on-the-ground` layer. */
   groundContourPaths?: FlatRings;
 }
@@ -571,13 +574,14 @@ export function extrudeAirspaceFootprint(
   const emitFloorContours = emitContours && Math.abs(topOffset - floorOffset) > 0.1;
   const emit3dFloor = emitFloorContours && !sinkZeroFloor;
   const emitGroundFloor = emitFloorContours && sinkZeroFloor;
-  const contourCoords = emitContours
-    ? new Float64Array((emit3dFloor ? wallVertices : wallVertices >> 1) * 3)
-    : undefined;
+  const contourCoords = emitContours ? new Float64Array((wallVertices >> 1) * 3) : undefined;
   const contourEnds: number[] | undefined = emitContours ? [] : undefined;
+  const floorCoords = emit3dFloor ? new Float64Array((wallVertices >> 1) * 3) : undefined;
+  const floorEnds: number[] | undefined = emit3dFloor ? [] : undefined;
   const groundCoords: number[] | undefined = emitGroundFloor ? [] : undefined;
   const groundEnds: number[] | undefined = emitGroundFloor ? [] : undefined;
   let contourCursor = 0;
+  let floorCursor = 0;
   let vCursor = 0;
   let fCursor = 0;
 
@@ -591,7 +595,7 @@ export function extrudeAirspaceFootprint(
     }
     const ringBase = vCursor;
     const topBase = contourCursor;
-    const floorBase = emit3dFloor ? contourCursor + count * 3 : 0;
+    const floorBase = floorCursor;
     let groundRunStart = -1;
     let prevLon = 0;
     let prevLat = 0;
@@ -630,11 +634,11 @@ export function extrudeAirspaceFootprint(
         contourCoords[tp] = lon;
         contourCoords[tp + 1] = lat;
         contourCoords[tp + 2] = topZ;
-        if (emit3dFloor) {
+        if (floorCoords) {
           const fp = floorBase + k * 3;
-          contourCoords[fp] = lon;
-          contourCoords[fp + 1] = lat;
-          contourCoords[fp + 2] = nominalFloor;
+          floorCoords[fp] = lon;
+          floorCoords[fp + 1] = lat;
+          floorCoords[fp + 2] = nominalFloor;
         }
         if (emitGroundFloor) {
           const h = topZ - rawFloor;
@@ -657,12 +661,11 @@ export function extrudeAirspaceFootprint(
       }
     }
     if (contourEnds) {
-      contourEnds.push(topBase + count * 3);
-      if (emit3dFloor) {
-        contourEnds.push(floorBase + count * 3);
-        contourCursor = floorBase + count * 3;
-      } else {
-        contourCursor = topBase + count * 3;
+      contourCursor = topBase + count * 3;
+      contourEnds.push(contourCursor);
+      if (floorEnds) {
+        floorCursor = floorBase + count * 3;
+        floorEnds.push(floorCursor);
       }
       if (emitGroundFloor) {
         flushGroundRun(groundCoords!, groundEnds!, groundRunStart);
@@ -711,10 +714,18 @@ export function extrudeAirspaceFootprint(
   return {
     positions,
     faces,
-    contourPaths: {
+    topContourPaths: {
       coords: contourCursor === contourCoords!.length ? contourCoords! : contourCoords!.subarray(0, contourCursor),
       ends: new Uint32Array(contourEnds!),
     },
+    ...(floorEnds && floorEnds.length > 0
+      ? {
+          floorContourPaths: {
+            coords: floorCursor === floorCoords!.length ? floorCoords! : floorCoords!.subarray(0, floorCursor),
+            ends: new Uint32Array(floorEnds),
+          },
+        }
+      : {}),
     ...(groundEnds && groundEnds.length > 0
       ? { groundContourPaths: { coords: new Float64Array(groundCoords!), ends: new Uint32Array(groundEnds) } }
       : {}),
@@ -726,9 +737,9 @@ export function extrudeAirspaceFootprint(
  */
 export function mergeContourPaths(
   parts: AirspaceMeshData[],
-  key: 'contourPaths' | 'groundContourPaths' = 'contourPaths',
+  key: 'topContourPaths' | 'floorContourPaths' | 'groundContourPaths' = 'topContourPaths',
 ): number[][][] {
-  const stride = key === 'contourPaths' ? 3 : 2;
+  const stride = key === 'groundContourPaths' ? 2 : 3;
   const merged: number[][][] = [];
   for (const part of parts) {
     const flat = part[key];

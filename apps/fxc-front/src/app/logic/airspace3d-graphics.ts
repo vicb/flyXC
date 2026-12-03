@@ -69,8 +69,13 @@ export function createAirspaceFillSymbol(category: AirspaceColorCategory, alpha:
 
 /**
  * Creates a 3D perimeter contour `LineSymbol3D` for an airspace color category.
+ * Ceilings use a solid stroke; floors use a dashed pattern to distinguish floor vs ceiling.
  */
-export function createAirspaceLineSymbol(category: AirspaceColorCategory, opacityPercent: number): LineSymbol3D {
+export function createAirspaceLineSymbol(
+  category: AirspaceColorCategory,
+  opacityPercent: number,
+  isFloor = false,
+): LineSymbol3D {
   const hex = ASP_CATEGORY_COLOR[category] ?? ASP_CATEGORY_COLOR[AirspaceColorCategory.Other];
   const color = new Color(hex);
   color.a = clamp((opacityPercent / 100) * 0.9, 0.2, 0.9);
@@ -81,6 +86,7 @@ export function createAirspaceLineSymbol(category: AirspaceColorCategory, opacit
         size: 1.5,
         cap: 'round',
         join: 'round',
+        ...(isFloor ? { pattern: { type: 'style', style: 'dash' } } : {}),
       }),
     ],
   });
