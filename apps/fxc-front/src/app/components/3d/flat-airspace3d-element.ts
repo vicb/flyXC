@@ -1,19 +1,26 @@
 import VectorTileLayer from '@arcgis/core/layers/VectorTileLayer';
 import type Map from '@arcgis/core/Map';
 import type { ArcgisScene } from '@arcgis/map-components/components/arcgis-scene';
-import type { AirspaceTyped, LatLon } from '@flyxc/common';
 import {
+  type AirspaceTyped,
   ASP_COLOR_DANGER,
   ASP_COLOR_OTHER,
   ASP_COLOR_PROHIBITED,
   ASP_COLOR_RESTRICTED,
-  Class,
+  buildAirspaceMapboxFilter,
+  type Class,
+  DANGER_TYPES,
   fetchPmtilesTile,
   getAirspaceOverrides,
   getAirspacePmtilesUrl,
   getEffectiveAirspaceDate,
+  type LatLon,
   MAX_AIRSPACE_TILE_ZOOM,
-  Type,
+  PROHIBITED_CLASSES,
+  PROHIBITED_TYPES,
+  RESTRICTED_CLASSES,
+  RESTRICTED_TYPES,
+  type Type,
 } from '@flyxc/common';
 import { LitElement } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
@@ -163,21 +170,12 @@ export function buildAirspaceVectorTileStyle({
   const typeExpr = overrideExpr('type');
   const floorMExpr = overrideExpr('floorM');
 
-  const visibilityFilters: any[] = [];
-  if (showTypes.includes(Type.Other)) {
-    // https://community.esri.com/t5/arcgis-javascript-maps-sdk-questions/bug-in-vectortilelayer-stlyling-mapbox-styles/m-p/1334083#M82365
-    visibilityFilters.push(['boolean', true]);
-  } else {
-    for (const cl of showClasses) {
-      visibilityFilters.push(['==', icaoClassExpr, cl]);
-    }
-    for (const type of showTypes) {
-      visibilityFilters.push(['==', typeExpr, type]);
-    }
-    if (showTypes.includes(Type.Restricted)) {
-      visibilityFilters.push(['==', typeExpr, Type.LowAltitudeOverflightRestriction]);
-    }
-  }
+  const visibilityFilter = buildAirspaceMapboxFilter({
+    visibleClasses: showClasses,
+    visibleTypes: showTypes,
+    icaoClassExpr,
+    typeExpr,
+  });
 
   return {
     version: 8,
@@ -200,18 +198,18 @@ export function buildAirspaceVectorTileStyle({
           'fill-color': [
             'match',
             icaoClassExpr,
-            [Class.A, Class.B, Class.C, Class.D],
+            [...PROHIBITED_CLASSES],
             ASP_COLOR_PROHIBITED,
-            [Class.E, Class.F, Class.G],
+            [...RESTRICTED_CLASSES],
             ASP_COLOR_RESTRICTED,
             [
               'match',
               typeExpr,
-              [Type.CTR, Type.TMA, Type.ATZ, Type.CTA, Type.Prohibited],
+              [...PROHIBITED_TYPES],
               ASP_COLOR_PROHIBITED,
-              [Type.TMZ, Type.RMZ, Type.GlidingSector, Type.Restricted, Type.LowAltitudeOverflightRestriction],
+              [...RESTRICTED_TYPES],
               ASP_COLOR_RESTRICTED,
-              Type.Danger,
+              [...DANGER_TYPES],
               ASP_COLOR_DANGER,
               ASP_COLOR_OTHER,
             ],
@@ -219,7 +217,7 @@ export function buildAirspaceVectorTileStyle({
           'fill-opacity': opacity / 100,
           'fill-outline-color': '#aaaaaa',
         },
-        filter: ['all', ['any', ...visibilityFilters], ['<=', floorMExpr, maxAltitude]],
+        filter: ['all', visibilityFilter, ['<=', floorMExpr, maxAltitude]],
       },
     ],
   };
