@@ -60,7 +60,7 @@ export function createAirspaceFillSymbol(category: AirspaceColorCategory, alpha:
   return new MeshSymbol3D({
     symbolLayers: [
       new FillSymbol3DLayer({
-        material: { color: fill.toRgba(), colorMixMode: 'replace' },
+        material: { color: fill.toRgba(), colorMixMode: 'multiply' },
         castShadows: false,
       }),
     ],

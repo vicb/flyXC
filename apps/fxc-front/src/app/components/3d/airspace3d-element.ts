@@ -294,7 +294,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     this.highlightedAirspaceId = item.airspace.id;
     this.highlightedMeshData = meshData;
     this.highlightGraphic = new Graphic({
-      geometry: createMesh(meshData.positions, meshData.faces),
+      geometry: createMesh(meshData.positions, meshData.faces, meshData.floorFaceStart),
       symbol: createAirspaceFillSymbol(item.category ?? AirspaceColorCategory.Other, 0.8),
       attributes: { isAirspace: true, isAirspaceHighlight: true },
     });
