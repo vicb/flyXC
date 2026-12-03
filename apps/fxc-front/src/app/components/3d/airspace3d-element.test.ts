@@ -730,12 +730,17 @@ describe('Airspace3dElement', () => {
     await element.updateComplete;
     await flushAsync();
 
-    // Both airspaces share the same color category, so they batch into 1 Mesh Graphic and 1 Line Graphic.
-    expect(hoisted.graphicsLayers[0].graphics).toHaveLength(2);
+    // Both airspaces share the same color category, so they batch into 1 Mesh Graphic, 1 ceiling Line Graphic, and 1 floor Line Graphic.
+    expect(hoisted.graphicsLayers[0].graphics).toHaveLength(3);
     const meshGraphic = hoisted.graphicsLayers[0].graphics.find((g: any) => !g.attributes.isAirspaceLine);
-    const lineGraphic = hoisted.graphicsLayers[0].graphics.find((g: any) => g.attributes.isAirspaceLine);
+    const lineGraphic = hoisted.graphicsLayers[0].graphics.find(
+      (g: any) => g.attributes.isAirspaceLine && !g.attributes.isFloorLine,
+    );
+    const floorLineGraphic = hoisted.graphicsLayers[0].graphics.find((g: any) => g.attributes.isFloorLine);
     expect(meshGraphic?.attributes.category).toBe(common.AirspaceColorCategory.Prohibited);
     expect(lineGraphic?.attributes.category).toBe(common.AirspaceColorCategory.Prohibited);
+    expect((lineGraphic?.symbol.symbolLayers.getItemAt(0) as any)?.pattern).toBeNull();
+    expect((floorLineGraphic?.symbol.symbolLayers.getItemAt(0) as any)?.pattern?.style).toBe('dash');
     expect(meshModule.buildAirspaceFootprint).toHaveBeenCalledTimes(2);
     expect(meshModule.extrudeAirspaceFootprint).toHaveBeenCalledTimes(2);
 
@@ -761,7 +766,7 @@ describe('Airspace3dElement', () => {
 
     expect(meshModule.buildAirspaceFootprint).toHaveBeenCalledTimes(2);
     expect(meshModule.extrudeAirspaceFootprint).toHaveBeenCalledTimes(4);
-    expect(hoisted.graphicsLayers[0].graphics).toHaveLength(2);
+    expect(hoisted.graphicsLayers[0].graphics).toHaveLength(3);
     expect(meshGraphic).toBe(prevGraphic);
     expect(meshGraphic.geometry).not.toBe(prevGeom);
     expect(lineGraphic!.geometry).not.toBe(prevLineGeom);
@@ -1229,7 +1234,7 @@ describe('Airspace3dElement', () => {
     // Apply LOD 0 response (First Paint)
     (element as any).applyWorkerResponse(coarseResponse);
     const layer = hoisted.graphicsLayers[hoisted.graphicsLayers.length - 1];
-    expect(layer.graphics).toHaveLength(2);
+    expect(layer.graphics).toHaveLength(3);
     const graphicLOD0 = layer.graphics.find((g: any) => !g.attributes.isAirspaceLine);
     const initialVertexCount = graphicLOD0.geometry.vertexAttributes.position.length / 3;
 
@@ -1249,7 +1254,7 @@ describe('Airspace3dElement', () => {
 
     (element as any).applyWorkerResponse(fineResponse);
     // Graphic replaced in-place in graphics layer
-    expect(layer.graphics).toHaveLength(2);
+    expect(layer.graphics).toHaveLength(3);
     const graphicLOD1 = layer.graphics.find((g: any) => !g.attributes.isAirspaceLine);
     const fineVertexCount = graphicLOD1.geometry.vertexAttributes.position.length / 3;
 
@@ -1726,7 +1731,7 @@ describe('Airspace3dElement', () => {
     vi.mocked(meshModule.extrudeAirspaceFootprint).mockImplementation((_fp, _asp, _mult, _sample, opts) => ({
       positions: new Float64Array([6, 45, 500, 6.1, 45, 500, 6.1, 45.1, 1500]),
       faces: new Uint32Array([0, 1, 2]),
-      contourPaths: opts?.skipContours
+      topContourPaths: opts?.skipContours
         ? undefined
         : { coords: new Float64Array([6, 45, 1500, 6.1, 45, 1500]), ends: new Uint32Array([6]) },
     }));
@@ -1785,7 +1790,7 @@ describe('Airspace3dElement', () => {
     vi.mocked(meshModule.extrudeAirspaceFootprint).mockReturnValue({
       positions: new Float64Array([6, 45, 500, 6.1, 45, 500, 6.1, 45.1, 1500]),
       faces: new Uint32Array([0, 1, 2]),
-      contourPaths: { coords: new Float64Array([6, 45, 1500, 6.1, 45, 1500]), ends: new Uint32Array([6]) },
+      topContourPaths: { coords: new Float64Array([6, 45, 1500, 6.1, 45, 1500]), ends: new Uint32Array([6]) },
     });
 
     (element as any).buildGeneration = 1;
@@ -1797,7 +1802,7 @@ describe('Airspace3dElement', () => {
     vi.mocked(meshModule.extrudeAirspaceFootprint).mockReturnValue({
       positions: new Float64Array([6, 45, -250, 6.1, 45, -250, 6.1, 45.1, 1000]),
       faces: new Uint32Array([0, 1, 2]),
-      contourPaths: { coords: new Float64Array([6, 45, 1000, 6.1, 45, 1000]), ends: new Uint32Array([6]) },
+      topContourPaths: { coords: new Float64Array([6, 45, 1000, 6.1, 45, 1000]), ends: new Uint32Array([6]) },
       groundContourPaths: { coords: new Float64Array([6, 45, 6.1, 45]), ends: new Uint32Array([4]) },
     });
 
@@ -1819,6 +1824,7 @@ describe('Airspace3dElement', () => {
     const groundGraphic = groundLayer.graphics[0];
     expect(groundGraphic.geometry.hasZ).toBe(false);
     expect(groundGraphic.attributes.isGroundLine).toBe(true);
+    expect((groundGraphic.symbol.symbolLayers.getItemAt(0) as any)?.pattern?.style).toBe('dash');
 
     const prevSymbol = groundGraphic.symbol;
     hoisted.state.opacity = 30;

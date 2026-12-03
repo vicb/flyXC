@@ -478,14 +478,18 @@ describe('buildAirspaceMesh', () => {
     expect(footprint).not.toBeNull();
 
     const meshData = extrudeAirspaceFootprint(footprint!, airspace, 1, () => 0);
-    expect(meshData?.contourPaths).toBeDefined();
-    expect(meshData!.contourPaths!.coords).toBeInstanceOf(Float64Array);
-    expect(meshData!.contourPaths!.ends).toBeInstanceOf(Uint32Array);
-    // A single square ring produces exactly 2 closed contour paths: top perimeter and floor perimeter
-    const paths = mergeContourPaths([meshData!]);
-    expect(paths).toHaveLength(2);
+    expect(meshData?.topContourPaths).toBeDefined();
+    expect(meshData!.topContourPaths!.coords).toBeInstanceOf(Float64Array);
+    expect(meshData!.topContourPaths!.ends).toBeInstanceOf(Uint32Array);
+    expect(meshData?.floorContourPaths).toBeDefined();
+    // A single square ring produces 1 ceiling path (topContourPaths) and 1 elevated floor path (floorContourPaths)
+    const topPaths = mergeContourPaths([meshData!]);
+    const floorPaths = mergeContourPaths([meshData!], 'floorContourPaths');
+    expect(topPaths).toHaveLength(1);
+    expect(floorPaths).toHaveLength(1);
 
-    const [topPath, floorPath] = paths;
+    const topPath = topPaths[0];
+    const floorPath = floorPaths[0];
     // Both paths must trace the perimeter vertices and be closed loops
     const wallVerts = footprint!.wallRings.ends[0] / 2;
     expect(topPath.length).toBe(wallVerts);
@@ -501,8 +505,8 @@ describe('buildAirspaceMesh', () => {
     expect(floorPath.every((pt) => pt[2] === 500)).toBe(true);
 
     // mergeContourPaths aggregates paths
-    const merged = mergeContourPaths([meshData!, meshData!]);
-    expect(merged).toHaveLength(4);
+    expect(mergeContourPaths([meshData!, meshData!])).toHaveLength(2);
+    expect(mergeContourPaths([meshData!, meshData!], 'floorContourPaths')).toHaveLength(2);
 
     // Ground-level airspaces (GND -> MSL above terrain) route their 2D floor contour to groundContourPaths
     const gndAirspace = makeAirspace({
@@ -532,7 +536,7 @@ describe('buildAirspaceMesh', () => {
     expect(buriedMeshData?.groundContourPaths).toBeUndefined();
 
     // Partial-peak (ZRT ALLEVARD style): terrain rises above topM on one corner, so groundContourPaths
-    // clips out the buried peak corner with interpolated crossings and never falls back to 3D contourPaths
+    // clips out the buried peak corner with interpolated crossings and never falls back to 3D topContourPaths
     const partialAirspace = makeAirspace({
       name: 'ZRT ALLEVARD',
       floorM: 0,
@@ -552,9 +556,9 @@ describe('buildAirspaceMesh', () => {
       expect(run.some(([lon, lat]) => lon > 6.045 && lat > 45.045)).toBe(false);
     }
 
-    // skipContours omits both contourPaths and groundContourPaths
+    // skipContours omits topContourPaths, floorContourPaths, and groundContourPaths
     const skippedMeshData = extrudeAirspaceFootprint(footprint!, gndAirspace, 1, () => 200, { skipContours: true });
-    expect(skippedMeshData?.contourPaths).toBeUndefined();
+    expect(skippedMeshData?.topContourPaths).toBeUndefined();
     expect(skippedMeshData?.groundContourPaths).toBeUndefined();
   });
 
@@ -723,7 +727,7 @@ describe('buildAirspaceMesh', () => {
       expect(culledMesh.positions.length).toBeLessThan(fullMesh.positions.length / 2);
       expect(culledMesh.faces.length).toBeLessThan(fullMesh.faces.length / 2);
       // Outer perimeter at lon 0..10 does not overlap [5..6] × [45..46], so only the local hole contours remain
-      const culledPaths = mergeContourPaths([culledMesh]);
+      const culledPaths = [...mergeContourPaths([culledMesh]), ...mergeContourPaths([culledMesh], 'floorContourPaths')];
       expect(culledPaths).toHaveLength(2);
       for (const path of culledPaths) {
         for (const pt of path) {
@@ -941,7 +945,8 @@ describe('buildAirspaceMesh', () => {
       };
       const mesh = extrudeAirspaceFootprint(footprint, airspace, 1, sampleRidgeAndValley)!;
       assertValidMeshIndices(mesh.positions, mesh.faces);
-      const [topPath, floorPath] = mergeContourPaths([mesh]);
+      const [topPath] = mergeContourPaths([mesh]);
+      const [floorPath] = mergeContourPaths([mesh], 'floorContourPaths');
       expect(topPath.length).toBeGreaterThan(baseVerts);
       expect(floorPath).toHaveLength(topPath.length);
       expect(topPath[0]).toEqual(topPath[topPath.length - 1]);
