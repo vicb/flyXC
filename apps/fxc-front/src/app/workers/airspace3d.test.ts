@@ -425,7 +425,7 @@ describe('airspace3d-processor', () => {
       ];
       const knownVisible = makeRawFeature(501, ring);
       const knownFilteredOut = makeRawFeature(502, ring, { floorM: 5000, topM: 6000 });
-      const reservedKnown = makeRawFeature(1, ring);
+      const reservedKnown = makeRawFeature(3, ring);
       const newlyVisible = makeRawFeature(503, ring);
       const knownVisibleSpy = knownVisible.rawFeature.toFlatGeoGeometry;
       const knownFilteredSpy = knownFilteredOut.rawFeature.toFlatGeoGeometry;
@@ -445,13 +445,13 @@ describe('airspace3d-processor', () => {
         showTypes: [Type.CTR],
         dateMs: Date.now(),
         tileServer: 'cloud',
-        knownIds: new Uint32Array([1, 501, 502]),
+        knownIds: new Uint32Array([3, 501, 502]),
         cacheGeneration: 0,
       });
 
       expect(res.cacheGeneration).toBe(0);
       expect(Array.from(res.keptIds ?? [])).toEqual([501]);
-      expect(res.items.map((i) => i.airspace.id)).toEqual([1, 503]);
+      expect(res.items.map((i) => i.airspace.id)).toEqual([3, 503]);
       // Known non-reserved features skip PBF decoding entirely; reserved and new features decode.
       expect(knownVisibleSpy).not.toHaveBeenCalled();
       expect(knownFilteredSpy).not.toHaveBeenCalled();

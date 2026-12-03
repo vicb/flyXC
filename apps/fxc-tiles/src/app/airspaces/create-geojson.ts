@@ -24,8 +24,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  AIRSPACE_OVERRIDE_KEY_TO_ID,
-  AIRSPACE_OVERRIDE_TARGETS,
+  AIRSPACE_OVERRIDES,
+  matchAirspaceOverride,
   RESERVED_AIRSPACE_ID_MAX,
   simplifyCoords,
   Type,
@@ -76,17 +76,17 @@ const processFn = createProcess(logs);
 let nextId = RESERVED_AIRSPACE_ID_MAX + 1;
 let totalOrigVertices = 0;
 let totalSimpVertices = 0;
-const matchedOverrideIds = new Set<number>();
+const overrideMatchCounts = new Map<number, number>();
 
 function saveGeoJson(airspaces: Airspace[], outFile: string) {
   if (airspaces.length === 0) {
     return;
   }
   for (const a of airspaces) {
-    const overrideId = AIRSPACE_OVERRIDE_KEY_TO_ID[`${a.name}|${a.icaoClass}`];
-    if (overrideId != null) {
-      a.id = overrideId;
-      matchedOverrideIds.add(overrideId);
+    const override = matchAirspaceOverride(a);
+    if (override) {
+      a.id = override.id;
+      incMapKey(overrideMatchCounts, override.id);
     } else {
       a.id = nextId++;
     }
@@ -165,20 +165,21 @@ if (totalOrigVertices > 0) {
   );
 }
 
-// Verify that all override airspaces were found in the source datasets
-const missingOverrides = AIRSPACE_OVERRIDE_TARGETS.filter((t) => !matchedOverrideIds.has(t.id));
+// Verify that every override airspace matched exactly once in the source datasets.
+const invalidOverrides = AIRSPACE_OVERRIDES.flatMap((spec) => {
+  const count = overrideMatchCounts.get(spec.id) ?? 0;
+  return count === 1 ? [] : [{ spec, count }];
+});
 
-if (missingOverrides.length > 0) {
-  const missingDetails = missingOverrides.map((t) => `  - ID ${t.id}: "${t.name}" (Class ${t.icaoClass})`).join('\n');
+if (invalidOverrides.length > 0) {
+  const details = invalidOverrides
+    .map(({ spec, count }) => `  - ID ${spec.id}: "${spec.name}" (matches: ${count})`)
+    .join('\n');
   if (existsSync(openaipDir)) {
-    console.error(
-      `Error: The following airspaces with defined overrides were NOT found in input datasets:\n${missingDetails}`,
-    );
+    console.error(`Error: The following airspaces with defined overrides did not match exactly once:\n${details}`);
     process.exit(1);
   } else {
-    console.warn(
-      `Warning: Missing airspaces with defined overrides (openaip directory not present):\n${missingDetails}`,
-    );
+    console.warn(`Warning: Override airspaces did not match exactly once (openaip directory not present):\n${details}`);
   }
 }
 
@@ -235,7 +236,7 @@ function createProcess(logs: Map<string, number>) {
   };
 }
 
-function incMapKey(m: Map<string, number>, key: string) {
+function incMapKey<K>(m: Map<K, number>, key: K) {
   m.set(key, (m.get(key) ?? 0) + 1);
 }
 

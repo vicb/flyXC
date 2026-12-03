@@ -35,20 +35,20 @@ describe('renderTiles', () => {
 
   it('skips non-polygon features and features outside the render canvas bbox', () => {
     const insideFeature = makeMockFeature({
-      id: 1,
+      id: 101,
       type: FeatureType.POLYGON,
       bbox: [100, 100, 500, 500],
     });
 
     const outsideFeature = makeMockFeature({
-      id: 2,
+      id: 102,
       type: FeatureType.POLYGON,
-      // Bounding box far outside [0, 256] at 1:1 scale
-      bbox: [3500, 3500, 4000, 4000],
+      // Bounding box outside [0, 4096] (tile [0, 256] at 1/16 scale)
+      bbox: [5000, 5000, 5500, 5500],
     });
 
     const pointFeature = makeMockFeature({
-      id: 3,
+      id: 103,
       type: FeatureType.POINT,
       bbox: [100, 100, 100, 100],
     });
