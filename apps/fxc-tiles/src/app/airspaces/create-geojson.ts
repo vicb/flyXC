@@ -6,7 +6,7 @@
  * - OpenAir text format (e.g. `UKRAINE (UK).txt`)
  *
  * Pipeline responsibilities:
- * 1. Filter: Drops airspaces with floor > 6000m or unwanted patterns (e.g. ILS paths).
+ * 1. Filter: Drops administrative/radio regions (FIR/UIR/ACC/FISSector), airspaces with floor > 6000m, or unwanted patterns (e.g. ILS paths).
  * 2. ID Assignment: Generates sequential 1-based integer feature IDs preserved in downstream MVT tiles.
  * 3. Type Normalization: Normalizes country-specific airspace classifications (e.g. Ukraine CTR/TMA/FIR).
  * 4. Ramer-Douglas-Peucker (RDP) Simplification:
@@ -44,6 +44,8 @@ const __dirname = dirname(__filename);
 // Filter out airspaces above:
 const MAX_FLOOR_METER = 6000;
 const ILS_REGEX = /\bILS\b/;
+// Administrative / flight-information regions (not physical restricted airspace).
+const DROP_TYPES = new Set<Type>([Type.FIR, Type.UIR, Type.ACC, Type.FISSector]);
 const UA_TYPE_OVERRIDES: readonly [name: string, regex: RegExp, type: Type][] = [
   ['CTR', /\bCTR\b/, Type.CTR],
   ['TMA', /\bTMA\b/, Type.TMA],
@@ -203,6 +205,11 @@ function createFilter(logs: Map<string, number>) {
     }
     if (ILS_REGEX.test(airspace.name)) {
       incMapKey(logs, 'ILS');
+      return false;
+    }
+
+    if (DROP_TYPES.has(airspace.type)) {
+      incMapKey(logs, `administrative type ${Type[airspace.type]}`);
       return false;
     }
 
