@@ -1,7 +1,7 @@
 import VectorTileLayer from '@arcgis/core/layers/VectorTileLayer';
 import type Map from '@arcgis/core/Map';
 import type { ArcgisScene } from '@arcgis/map-components/components/arcgis-scene';
-import type { LatLon, RuntimeTrack } from '@flyxc/common';
+import type { AirspaceTyped, LatLon } from '@flyxc/common';
 import {
   ASP_COLOR_DANGER,
   ASP_COLOR_OTHER,
@@ -45,8 +45,10 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
   @state()
   private opacity = 70;
   @state()
-  private track?: RuntimeTrack;
+  private effectiveHour = 0;
 
+  private hasTrack = false;
+  private timeSec = 0;
   private layer?: VectorTileLayer;
 
   stateChanged(state: RootState): void {
@@ -55,11 +57,12 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
     this.showClasses = airspaces.selectShowClasses(state);
     this.showTypes = airspaces.selectShowTypes(state);
     this.opacity = airspaces.selectOpacity(state);
-    this.track = selectCurrentTrack(state);
-  }
-
-  private getEffectiveDate(): Date {
-    return getEffectiveAirspaceDate(this.track != null, app.selectTimeSec(store.getState()));
+    this.hasTrack = selectCurrentTrack(state) != null;
+    this.timeSec = app.selectTimeSec(state);
+    // Overrides depend at most on the UTC hour (e.g. Chambery 11:00 UTC transition),
+    // so bucketing by hour avoids tearing down the VectorTileLayer on every playback tick
+    // or unrelated track reference change.
+    this.effectiveHour = Math.floor(getEffectiveAirspaceDate(this.hasTrack, this.timeSec).getTime() / 3_600_000);
   }
 
   protected shouldUpdate(): boolean {
@@ -86,7 +89,7 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
       altitude: this.maxAltitude,
       visibleClasses: this.showClasses,
       visibleTypes: this.showTypes,
-      date: this.getEffectiveDate(),
+      date: getEffectiveAirspaceDate(this.hasTrack, this.timeSec),
     });
     if (airspaces.length > 0) {
       await openAirspacePopup(scene, latLon, getAirspaceListHtml(airspaces));
@@ -110,7 +113,7 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
         showClasses: this.showClasses,
         showTypes: this.showTypes,
         opacity: this.opacity,
-        date: this.getEffectiveDate(),
+        date: this.hasTrack ? new Date(this.effectiveHour * 3_600_000) : new Date(),
       }),
     });
     // `sourceNameToSource` is an internal ArcGIS property populated when the style loads.
@@ -133,7 +136,7 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
 /**
  * Builds the Mapbox v8 style specification for the 3D flat airspace VectorTileLayer.
  *
- * Bakes date-specific `icaoClass` and `type` overrides (by feature `id`) into
+ * Bakes date-specific `icaoClass`, `type`, and `floorM` overrides (by feature `id`) into
  * Mapbox `match` expressions so visibility (`floorM <= maxAltitude`) and fill colors reflect the active date.
  */
 export function buildAirspaceVectorTileStyle({
@@ -142,20 +145,23 @@ export function buildAirspaceVectorTileStyle({
   showTypes,
   opacity,
   date,
+  overrides: overridesMap,
 }: {
   maxAltitude: number;
   showClasses: Class[];
   showTypes: Type[];
   opacity: number;
   date: Date;
+  overrides?: globalThis.Map<number, Partial<AirspaceTyped>>;
 }) {
-  const overrides = [...getAirspaceOverrides(date)];
-  const classOverrides = overrides.flatMap(([id, o]) => (o.icaoClass !== undefined ? [id, o.icaoClass] : []));
-  const icaoClassExpr: any =
-    classOverrides.length > 0 ? ['match', ['id'], ...classOverrides, ['get', 'icaoClass']] : ['get', 'icaoClass'];
-  const typeOverrides = overrides.flatMap(([id, o]) => (o.type !== undefined ? [id, o.type] : []));
-  const typeExpr: any =
-    typeOverrides.length > 0 ? ['match', ['id'], ...typeOverrides, ['get', 'type']] : ['get', 'type'];
+  const overrides = [...(overridesMap ?? getAirspaceOverrides(date))];
+  const overrideExpr = (field: 'icaoClass' | 'type' | 'floorM'): any => {
+    const pairs = overrides.flatMap(([id, o]) => (o[field] !== undefined ? [id, o[field]] : []));
+    return pairs.length > 0 ? ['match', ['id'], ...pairs, ['get', field]] : ['get', field];
+  };
+  const icaoClassExpr = overrideExpr('icaoClass');
+  const typeExpr = overrideExpr('type');
+  const floorMExpr = overrideExpr('floorM');
 
   const visibilityFilters: any[] = [];
   if (showTypes.includes(Type.Other)) {
@@ -213,7 +219,7 @@ export function buildAirspaceVectorTileStyle({
           'fill-opacity': opacity / 100,
           'fill-outline-color': '#aaaaaa',
         },
-        filter: ['all', ['any', ...visibilityFilters], ['<=', ['get', 'floorM'], maxAltitude]],
+        filter: ['all', ['any', ...visibilityFilters], ['<=', floorMExpr, maxAltitude]],
       },
     ],
   };
