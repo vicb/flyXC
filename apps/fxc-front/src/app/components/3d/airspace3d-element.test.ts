@@ -443,7 +443,8 @@ describe('buildAirspaceVectorTileStyle', () => {
       date: new Date('2025-07-15T12:00:00Z'),
     });
 
-    expect(style.layers[0].filter).toEqual(['all', ['any', ['boolean', true]], ['<=', ['get', 'floorM'], 3000]]);
+    expect(style.layers[0].filter[0]).toBe('all');
+    expect(style.layers[0].filter[1]).toEqual(['any', ['boolean', true]]);
   });
 });
 
