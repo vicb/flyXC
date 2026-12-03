@@ -1,4 +1,7 @@
+import { classifyRingsFlat, type Feature } from 'mapbox-vector-tile';
+
 import { METERS_PER_DEG_LAT } from './distance';
+import type { Point } from './runtime-track';
 
 /**
  * 2D bounding box representing minimum and maximum coordinates.
@@ -8,14 +11,6 @@ export interface Bounds2D {
   ymin: number;
   xmax: number;
   ymax: number;
-}
-
-/**
- * Packed 2D coordinates and ring end offsets for flat polygons and wall extrusion.
- */
-export interface FlatRings {
-  coords: Float64Array;
-  ends: Uint32Array;
 }
 
 /**
@@ -127,6 +122,126 @@ export function pointInFlatPolygon(
 }
 
 /**
+ * Returns whether a point (in 256x256 tile pixels) is within a feature's bounding box
+ * (with optional `marginPx` buffer).
+ */
+export function isPointInFeatureBbox(point: Point, feature: Feature, marginPx = 0): boolean {
+  const ratio = 256 / feature.extent;
+  const px = point.x / ratio;
+  const py = point.y / ratio;
+  const margin = marginPx > 0 ? marginPx / ratio : 0;
+
+  const [minX, minY, maxX, maxY] = feature.bbox();
+  return px >= minX - margin && px <= maxX + margin && py >= minY - margin && py <= maxY + margin;
+}
+
+function isPointNearRing(
+  px: number,
+  py: number,
+  coords: ArrayLike<number>,
+  start: number,
+  end: number,
+  margin2: number,
+): boolean {
+  if (end - start < 6) {
+    return false;
+  }
+  let xj = coords[end - 2];
+  let yj = coords[end - 1];
+  for (let i = start; i < end; i += 2) {
+    const xi = coords[i];
+    const yi = coords[i + 1];
+    if (pointToSegmentSquared2D(px, py, xj, yj, xi, yi) <= margin2) {
+      return true;
+    }
+    xj = xi;
+    yj = yi;
+  }
+  return false;
+}
+
+/**
+ * Returns whether a point (in 256x256 tile pixels) is inside flat polygon geometry
+ * (within optional `marginPx` of the outer boundary).
+ */
+export function isPointInFlatGeometry(
+  point: Point,
+  coords: ArrayLike<number>,
+  ends: ArrayLike<number>,
+  extent: number,
+  marginPx = 0,
+): boolean {
+  if (ends.length === 0) {
+    return false;
+  }
+
+  const ratio = 256 / extent;
+  const px = point.x / ratio;
+  const py = point.y / ratio;
+
+  if (ends.length === 1) {
+    if (pointInFlatPolygon(px, py, coords, ends)) {
+      return true;
+    }
+    if (marginPx <= 0) {
+      return false;
+    }
+    const margin = marginPx / ratio;
+    return isPointNearRing(px, py, coords, 0, ends[0], margin * margin);
+  }
+
+  const polygonEnds = classifyRingsFlat(coords as number[], ends as number[]);
+
+  let ringStart = 0;
+  for (let p = 0; p < polygonEnds.length; p++) {
+    const polyEnd = polygonEnds[p];
+    if (pointInFlatPolygon(px, py, coords, ends, ringStart, polyEnd)) {
+      return true;
+    }
+    ringStart = polyEnd;
+  }
+
+  if (marginPx <= 0) {
+    return false;
+  }
+
+  const margin = marginPx / ratio;
+  const margin2 = margin * margin;
+  ringStart = 0;
+  for (let p = 0; p < polygonEnds.length; p++) {
+    const extStart = ringStart === 0 ? 0 : ends[ringStart - 1];
+    if (isPointNearRing(px, py, coords, extStart, ends[ringStart], margin2)) {
+      return true;
+    }
+    ringStart = polygonEnds[p];
+  }
+  return false;
+}
+
+/**
+ * Returns whether a point (in 256x256 tile pixels) is inside a vector tile polygon feature
+ * (within optional `marginPx` of the outer boundary).
+ */
+export function isInFeature(point: Point, feature: Feature, marginPx = 0): boolean {
+  if (!isPointInFeatureBbox(point, feature, marginPx)) {
+    return false;
+  }
+  const { coords, ends } = feature.loadFlatGeometry();
+  return isPointInFlatGeometry(point, coords, ends, feature.extent, marginPx);
+}
+
+/**
+ * Packed 2D coordinates and ring end offsets for flat polygons and wall extrusion.
+ */
+export interface FlatRings {
+  coords: Float64Array;
+  ends: Uint32Array;
+}
+
+const EMPTY_F64 = new Float64Array(0);
+const EMPTY_U32 = new Uint32Array(0);
+
+/**
  * Subdivides segments in flat geographic rings longer than `maxStepMeters` and strips consecutive duplicate points.
  *
  * @param coords - Interleaved coordinates [lon0, lat0, lon1, lat1, ...].
@@ -134,9 +249,6 @@ export function pointInFlatPolygon(
  * @param maxStepMeters - Optional maximum allowed segment length in meters. If <= 0 or omitted, only duplicate points are stripped.
  * @returns Flat coordinates and ends with subdivided/cleaned rings.
  */
-const EMPTY_F64 = new Float64Array(0);
-const EMPTY_U32 = new Uint32Array(0);
-
 export function densifyFlatRings(coords: ArrayLike<number>, ends: ArrayLike<number>, maxStepMeters = 0): FlatRings {
   const numRings = ends.length;
   if (numRings === 0) {

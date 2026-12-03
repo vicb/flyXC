@@ -1,19 +1,33 @@
-import { classifyRingsFlat, type Feature } from 'mapbox-vector-tile';
-
-import { pointInFlatPolygon, pointToSegmentSquared2D } from './geometry';
-import type { Point } from './runtime-track';
-
 // Maximum zoom level for the airspaces.
 export const MAX_AIRSPACE_TILE_ZOOM = 10;
 export const AIRSPACE_3D_TILE_ZOOM = 6;
 export const AIRSPACE_TILE_SIZE = 256;
 
-// Pseudo type (legacy) that is now only use for the color.
-export enum AirspaceColorCategory {
-  Prohibited,
-  Restricted,
-  Danger,
-  Other,
+/**
+ * 3D airspaces produced by merging coplanar 2D airspaces receive IDs >= MERGED_AIRSPACE_ID_MIN.
+ * Any 3D airspace with `id < MERGED_AIRSPACE_ID_MIN` preserves its exact 2D airspace `id`.
+ */
+export const MERGED_AIRSPACE_ID_MIN = 1_000_000;
+
+export type AirspaceServer = 'local' | 'cloud';
+
+// Local dev server (`pnpm nx serve fxc-tiles`).
+export const LOCAL_AIRSPACE_BASE_URL = 'http://localhost:8084';
+// R2 custom domain behind Cloudflare CDN edge cache, used by browsers (`fxc-front`).
+export const CLOUD_AIRSPACE_BASE_URL = 'https://airspaces.flyxc.app';
+export const AIRSPACE_PMTILES_FILENAME = 'airspaces.pmtiles';
+export const AIRSPACE_3D_PMTILES_FILENAME = 'airspaces-3d.pmtiles';
+
+export function getAirspaceBaseUrl(server: AirspaceServer): string {
+  return server === 'local' ? LOCAL_AIRSPACE_BASE_URL : CLOUD_AIRSPACE_BASE_URL;
+}
+
+export function getAirspacePmtilesUrl(server: AirspaceServer): string {
+  return `${getAirspaceBaseUrl(server)}/${AIRSPACE_PMTILES_FILENAME}`;
+}
+
+export function getAirspace3dPmtilesUrl(server: AirspaceServer): string {
+  return `${getAirspaceBaseUrl(server)}/${AIRSPACE_3D_PMTILES_FILENAME}`;
 }
 
 // Flags of the airspaces.
@@ -92,30 +106,6 @@ export enum Activity {
   HgPg = 5,
   Unknown = 6,
   LastValue = Unknown,
-}
-
-// Used by both 2D and 3D airspaces.
-export function isAirspaceVisible(
-  icaoClass: Class,
-  visibleClasses: Class[],
-  type: Type,
-  visibleTypes: Type[],
-): boolean {
-  if (visibleClasses.indexOf(icaoClass) > -1) {
-    return true;
-  }
-  if (visibleTypes.indexOf(type) > -1) {
-    return true;
-  }
-  // LowAltitudeOverflightRestriction is displayed with Restricted.
-  if (visibleTypes.indexOf(Type.Restricted) > -1 && type == Type.LowAltitudeOverflightRestriction) {
-    return true;
-  }
-  // Type.Other include all the types.
-  if (visibleTypes.indexOf(Type.Other) > -1) {
-    return true;
-  }
-  return false;
 }
 
 const CLASS_BY_NAME: Record<string, Class> = {
@@ -270,38 +260,120 @@ export function toTypedAirspace(
   };
 }
 
+// Return a label for the class and the type, i.e. "E TMA", "E", "TMA" or "".
+export function getAirspaceCategory(airspace: AirspaceTyped) {
+  const parts = [getClassName(airspace.icaoClass), getTypeName(airspace.type)].filter(Boolean);
+  return parts.join(' ');
+}
+
+/**
+ * Additional OpenAIP types included whenever their parent category type is visible.
+ */
+export const GROUPED_TYPES: Partial<Record<Type, readonly Type[]>> = {
+  [Type.Restricted]: [Type.LowAltitudeOverflightRestriction],
+};
+
+/**
+ * Expands `visibleTypes` with any grouped child types from {@link GROUPED_TYPES}.
+ */
+export function expandVisibleTypes(visibleTypes: readonly Type[]): Type[] {
+  const expanded = new Set<Type>(visibleTypes);
+  for (const type of visibleTypes) {
+    const extra = GROUPED_TYPES[type];
+    if (extra) {
+      for (const t of extra) {
+        expanded.add(t);
+      }
+    }
+  }
+  return [...expanded];
+}
+
+// Used by both 2D and 3D airspaces.
+export function isAirspaceVisible(
+  icaoClass: Class,
+  visibleClasses: Class[],
+  type: Type,
+  visibleTypes: Type[],
+): boolean {
+  // Type.Other includes all types.
+  if (visibleTypes.includes(Type.Other) || visibleClasses.includes(icaoClass) || visibleTypes.includes(type)) {
+    return true;
+  }
+  for (const visibleType of visibleTypes) {
+    if (GROUPED_TYPES[visibleType]?.includes(type)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Builds the Mapbox v8 visibility filter expression (`['any', ...]`) matching {@link isAirspaceVisible}.
+ */
+export function buildAirspaceMapboxFilter({
+  visibleClasses,
+  visibleTypes,
+  icaoClassExpr = ['get', 'icaoClass'],
+  typeExpr = ['get', 'type'],
+}: {
+  visibleClasses: readonly Class[];
+  visibleTypes: readonly Type[];
+  icaoClassExpr?: unknown;
+  typeExpr?: unknown;
+}): unknown[] {
+  if (visibleTypes.includes(Type.Other)) {
+    // https://community.esri.com/t5/arcgis-javascript-maps-sdk-questions/bug-in-vectortilelayer-stlyling-mapbox-styles/m-p/1334083#M82365
+    return ['any', ['boolean', true]];
+  }
+  const clauses: unknown[] = [];
+  for (const cl of visibleClasses) {
+    clauses.push(['==', icaoClassExpr, cl]);
+  }
+  for (const type of expandVisibleTypes(visibleTypes)) {
+    clauses.push(['==', typeExpr, type]);
+  }
+  return ['any', ...clauses];
+}
+
+// Pseudo type (legacy) that is now only use for the color.
+export enum AirspaceColorCategory {
+  Prohibited,
+  Restricted,
+  Danger,
+  Other,
+}
+
+export const PROHIBITED_CLASSES: readonly Class[] = [Class.A, Class.B, Class.C, Class.D];
+export const RESTRICTED_CLASSES: readonly Class[] = [Class.E, Class.F, Class.G];
+export const PROHIBITED_TYPES: readonly Type[] = [Type.CTR, Type.TMA, Type.ATZ, Type.CTA, Type.Prohibited];
+export const RESTRICTED_TYPES: readonly Type[] = [
+  Type.RMZ,
+  Type.TMZ,
+  Type.GlidingSector,
+  Type.Restricted,
+  Type.LowAltitudeOverflightRestriction,
+];
+export const DANGER_TYPES: readonly Type[] = [Type.Danger];
+
 // Pseudo type is legacy and only used for the color of the airspace as of now.
 // Used by both 2D and 3D airspaces.
-export function getAirspaceColorCategory(airspace: AirspaceTyped): AirspaceColorCategory {
-  switch (airspace.icaoClass) {
-    case Class.A:
-    case Class.B:
-    case Class.C:
-    case Class.D:
-      return AirspaceColorCategory.Prohibited;
-    case Class.E:
-    case Class.F:
-    case Class.G:
-      return AirspaceColorCategory.Restricted;
+export function getAirspaceColorCategory(airspace: Pick<AirspaceTyped, 'icaoClass' | 'type'>): AirspaceColorCategory {
+  if (PROHIBITED_CLASSES.includes(airspace.icaoClass)) {
+    return AirspaceColorCategory.Prohibited;
   }
-
-  switch (airspace.type) {
-    case Type.CTR:
-    case Type.TMA:
-    case Type.ATZ:
-    case Type.CTA:
-    case Type.Prohibited:
-      return AirspaceColorCategory.Prohibited;
-    case Type.RMZ:
-    case Type.TMZ:
-    case Type.GlidingSector:
-    case Type.Restricted:
-    case Type.LowAltitudeOverflightRestriction:
-      return AirspaceColorCategory.Restricted;
-    case Type.Danger:
-      return AirspaceColorCategory.Danger;
+  if (RESTRICTED_CLASSES.includes(airspace.icaoClass)) {
+    return AirspaceColorCategory.Restricted;
   }
-
+  if (PROHIBITED_TYPES.includes(airspace.type)) {
+    return AirspaceColorCategory.Prohibited;
+  }
+  if (RESTRICTED_TYPES.includes(airspace.type)) {
+    return AirspaceColorCategory.Restricted;
+  }
+  if (DANGER_TYPES.includes(airspace.type)) {
+    return AirspaceColorCategory.Danger;
+  }
   return AirspaceColorCategory.Other;
 }
 
@@ -323,145 +395,3 @@ export function getAirspaceColor(airspace: AirspaceTyped, opacityPercent: number
   const alphaHex = alpha255.toString(16).padStart(2, '0');
   return `${ASP_CATEGORY_COLOR[getAirspaceColorCategory(airspace)]}${alphaHex}`;
 }
-
-/**
- * Returns whether a point (in 256x256 tile pixels) is within a feature's bounding box
- * (with optional `marginPx` buffer).
- */
-export function isPointInFeatureBbox(point: Point, feature: Feature, marginPx = 0): boolean {
-  const ratio = 256 / feature.extent;
-  const px = point.x / ratio;
-  const py = point.y / ratio;
-  const margin = marginPx > 0 ? marginPx / ratio : 0;
-
-  const [minX, minY, maxX, maxY] = feature.bbox();
-  return px >= minX - margin && px <= maxX + margin && py >= minY - margin && py <= maxY + margin;
-}
-
-function isPointNearRing(
-  px: number,
-  py: number,
-  coords: ArrayLike<number>,
-  start: number,
-  end: number,
-  margin2: number,
-): boolean {
-  if (end - start < 6) {
-    return false;
-  }
-  let xj = coords[end - 2];
-  let yj = coords[end - 1];
-  for (let i = start; i < end; i += 2) {
-    const xi = coords[i];
-    const yi = coords[i + 1];
-    if (pointToSegmentSquared2D(px, py, xj, yj, xi, yi) <= margin2) {
-      return true;
-    }
-    xj = xi;
-    yj = yi;
-  }
-  return false;
-}
-
-/**
- * Returns whether a point (in 256x256 tile pixels) is inside flat polygon geometry
- * (within optional `marginPx` of the outer boundary).
- */
-export function isPointInFlatGeometry(
-  point: Point,
-  coords: ArrayLike<number>,
-  ends: ArrayLike<number>,
-  extent: number,
-  marginPx = 0,
-): boolean {
-  if (ends.length === 0) {
-    return false;
-  }
-
-  const ratio = 256 / extent;
-  const px = point.x / ratio;
-  const py = point.y / ratio;
-
-  if (ends.length === 1) {
-    if (pointInFlatPolygon(px, py, coords, ends)) {
-      return true;
-    }
-    if (marginPx <= 0) {
-      return false;
-    }
-    const margin = marginPx / ratio;
-    return isPointNearRing(px, py, coords, 0, ends[0], margin * margin);
-  }
-
-  const polygonEnds = classifyRingsFlat(coords as number[], ends as number[]);
-
-  let ringStart = 0;
-  for (let p = 0; p < polygonEnds.length; p++) {
-    const polyEnd = polygonEnds[p];
-    if (pointInFlatPolygon(px, py, coords, ends, ringStart, polyEnd)) {
-      return true;
-    }
-    ringStart = polyEnd;
-  }
-
-  if (marginPx <= 0) {
-    return false;
-  }
-
-  const margin = marginPx / ratio;
-  const margin2 = margin * margin;
-  ringStart = 0;
-  for (let p = 0; p < polygonEnds.length; p++) {
-    const extStart = ringStart === 0 ? 0 : ends[ringStart - 1];
-    if (isPointNearRing(px, py, coords, extStart, ends[ringStart], margin2)) {
-      return true;
-    }
-    ringStart = polygonEnds[p];
-  }
-  return false;
-}
-
-/**
- * Returns whether a point (in 256x256 tile pixels) is inside a vector tile polygon feature
- * (within optional `marginPx` of the outer boundary).
- */
-export function isInFeature(point: Point, feature: Feature, marginPx = 0): boolean {
-  if (!isPointInFeatureBbox(point, feature, marginPx)) {
-    return false;
-  }
-  const { coords, ends } = feature.loadFlatGeometry();
-  return isPointInFlatGeometry(point, coords, ends, feature.extent, marginPx);
-}
-
-export type AirspaceServer = 'local' | 'cloud';
-
-// Local dev server (`pnpm nx serve fxc-tiles`).
-export const LOCAL_AIRSPACE_BASE_URL = 'http://localhost:8084';
-// R2 custom domain behind Cloudflare CDN edge cache, used by browsers (`fxc-front`).
-export const CLOUD_AIRSPACE_BASE_URL = 'https://airspaces.flyxc.app';
-export const AIRSPACE_PMTILES_FILENAME = 'airspaces.pmtiles';
-export const AIRSPACE_3D_PMTILES_FILENAME = 'airspaces-3d.pmtiles';
-
-export function getAirspaceBaseUrl(server: AirspaceServer): string {
-  return server === 'local' ? LOCAL_AIRSPACE_BASE_URL : CLOUD_AIRSPACE_BASE_URL;
-}
-
-export function getAirspacePmtilesUrl(server: AirspaceServer): string {
-  return `${getAirspaceBaseUrl(server)}/${AIRSPACE_PMTILES_FILENAME}`;
-}
-
-export function getAirspace3dPmtilesUrl(server: AirspaceServer): string {
-  return `${getAirspaceBaseUrl(server)}/${AIRSPACE_3D_PMTILES_FILENAME}`;
-}
-
-// Return a label for the class and the type, i.e. "E TMA", "E", "TMA" or "".
-export function getAirspaceCategory(airspace: AirspaceTyped) {
-  const parts = [getClassName(airspace.icaoClass), getTypeName(airspace.type)].filter(Boolean);
-  return parts.join(' ');
-}
-
-/**
- * 3D airspaces produced by merging coplanar 2D airspaces receive IDs >= MERGED_AIRSPACE_ID_MIN.
- * Any 3D airspace with `id < MERGED_AIRSPACE_ID_MIN` preserves its exact 2D airspace `id`.
- */
-export const MERGED_AIRSPACE_ID_MIN = 1_000_000;
