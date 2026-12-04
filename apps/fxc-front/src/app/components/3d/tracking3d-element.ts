@@ -260,7 +260,10 @@ export class Tracking3DElement extends connect(store)(LitElement) {
 
       const graphic = new Graphic();
       const shadowGraphic = new Graphic();
-      const path = feature.geometry.coordinates.map(([lon, lat, z]: number[]) => [lon, lat, z * this.multiplier]);
+      const path =
+        this.multiplier === 1
+          ? feature.geometry.coordinates
+          : feature.geometry.coordinates.map(([lon, lat, z]: number[]) => [lon, lat, z * this.multiplier]);
 
       this.line.paths[0] = path;
       graphic.set('geometry', this.line);
@@ -309,7 +312,6 @@ export class Tracking3DElement extends connect(store)(LitElement) {
       const pointProperties = feature.properties as LivePointProperties;
       const pilotId = pointProperties.pilotId;
       const fixType = pointProperties.fixType;
-      // heading is set for the last point only (i.e. the pilot position).
       const ageMin = Math.round((nowSec - pointProperties.timeSec) / 60);
       const isRecentTrack = ageMin < RECENT_TIMEOUT_MIN;
       const isActive = pilotId === this.currentId;
