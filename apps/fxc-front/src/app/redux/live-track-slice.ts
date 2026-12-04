@@ -61,11 +61,9 @@ const trackSlice = createSlice({
     setDisplayLabels: (state, action: PayloadAction<boolean>) => {
       state.displayLabels = action.payload;
     },
-    setTracks: (state, action: PayloadAction<protos.LiveTrack[]>) => {
-      trackAdapter.setAll(state.tracks, action);
-    },
-    setGeojson: (state, action: PayloadAction<any>) => {
-      state.geojson = action.payload;
+    setLiveData: (state, action: PayloadAction<Response>) => {
+      trackAdapter.setAll(state.tracks, action.payload.tracks);
+      state.geojson = action.payload.geojson;
     },
     setFetchMillis: (state, action: PayloadAction<number>) => {
       state.fetchMillis = action.payload;
@@ -126,8 +124,7 @@ export function initLiveTracking(store: { dispatch: (action: any) => void }): vo
       trackWorker = new LiveTrackWorker();
     }
     trackWorker.onmessage = (msg: MessageEvent<Response>) => {
-      store.dispatch(trackSlice.actions.setTracks(msg.data.tracks));
-      store.dispatch(trackSlice.actions.setGeojson(msg.data.geojson));
+      store.dispatch(trackSlice.actions.setLiveData(msg.data));
     };
     handleVisibility();
     document.addEventListener('visibilitychange', () => handleVisibility());
@@ -146,13 +143,15 @@ export const updateTrackers = createAsyncThunk('liveTrack/fetch', async (_: unde
     const { fetchSec, isIncremental } = getFetchParameters(lastFetchAgeSec, state.historySec);
     const response = await fetch(`${import.meta.env.VITE_API_SERVER}/api/live/tracks.pbf?sec=${fetchSec}`);
     if (response.status === 200) {
-      const tracks = state.tracks.entities;
-      trackWorker?.postMessage({
-        buffer: await response.arrayBuffer(),
-        historySec: state.historySec,
-        isIncremental,
-        tracks,
-      });
+      const buffer = await response.arrayBuffer();
+      trackWorker?.postMessage(
+        {
+          buffer,
+          historySec: state.historySec,
+          isIncremental,
+        },
+        [buffer],
+      );
       api.dispatch(trackSlice.actions.setFetchMillis(nowMs));
     } else {
       response.body?.cancel?.();
@@ -186,8 +185,15 @@ export function handleVisibility(store?: { dispatch: (action: any) => void }): v
 }
 
 export const reducer = trackSlice.reducer;
-export const { setReturnUrl, setCurrentLiveId, setDisplayLabels, setCenterOnLocation, setFetchMillis, setHistorySec } =
-  trackSlice.actions;
+export const {
+  setReturnUrl,
+  setCurrentLiveId,
+  setDisplayLabels,
+  setCenterOnLocation,
+  setFetchMillis,
+  setHistorySec,
+  setLiveData,
+} = trackSlice.actions;
 
 export const {
   selectCurrentLiveId,
