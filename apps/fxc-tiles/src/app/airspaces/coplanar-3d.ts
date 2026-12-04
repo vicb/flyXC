@@ -132,8 +132,8 @@ function extractPolygonsFromPolyTree(c: any, node: any, isRoot = false): [number
   return result;
 }
 
-function copyCleanProperties(p: AirspaceFeature['properties']): Record<string, any> {
-  const props: Record<string, any> = {
+function copyCleanProperties(p: AirspaceFeature['properties'], flags = p.flags ?? 0): Record<string, any> {
+  return {
     icaoClass: p.icaoClass,
     type: p.type,
     activity: p.activity ?? 0,
@@ -141,16 +141,16 @@ function copyCleanProperties(p: AirspaceFeature['properties']): Record<string, a
     floorRefGnd: Boolean(p.floorRefGnd),
     topM: p.topM,
     topRefGnd: Boolean(p.topRefGnd),
-    flags: p.flags ?? 0,
+    flags,
+    ...(p.openClassE ? { openClassE: true } : {}),
   };
-  return props;
 }
 
 /**
  * Dissolves overlapping coplanar airspaces into unified 3D volume footprints.
  *
  * Airspaces sharing the exact same 3D vertical bracket and category
- * (icaoClass, type, floorM, topM, floorRefGnd, topRefGnd) that physically overlap
+ * (icaoClass, type, floorM, topM, floorRefGnd, topRefGnd, openClassE) that physically overlap
  * are merged using Clipper2 (WASM) 2D boolean polygon union.
  *
  * Every resulting feature is guaranteed a unique integer `id` at the top level
@@ -185,7 +185,7 @@ export async function mergeCoplanarAirspaces(
   const brackets = new Map<string, AirspaceFeature[]>();
   for (const f of mergeCandidates) {
     const p = f.properties;
-    const key = `${p.icaoClass}|${p.type}|${p.floorM}|${p.topM}|${p.floorRefGnd ? 1 : 0}|${p.topRefGnd ? 1 : 0}`;
+    const key = `${p.icaoClass}|${p.type}|${p.floorM}|${p.topM}|${p.floorRefGnd ? 1 : 0}|${p.topRefGnd ? 1 : 0}|${p.openClassE ? 1 : 0}`;
     let list = brackets.get(key);
     if (!list) {
       list = [];
@@ -313,16 +313,7 @@ export async function mergeCoplanarAirspaces(
         mergedFeatures.push({
           type: 'Feature',
           id,
-          properties: {
-            icaoClass: baseProps.icaoClass,
-            type: baseProps.type,
-            activity: baseProps.activity ?? 0,
-            floorM: baseProps.floorM,
-            floorRefGnd: Boolean(baseProps.floorRefGnd),
-            topM: baseProps.topM,
-            topRefGnd: Boolean(baseProps.topRefGnd),
-            flags,
-          },
+          properties: copyCleanProperties(baseProps, flags) as any,
           geometry: {
             type: 'Polygon',
             coordinates: polyCoords,

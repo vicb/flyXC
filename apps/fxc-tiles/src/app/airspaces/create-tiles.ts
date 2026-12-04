@@ -148,6 +148,8 @@ try {
     'activity',
     '-y',
     'flags',
+    '-y',
+    'openClassE',
     '-f',
     '--',
     tmp3dGeojson,
