@@ -17,6 +17,8 @@ import {
 } from '@flyxc/common';
 import { classifyRingsFlat, FeatureType, VectorTile } from 'mapbox-vector-tile';
 
+import { DistanceUnit, formatUnit } from './units';
+
 const KEY_X_MULTIPLIER = 2 ** 25;
 const BASE_FILL_OPACITY = 60;
 const BASE_STROKE_OPACITY = 68;
@@ -146,14 +148,65 @@ export async function getAirspaceList({
 
 export const MAX_AIRSPACE_LIST_ITEMS = 5;
 
+function formatMeters(meters: number): string {
+  if (Math.round(meters) > 10_000) {
+    return `${Number((meters / 1000).toFixed(1))}km`;
+  }
+  return formatUnit(meters, DistanceUnit.Meters);
+}
+
+/**
+ * Formats an airspace floor or ceiling according to the user's altitude unit preference.
+ */
+export function formatAirspaceAltitude(
+  meters: number,
+  refGnd: boolean,
+  sourceLabel: string,
+  unit: DistanceUnit,
+): string {
+  const trimmed = (sourceLabel ?? '').trim();
+  if ((refGnd && meters <= 0) || /^(GND|SFC)$/i.test(trimmed)) {
+    return 'GND';
+  }
+  if (/^UNL/i.test(trimmed)) {
+    return 'UNL';
+  }
+
+  const flMatch = trimmed.match(/^FL\s*(\d+)$/i);
+  if (flMatch) {
+    const fl = Number(flMatch[1]);
+    if (fl >= 999) {
+      return 'UNL';
+    }
+    if (unit === DistanceUnit.Feet) {
+      return `FL ${fl}`;
+    }
+    return `${formatMeters(meters)} (FL ${fl})`;
+  }
+
+  const datum = refGnd ? 'GND' : /\bSTD$/i.test(trimmed) ? 'STD' : 'MSL';
+
+  if (unit === DistanceUnit.Feet) {
+    const ftMatch = trimmed.match(/^(\d+)\s*ft\b/i);
+    const formatted = ftMatch ? `${Number(ftMatch[1])}ft` : formatUnit(meters, DistanceUnit.Feet);
+    return `${formatted} ${datum}`;
+  }
+
+  return `${formatMeters(meters)} ${datum}`;
+}
+
 /**
  * Formats a list of airspaces as an HTML snippet, truncating after `maxItems`.
  */
-export function getAirspaceListHtml(airspaces: AirspaceTyped[], maxItems = MAX_AIRSPACE_LIST_ITEMS): string {
+export function getAirspaceListHtml(
+  airspaces: AirspaceTyped[],
+  unit: DistanceUnit = DistanceUnit.Meters,
+  maxItems = MAX_AIRSPACE_LIST_ITEMS,
+): string {
   const count = Math.min(airspaces.length, maxItems);
   const items: string[] = [];
   for (let i = 0; i < count; i++) {
-    items.push(getAirspaceHtmlDescription(airspaces[i]));
+    items.push(getAirspaceHtmlDescription(airspaces[i], unit));
   }
   if (airspaces.length > maxItems) {
     items.push('<i>more...</i>');
@@ -165,12 +218,15 @@ export function getAirspaceListHtml(airspaces: AirspaceTyped[], maxItems = MAX_A
  * Formats an airspace summary as an HTML snippet for map popups.
  *
  * @param airspace Typed airspace metadata to format.
+ * @param unit Preferred altitude unit (`DistanceUnit.Meters` or `DistanceUnit.Feet`).
  * @returns HTML string describing category, name, floor, and ceiling.
  */
-export function getAirspaceHtmlDescription(airspace: AirspaceTyped): string {
+export function getAirspaceHtmlDescription(airspace: AirspaceTyped, unit: DistanceUnit = DistanceUnit.Meters): string {
   const category = getAirspaceCategory(airspace);
   const prefix = category ? `[${category}] ` : '';
-  return `<b>${prefix}${airspace.name}</b><br>↧${airspace.floorLabel} ↥${airspace.topLabel}`;
+  const floor = formatAirspaceAltitude(airspace.floorM, airspace.floorRefGnd, airspace.floorLabel, unit);
+  const top = formatAirspaceAltitude(airspace.topM, airspace.topRefGnd, airspace.topLabel, unit);
+  return `<b>${prefix}${airspace.name}</b><br>↧${floor} ↥${top}`;
 }
 
 // Airspaces Map Type covering `[minZoom, maxZoom]` using 256×256 tiles.

@@ -57,12 +57,14 @@ import {
 } from '../../logic/airspace3d-mesh';
 import { AirspaceMeshCache } from '../../logic/airspace3d-mesh-cache';
 import { getAirspaceList, getAirspaceListHtml } from '../../logic/airspaces';
+import { DistanceUnit } from '../../logic/units';
 import * as airspaces from '../../redux/airspace-slice';
 import * as app from '../../redux/app-slice';
 import * as arcgis from '../../redux/arcgis-slice';
 import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
 import { selectCurrentTrack } from '../../redux/track-slice';
+import { selectAltitudeUnit } from '../../redux/units-slice';
 import Airspace3dWorker from '../../workers/airspace3d?worker';
 import {
   Airspace3dProcessor,
@@ -118,6 +120,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
   private effectiveHour = 0;
 
   private timeSec = 0;
+  private altitudeUnit = DistanceUnit.Meters;
   private graphicsLayer?: GraphicsLayer;
   private graphicsLayerView?: LayerView;
   private groundLineLayer?: GraphicsLayer;
@@ -157,6 +160,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     this.hasTrack = track != null;
     this.timeSec = app.selectTimeSec(state);
     this.effectiveHour = getEffectiveAirspaceHour(this.hasTrack, this.timeSec);
+    this.altitudeUnit = selectAltitudeUnit(state);
   }
 
   protected shouldUpdate(changedProps: PropertyValues): boolean {
@@ -349,7 +353,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       if (hitItem) {
         this.highlightAirspace(hitItem);
       }
-      await openAirspacePopup(scene, popupPoint, getAirspaceListHtml(list), popupPoint.z);
+      await openAirspacePopup(scene, popupPoint, getAirspaceListHtml(list, this.altitudeUnit), popupPoint.z);
     } else {
       await scene.closePopup?.();
     }
