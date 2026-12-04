@@ -1,4 +1,5 @@
-import { Class, Type } from '@flyxc/common';
+import type { AirspaceFilter, AirspacePreset, Class, Type } from '@flyxc/common';
+import { FREE_FLIGHT_FILTER, FULL_VFR_FILTER, resolveAirspacePreset } from '@flyxc/common';
 import type { PayloadAction } from '@reduxjs/toolkit';
 import { createSelector, createSlice } from '@reduxjs/toolkit';
 
@@ -11,6 +12,7 @@ type AirspaceState = {
   show: boolean;
   showClasses: Class[];
   showTypes: Type[];
+  showOpenClassE: boolean;
   use3d: boolean;
 };
 
@@ -23,16 +25,33 @@ function readStorage<T>(key: string, fallback: T, parse: (raw: string) => T): T 
   }
 }
 
-const initClasses = readStorage<Class[]>('airspaceClasses', [Class.A, Class.B, Class.C, Class.D, Class.E], JSON.parse);
-const initTypes = readStorage<Type[]>('airspaceTypes', [Type.Prohibited, Type.Restricted, Type.Danger], JSON.parse);
+function readAirspaceFilter(): AirspaceFilter {
+  const parsed = readStorage<Partial<AirspaceFilter>>('airspaceFilter', FREE_FLIGHT_FILTER, JSON.parse);
+  if (
+    parsed &&
+    Array.isArray(parsed.classes) &&
+    Array.isArray(parsed.types) &&
+    typeof parsed.showOpenClassE === 'boolean'
+  ) {
+    return {
+      classes: parsed.classes,
+      types: parsed.types,
+      showOpenClassE: parsed.showOpenClassE,
+    };
+  }
+  return FREE_FLIGHT_FILTER;
+}
+
+const initFilter = readAirspaceFilter();
 const initUse3d = readStorage('airspaceUse3d', true, (raw) => raw !== 'false');
 
 const initialState: AirspaceState = {
   maxAltitude: 3000,
   opacity: 45,
   show: false,
-  showClasses: initClasses,
-  showTypes: initTypes,
+  showClasses: initFilter.classes,
+  showTypes: initFilter.types,
+  showOpenClassE: initFilter.showOpenClassE,
   use3d: initUse3d,
 };
 
@@ -56,6 +75,17 @@ const airspaceSlice = createSlice({
     showTypes: (state, action: PayloadAction<Type[]>) => {
       state.showTypes = action.payload;
     },
+    /** Sets whether VFR-open elevated Class E airspaces should be displayed. */
+    setShowOpenClassE: (state, action: PayloadAction<boolean>) => {
+      state.showOpenClassE = action.payload;
+    },
+    /** Applies a built-in airspace preset (`free-flight` or `full-vfr`). */
+    applyPreset: (state, action: PayloadAction<Exclude<AirspacePreset, 'custom'>>) => {
+      const preset = action.payload === 'full-vfr' ? FULL_VFR_FILTER : FREE_FLIGHT_FILTER;
+      state.showClasses = [...preset.classes];
+      state.showTypes = [...preset.types];
+      state.showOpenClassE = preset.showOpenClassE;
+    },
     /** Sets the maximum altitude threshold for airspaces to display. */
     setMaxAltitude: (state, action: PayloadAction<number>) => {
       state.maxAltitude = action.payload;
@@ -70,21 +100,31 @@ const airspaceSlice = createSlice({
     selectShowAirspaces: (state) => state.show,
     selectShowClasses: (state) => state.showClasses,
     selectShowTypes: (state) => state.showTypes,
+    selectShowOpenClassE: (state) => state.showOpenClassE,
     selectMaxAltitude: (state) => state.maxAltitude,
     selectUse3d: (state) => state.use3d,
   },
 });
 
 export const reducer = airspaceSlice.reducer;
-export const { setMaxAltitude, setOpacity, setShow, showClasses, showTypes, setUse3d } = airspaceSlice.actions;
+export const { applyPreset, setMaxAltitude, setOpacity, setShow, setShowOpenClassE, showClasses, showTypes, setUse3d } =
+  airspaceSlice.actions;
 export const {
   selectOpacity,
   selectShowAirspaces,
   selectShowClasses,
   selectShowTypes,
+  selectShowOpenClassE,
   selectMaxAltitude,
   selectUse3d,
 } = airspaceSlice.selectors;
+
+export const selectAirspaceFilter = createSelector(
+  [selectShowClasses, selectShowTypes, selectShowOpenClassE],
+  (classes, types, showOpenClassE): AirspaceFilter => ({ classes, types, showOpenClassE }),
+);
+
+export const selectActivePreset = createSelector([selectAirspaceFilter], resolveAirspacePreset);
 
 /**
  * Returns a list of altitude stops for airspaces in meters, rounded according to the current altitude unit.

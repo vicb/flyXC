@@ -22,15 +22,15 @@ export class AirspaceElement extends connect(store)(LitElement) {
   @state()
   private maxAltitude = 1000;
   @state()
-  private showClasses: common.Class[] = [];
-  @state()
-  private showTypes: common.Type[] = [];
+  private filter: common.AirspaceFilter = common.FREE_FLIGHT_FILTER;
   @state()
   private opacity = 70;
   @state()
   private track?: common.RuntimeTrack;
   @state()
   private timeSec = 0;
+  @state()
+  private effectiveHour = 0;
 
   private overlay?: AspMapType;
   private info?: google.maps.InfoWindow;
@@ -57,12 +57,12 @@ export class AirspaceElement extends connect(store)(LitElement) {
 
   stateChanged(state: RootState): void {
     this.show = airspaces.selectShowAirspaces(state);
-    this.showClasses = airspaces.selectShowClasses(state);
-    this.showTypes = airspaces.selectShowTypes(state);
+    this.filter = airspaces.selectAirspaceFilter(state);
     this.maxAltitude = airspaces.selectMaxAltitude(state);
     this.opacity = airspaces.selectOpacity(state);
     this.track = selectCurrentTrack(state);
     this.timeSec = app.selectTimeSec(state);
+    this.effectiveHour = common.getEffectiveAirspaceHour(Boolean(this.track), this.timeSec);
   }
 
   protected shouldUpdate(changedProperties: PropertyValues): boolean {
@@ -71,9 +71,8 @@ export class AirspaceElement extends connect(store)(LitElement) {
       if (
         !changedProperties.has('show') &&
         (changedProperties.has('maxAltitude') ||
-          changedProperties.has('showClasses') ||
-          changedProperties.has('showTypes') ||
-          changedProperties.has('track'))
+          changedProperties.has('filter') ||
+          changedProperties.has('effectiveHour'))
       ) {
         this.removeOverlay();
         this.addOverlay();
@@ -115,8 +114,7 @@ export class AirspaceElement extends connect(store)(LitElement) {
         // Along a track (gndAlt != 0) only keep the airspaces the pilot is in.
         checkTop: gndAlt !== 0,
         altitudeMargin: gndAlt !== 0 ? 75 : 0,
-        visibleClasses: this.showClasses,
-        visibleTypes: this.showTypes,
+        filter: this.filter,
         date,
       });
       if (airspaces.length > 0) {
@@ -140,12 +138,11 @@ export class AirspaceElement extends connect(store)(LitElement) {
     if (!this.overlay || !this.map?.overlayMapTypes) {
       return;
     }
-    const date = common.getEffectiveAirspaceDate(Boolean(this.track), this.timeSec);
+    const date = this.track ? new Date(this.effectiveHour * 3_600_000) : new Date();
     this.overlay.configure({
       altitude: this.maxAltitude,
       opacity: this.opacity,
-      classes: this.showClasses,
-      types: this.showTypes,
+      filter: this.filter,
       date,
     });
     this.map.overlayMapTypes.push(this.overlay as any);

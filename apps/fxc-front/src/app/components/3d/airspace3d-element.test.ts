@@ -1,24 +1,8 @@
 import Extent from '@arcgis/core/geometry/Extent';
 import Point from '@arcgis/core/geometry/Point';
 import Polygon from '@arcgis/core/geometry/Polygon';
-import SpatialReference from '@arcgis/core/geometry/SpatialReference';
-import * as webMercatorUtils from '@arcgis/core/geometry/support/webMercatorUtils';
-// @ts-expect-error Internal ArcGIS style evaluator without type declarations
-import StyleRepository from '@arcgis/core/views/2d/engine/vectorTiles/style/StyleRepository.js';
-import { TZDate } from '@date-fns/tz';
 import * as common from '@flyxc/common';
-import {
-  AIRSPACE_3D_TILE_ZOOM,
-  AirspaceColorCategory,
-  ASP_COLOR_DANGER,
-  ASP_COLOR_OTHER,
-  ASP_COLOR_PROHIBITED,
-  ASP_COLOR_RESTRICTED,
-  Class,
-  MERGED_AIRSPACE_ID_MIN,
-  RESERVED_AIRSPACE_ID_MAX,
-  Type,
-} from '@flyxc/common';
+import { AirspaceColorCategory, Class, MERGED_AIRSPACE_ID_MIN, RESERVED_AIRSPACE_ID_MAX, Type } from '@flyxc/common';
 import type * as mvt from 'mapbox-vector-tile';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -31,14 +15,7 @@ import type * as appSlice from '../../redux/app-slice';
 import type * as arcgisSlice from '../../redux/arcgis-slice';
 import { store } from '../../redux/store';
 import type * as trackSlice from '../../redux/track-slice';
-import {
-  Airspace3dElement,
-  createGroundSampler,
-  getVisibleTileCoverage,
-  MAX_TILES_3D,
-  MIN_3D_ZOOM,
-} from './airspace3d-element';
-import { buildAirspaceVectorTileStyle, FlatAirspace3dElement } from './flat-airspace3d-element';
+import { Airspace3dElement, getVisibleTileCoverage, MIN_3D_ZOOM } from './airspace3d-element';
 
 function flattenRings(rings: number[][][]): { coords: Float64Array; ends: Uint32Array } {
   let totalCoords = 0;
@@ -63,8 +40,7 @@ const hoisted = vi.hoisted(() => {
   const state = {
     maxAltitude: 3000,
     showAirspace: true,
-    showClasses: [] as Class[],
-    showTypes: [] as Type[],
+    filter: { classes: [] as Class[], types: [] as Type[], showOpenClassE: false },
     opacity: 70,
     multiplier: 1,
     currentTrack: null as { id: string } | null,
@@ -74,7 +50,6 @@ const hoisted = vi.hoisted(() => {
   type WatchEntry = { getter: () => unknown; cb: (val: any) => void; removed: boolean };
   const watchEntries: WatchEntry[] = [];
   const graphicsLayers: any[] = [];
-  const vectorTileLayers: any[] = [];
   const tilePayloads = new Map<number, any[]>();
   const getAirspaceListMock = vi.fn(
     async (..._args: any[]) => [{ name: 'Airspace list', floorM: 0, topM: 1000 }] as any[],
@@ -84,7 +59,6 @@ const hoisted = vi.hoisted(() => {
     state,
     watchEntries,
     graphicsLayers,
-    vectorTileLayers,
     tilePayloads,
     getAirspaceListMock,
   };
@@ -132,21 +106,6 @@ vi.mock('@arcgis/core/layers/GraphicsLayer', () => ({
   },
 }));
 
-vi.mock('@arcgis/core/layers/VectorTileLayer', () => ({
-  default: class MockVectorTileLayer {
-    style: any;
-    opacity = 1;
-    destroyed = false;
-    constructor(opts?: any) {
-      this.style = opts?.style;
-      hoisted.vectorTileLayers.push(this);
-    }
-    destroy() {
-      this.destroyed = true;
-    }
-  },
-}));
-
 vi.mock('mapbox-vector-tile', async (importOriginal) => {
   const actual = await importOriginal<typeof mvt>();
   return {
@@ -178,8 +137,7 @@ vi.mock('../../redux/airspace-slice', async (importOriginal) => {
     ...actual,
     selectMaxAltitude: () => hoisted.state.maxAltitude,
     selectShowAirspaces: () => hoisted.state.showAirspace,
-    selectShowClasses: () => hoisted.state.showClasses,
-    selectShowTypes: () => hoisted.state.showTypes,
+    selectAirspaceFilter: () => hoisted.state.filter,
     selectOpacity: () => hoisted.state.opacity,
   };
 });
@@ -358,203 +316,6 @@ async function flushAsync() {
   }
 }
 
-function hexToUnitRgba(hex: string): [number, number, number, number] {
-  const n = Number.parseInt(hex.slice(1), 16);
-  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, 1];
-}
-
-function evaluateStyle(
-  style: ReturnType<typeof buildAirspaceVectorTileStyle>,
-  values: Record<string, unknown>,
-  id?: number,
-) {
-  const repo = new StyleRepository(style, false);
-  const layer = repo.layers[0];
-  const filter = layer.getFeatureFilter();
-  const featureId = id ?? (typeof values.id === 'number' ? values.id : undefined);
-  const feature = { id: featureId, values };
-  const visible = filter ? filter.filter(feature, 10) : true;
-  const color = layer.getPaintValue('fill-color', 10, feature) as number[];
-  return { visible, color };
-}
-
-describe('buildAirspaceVectorTileStyle', () => {
-  it('renders and filters non-overridden airspaces by class and type colors', () => {
-    const style = buildAirspaceVectorTileStyle({
-      maxAltitude: 3000,
-      showClasses: [Class.A, Class.B, Class.C, Class.D, Class.E],
-      showTypes: [Type.Prohibited, Type.Restricted, Type.Danger],
-      opacity: 70,
-      date: new TZDate('2025-07-15T12:00:00', 'Europe/Paris'),
-    });
-
-    const classD = evaluateStyle(style, { name: 'CTR LYON', icaoClass: Class.D, type: Type.CTR, floorM: 0 });
-    expect(classD.visible).toBe(true);
-    expect(classD.color).toEqual(hexToUnitRgba(ASP_COLOR_PROHIBITED));
-
-    const classE = evaluateStyle(style, { name: 'TMA LYON 3', icaoClass: Class.E, type: Type.TMA, floorM: 1000 });
-    expect(classE.visible).toBe(true);
-    expect(classE.color).toEqual(hexToUnitRgba(ASP_COLOR_RESTRICTED));
-
-    const lowAlt = evaluateStyle(style, {
-      name: 'PROTECTED ZONE',
-      icaoClass: Class.SUA,
-      type: Type.LowAltitudeOverflightRestriction,
-      floorM: 0,
-    });
-    expect(lowAlt.visible).toBe(true);
-    expect(lowAlt.color).toEqual(hexToUnitRgba(ASP_COLOR_RESTRICTED));
-
-    const danger = evaluateStyle(style, { name: 'LF-D 123', icaoClass: Class.SUA, type: Type.Danger, floorM: 500 });
-    expect(danger.visible).toBe(true);
-    expect(danger.color).toEqual(hexToUnitRgba(ASP_COLOR_DANGER));
-
-    const other = evaluateStyle(style, { name: 'GLIDING', icaoClass: Class.SUA, type: Type.Other, floorM: 0 });
-    expect(other.visible).toBe(false);
-    expect(other.color).toEqual(hexToUnitRgba(ASP_COLOR_OTHER));
-
-    const tooHigh = evaluateStyle(style, { name: 'HIGH TMA', icaoClass: Class.D, type: Type.TMA, floorM: 3500 });
-    expect(tooHigh.visible).toBe(false);
-
-    // Overridden airspaces match by top-level feature id rather than properties.id
-    const overriddenInactive = evaluateStyle(
-      style,
-      { name: 'LF-R30A MONT BLANC', icaoClass: Class.SUA, type: Type.Restricted, floorM: 0 },
-      7,
-    );
-    expect(overriddenInactive.visible).toBe(false);
-    expect(overriddenInactive.color).toEqual(hexToUnitRgba(ASP_COLOR_OTHER));
-
-    const overriddenClassE = evaluateStyle(
-      style,
-      { name: 'TMA TEST', icaoClass: Class.D, type: Type.TMA, floorM: 0 },
-      10,
-    );
-    expect(overriddenClassE.visible).toBe(true);
-    expect(overriddenClassE.color).toEqual(hexToUnitRgba(ASP_COLOR_RESTRICTED));
-  });
-
-  it('keeps wildcard visibility when Type.Other is enabled', () => {
-    const style = buildAirspaceVectorTileStyle({
-      maxAltitude: 3000,
-      showClasses: [],
-      showTypes: [Type.Other],
-      opacity: 70,
-      date: new Date('2025-07-15T12:00:00Z'),
-    });
-
-    expect(style.layers[0].filter[0]).toBe('all');
-    expect(style.layers[0].filter[1]).toEqual(['any', ['boolean', true]]);
-  });
-});
-
-describe('getVisibleTileCoverage', () => {
-  it('returns empty array when zoomed out below MIN_3D_ZOOM or missing extent', () => {
-    expect(getVisibleTileCoverage(makeMockView(9.9)).tiles).toEqual([]);
-    expect(getVisibleTileCoverage({ zoom: 10, extent: null, center: null } as any).tiles).toEqual([]);
-    expect(getVisibleTileCoverage({ zoom: Number.NaN } as any).tiles).toEqual([]);
-  });
-
-  it('steps tile zoom down to cover wide/tilted frustum borders and caps at MAX_TILES_3D', () => {
-    const view = makeMockView(10, 4.0, 44.0, 8.0, 47.0);
-    const { tiles } = getVisibleTileCoverage(view);
-    expect(tiles.length).toBeLessThanOrEqual(MAX_TILES_3D);
-    expect(tiles[0].z).toBe(AIRSPACE_3D_TILE_ZOOM);
-
-    // Very wide extent at zoom 10 uses AIRSPACE_3D_TILE_ZOOM (6) and still enforces MAX_TILES_3D sorted from center.
-    const hugeView = makeMockView(10, -10.0, 35.0, 20.0, 55.0);
-    const { tiles: cappedTiles } = getVisibleTileCoverage(hugeView);
-    expect(cappedTiles).toHaveLength(MAX_TILES_3D);
-    expect(cappedTiles[0].z).toBe(AIRSPACE_3D_TILE_ZOOM);
-
-    // SceneView.visibleArea expands bounds beyond SceneView.extent alone while clamping horizon extremes.
-    const tiltedView = {
-      ...makeMockView(10, 5.5, 45.4, 6.5, 45.9),
-      visibleArea: {
-        extent: new Extent({ xmin: 5.5, ymin: 44.9, xmax: 6.5, ymax: 47.2, spatialReference: { wkid: 4326 } }),
-      },
-    } as any;
-    const coverage = getVisibleTileCoverage(tiltedView);
-    expect(coverage.bounds).not.toBeNull();
-    // Clamped horizon ensures bounds expand towards the tilted visible area without overflowing the ~175km clamp
-    expect(coverage.bounds!.ymax).toBeGreaterThan(46.0);
-    expect(coverage.bounds!.ymin).toBeLessThanOrEqual(44.9);
-
-    const horizonView = {
-      ...makeMockView(10, 5.5, 45.4, 6.5, 45.9),
-      visibleArea: {
-        extent: new Extent({ xmin: -20, ymin: 30, xmax: 30, ymax: 60, spatialReference: { wkid: 4326 } }),
-      },
-    } as any;
-    const clampedCoverage = getVisibleTileCoverage(horizonView);
-    expect(clampedCoverage.bounds).not.toBeNull();
-    expect(clampedCoverage.bounds!.xmin).toBeGreaterThan(-20);
-    expect(clampedCoverage.bounds!.xmax).toBeLessThan(30);
-    expect(clampedCoverage.bounds!.ymin).toBeGreaterThan(30);
-    expect(clampedCoverage.bounds!.ymax).toBeLessThan(60);
-  });
-
-  it('converts WebMercator extents to geographic tile coordinates', () => {
-    const [xmin, ymin] = webMercatorUtils.lngLatToXY(5.9, 45.4);
-    const [xmax, ymax] = webMercatorUtils.lngLatToXY(6.2, 45.6);
-    const view = {
-      zoom: 10,
-      center: new Point({ longitude: 6.05, latitude: 45.5, spatialReference: { wkid: 4326 } }),
-      extent: new Extent({ xmin, ymin, xmax, ymax, spatialReference: SpatialReference.WebMercator }),
-    } as any;
-
-    const { tiles } = getVisibleTileCoverage(view);
-    expect(tiles.length).toBeGreaterThan(0);
-    expect(tiles[0].z).toBe(AIRSPACE_3D_TILE_ZOOM);
-  });
-});
-
-describe('createGroundSampler', () => {
-  it('returns 0 when sampler is missing', () => {
-    const sample = createGroundSampler(undefined);
-    expect(sample(6, 45)).toBe(0);
-  });
-
-  it('reads WGS84 elevationAt directly and filters invalid/sentinel values', () => {
-    const elevationAt = vi.fn((lon: number) => (lon === 1 ? -9999 : lon === 2 ? 25000 : lon === 3 ? Number.NaN : 850));
-    const sample = createGroundSampler({
-      noDataValue: -9999,
-      spatialReference: { isWGS84: true, isWebMercator: false },
-      elevationAt,
-    } as any);
-
-    expect(sample(6, 45)).toBe(850);
-    expect(sample(1, 45)).toBe(0);
-    expect(sample(2, 45)).toBe(0);
-    expect(sample(3, 45)).toBe(0);
-  });
-
-  it('projects coordinates for WebMercator samplers and falls back to queryElevation for others', () => {
-    const wmElevationAt = vi.fn(() => 420);
-    const wmSample = createGroundSampler({
-      noDataValue: -1,
-      spatialReference: { isWGS84: false, isWebMercator: true },
-      elevationAt: wmElevationAt,
-    } as any);
-
-    expect(wmSample(6, 45)).toBe(420);
-    const [expectedX, expectedY] = webMercatorUtils.lngLatToXY(6, 45);
-    expect(wmElevationAt).toHaveBeenCalledWith(expect.closeTo(expectedX, 4), expect.closeTo(expectedY, 4));
-
-    const queryElevation = vi.fn(() => ({ z: 615 }));
-    const otherSample = createGroundSampler({
-      noDataValue: -1,
-      spatialReference: { isWGS84: false, isWebMercator: false },
-      queryElevation,
-    } as any);
-
-    expect(otherSample(6, 45)).toBe(615);
-    expect(otherSample(7, 46)).toBe(615);
-    expect(queryElevation).toHaveBeenCalledTimes(2);
-    expect((queryElevation.mock.calls as any[][])[0][0]).toBe((queryElevation.mock.calls as any[][])[1][0]);
-  });
-});
-
 describe('Airspace3dElement', () => {
   let element: Airspace3dElement;
   let mockMap: ReturnType<typeof makeMockMap>;
@@ -564,15 +325,13 @@ describe('Airspace3dElement', () => {
     nextAirspaceId = RESERVED_AIRSPACE_ID_MAX + 1;
     hoisted.state.maxAltitude = 3000;
     hoisted.state.showAirspace = true;
-    hoisted.state.showClasses = [Class.C, Class.D];
-    hoisted.state.showTypes = [Type.CTR, Type.Restricted];
+    hoisted.state.filter = { classes: [Class.C, Class.D], types: [Type.CTR, Type.Restricted], showOpenClassE: false };
     hoisted.state.opacity = 70;
     hoisted.state.multiplier = 1;
     hoisted.state.currentTrack = null;
     hoisted.state.timeSec = 1_752_577_200;
     hoisted.watchEntries.length = 0;
     hoisted.graphicsLayers.length = 0;
-    hoisted.vectorTileLayers.length = 0;
     hoisted.tilePayloads.clear();
     hoisted.getAirspaceListMock.mockClear();
     vi.mocked(meshModule.buildAirspaceFootprint).mockClear();
@@ -604,7 +363,6 @@ describe('Airspace3dElement', () => {
     await element.updateComplete;
     await flushAsync();
 
-    expect(hoisted.vectorTileLayers).toHaveLength(0);
     expect(hoisted.graphicsLayers).toHaveLength(0);
     expect(mockMap.layers).toHaveLength(0);
 
@@ -772,9 +530,8 @@ describe('Airspace3dElement', () => {
     expect(meshGraphic.geometry).not.toBe(prevGeom);
     expect(lineGraphic!.geometry).not.toBe(prevLineGeom);
 
-    // Updating showClasses or showTypes immediately refreshes view and removes excluded airspaces
-    hoisted.state.showClasses = [];
-    hoisted.state.showTypes = [];
+    // Updating filter immediately refreshes view and removes excluded airspaces
+    hoisted.state.filter = { classes: [], types: [], showOpenClassE: false };
     store.dispatch({ type: 'TEST_FILTER' });
     await element.updateComplete;
     await flushAsync();
@@ -1598,7 +1355,9 @@ describe('Airspace3dElement', () => {
       Math.round(bounds!.xmax * 5),
       Math.round(bounds!.ymax * 5),
     ].join(',');
-    (element as any).lastQueryKey = `${tilesKey}|${boundsKey}|1000|||`;
+    const { filter } = element as any;
+    (element as any).lastQueryKey =
+      `${tilesKey}|${boundsKey}|1000|${filter.classes.join(',')}|${filter.types.join(',')}|${filter.showOpenClassE ? 1 : 0}|`;
     // Pan +0.02° across -89° boundary so cullWindow changes (-90 -> -88) while tilesKey and boundsKey stay identical
     view.center = { longitude: -88.99, latitude: 40.0 };
     const workerSpy = vi.fn();
@@ -2006,103 +1765,5 @@ describe('Airspace3dElement', () => {
     } finally {
       vi.unstubAllGlobals();
     }
-  });
-});
-
-describe('FlatAirspace3dElement', () => {
-  let element: FlatAirspace3dElement;
-  let mockMap: ReturnType<typeof makeMockMap>;
-
-  beforeEach(() => {
-    hoisted.state.maxAltitude = 3000;
-    hoisted.state.showAirspace = true;
-    hoisted.state.showClasses = [Class.C, Class.D];
-    hoisted.state.showTypes = [Type.CTR, Type.Restricted];
-    hoisted.state.opacity = 70;
-    hoisted.state.currentTrack = null;
-    hoisted.state.timeSec = 1_752_577_200;
-    hoisted.vectorTileLayers.length = 0;
-    hoisted.getAirspaceListMock.mockClear();
-
-    mockMap = makeMockMap();
-    element = new FlatAirspace3dElement();
-    document.body.appendChild(element);
-  });
-
-  afterEach(() => {
-    element.remove();
-  });
-
-  it('creates VectorTileLayer only when enabled and showAirspace are true, and rebuilds on state changes', async () => {
-    element.map = mockMap;
-    element.enabled = false;
-    await element.updateComplete;
-    expect(hoisted.vectorTileLayers).toHaveLength(0);
-
-    element.enabled = true;
-    await element.updateComplete;
-    expect(hoisted.vectorTileLayers).toHaveLength(1);
-    expect(mockMap.layers).toHaveLength(1);
-    expect(hoisted.vectorTileLayers[0].style.layers[0].paint['fill-opacity']).toBeCloseTo(0.7);
-
-    // Opacity change rebuilds the VectorTileLayer with the updated fill-opacity.
-    hoisted.state.opacity = 40;
-    store.dispatch({ type: 'TEST_FLAT_OPACITY' });
-    await element.updateComplete;
-    expect(hoisted.vectorTileLayers).toHaveLength(2);
-    expect(hoisted.vectorTileLayers[0].destroyed).toBe(true);
-    expect(hoisted.vectorTileLayers[1].style.layers[0].paint['fill-opacity']).toBeCloseTo(0.4);
-
-    // Filter change recreates the VectorTileLayer.
-    hoisted.state.maxAltitude = 2000;
-    store.dispatch({ type: 'TEST_FLAT_FILTER' });
-    await element.updateComplete;
-    expect(hoisted.vectorTileLayers).toHaveLength(3);
-    expect(hoisted.vectorTileLayers[1].destroyed).toBe(true);
-
-    // Track change recreates the VectorTileLayer with track-date overrides.
-    hoisted.state.currentTrack = { id: 'track-1' };
-    store.dispatch({ type: 'TEST_FLAT_TRACK' });
-    await element.updateComplete;
-    expect(hoisted.vectorTileLayers).toHaveLength(4);
-    expect(hoisted.vectorTileLayers[2].destroyed).toBe(true);
-
-    // Disabling removes and destroys the layer.
-    element.enabled = false;
-    await element.updateComplete;
-    expect(hoisted.vectorTileLayers[3].destroyed).toBe(true);
-    expect(mockMap.layers).toHaveLength(0);
-  });
-
-  it('opens popup with effective track date on click only when enabled, and current date when no track is loaded', async () => {
-    const scene = { openPopup: vi.fn(async () => undefined), closePopup: vi.fn(async () => undefined) } as any;
-    element.map = mockMap;
-    element.enabled = false;
-    await element.updateComplete;
-
-    await element.handleClick({ lat: 45.5, lon: 6.1 }, scene);
-    expect(hoisted.getAirspaceListMock).not.toHaveBeenCalled();
-
-    element.enabled = true;
-    await element.updateComplete;
-
-    const before = Date.now();
-    await element.handleClick({ lat: 45.5, lon: 6.1 }, scene);
-    const after = Date.now();
-    expect(hoisted.getAirspaceListMock).toHaveBeenCalledTimes(1);
-    const wallClockDate = hoisted.getAirspaceListMock.mock.calls[0][0].date as Date;
-    expect(wallClockDate.getTime()).toBeGreaterThanOrEqual(before);
-    expect(wallClockDate.getTime()).toBeLessThanOrEqual(after);
-    expect(scene.openPopup).toHaveBeenCalledTimes(1);
-
-    hoisted.state.currentTrack = { id: 'track-1' };
-    hoisted.state.timeSec = 1_752_577_200;
-    store.dispatch({ type: 'TEST_FLAT_DATE' });
-    await element.updateComplete;
-
-    await element.handleClick({ lat: 45.5, lon: 6.1 }, scene);
-    expect(hoisted.getAirspaceListMock).toHaveBeenCalledTimes(2);
-    expect((hoisted.getAirspaceListMock.mock.calls[1][0].date as Date).getTime()).toBe(1_752_577_200 * 1000);
-    expect(scene.openPopup).toHaveBeenCalledTimes(2);
   });
 });

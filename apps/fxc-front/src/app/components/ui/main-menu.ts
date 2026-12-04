@@ -1,16 +1,17 @@
 import './about-modal';
+import './airspace-modal';
 import './live-modal';
 import './pref-modal';
 import './track-modal';
 import './supporter-modal';
 
-import { Class, getClassName, getTypeName, LiveTrackDurationSec, Type } from '@flyxc/common';
+import type { AirspacePreset } from '@flyxc/common';
+import { LiveTrackDurationSec } from '@flyxc/common';
 import type { SearchbarCustomEvent, ToggleCustomEvent } from '@ionic/core/components';
 import { modalController, toastController } from '@ionic/core/components';
 import type { TemplateResult } from 'lit';
 import { html, LitElement } from 'lit';
 import { customElement, query, state } from 'lit/decorators.js';
-import { map } from 'lit/directives/map.js';
 import { when } from 'lit/directives/when.js';
 import type { UnsubscribeHandle } from 'micro-typed-events';
 import { connect } from 'pwa-helpers';
@@ -234,9 +235,7 @@ export class AirspaceItems extends connect(store)(LitElement) {
   @state()
   private show = false;
   @state()
-  private showClasses: Class[] = [];
-  @state()
-  private showTypes: Type[] = [];
+  private activePreset: AirspacePreset = 'free-flight';
   @state()
   private opacity = 70;
   @state()
@@ -251,8 +250,7 @@ export class AirspaceItems extends connect(store)(LitElement) {
     this.maxAltitude = airspaces.selectMaxAltitude(state);
     this.altitudeStops = airspaces.selectAirspaceAltitudeStops(state);
     this.show = airspaces.selectShowAirspaces(state);
-    this.showClasses = airspaces.selectShowClasses(state);
-    this.showTypes = airspaces.selectShowTypes(state);
+    this.activePreset = airspaces.selectActivePreset(state);
     this.opacity = airspaces.selectOpacity(state);
     this.view3d = app.selectView3d(state);
     this.use3d = airspaces.selectUse3d(state);
@@ -290,49 +288,29 @@ export class AirspaceItems extends connect(store)(LitElement) {
                   <ion-toggle .checked=${this.use3d} @ionChange=${this.handleUse3d}>3D airspaces</ion-toggle>
                 </ion-item>`,
             )}
-            <ion-item button lines="none" .detail="${false}">
+            <ion-item lines="none">
               <ion-select
-                label-placement="floating"
-                label="Classes"
-                .value=${this.showClasses}
-                .multiple=${true}
-                @ionChange=${this.onClassesChange}
-                class="ion-text-wrap small-text"
+                aria-label="Airspace preset"
+                interface="popover"
+                .value=${this.activePreset}
+                @ionChange=${this.onPresetChange}
               >
-                ${map(
-                  [Class.A, Class.B, Class.C, Class.D, Class.E, Class.F, Class.G],
-                  (icaoClass) =>
-                    html`<ion-select-option .value=${icaoClass}>${getClassName(icaoClass)}</ion-select-option>`,
+                <ion-select-option value="free-flight">Free flight</ion-select-option>
+                <ion-select-option value="full-vfr">Full VFR</ion-select-option>
+                ${when(
+                  this.activePreset === 'custom',
+                  () => html`<ion-select-option value="custom" disabled>Custom</ion-select-option>`,
                 )}
               </ion-select>
-            </ion-item>
-            <ion-item button lines="none" .detail="${false}">
-              <ion-select
-                label-placement="floating"
-                label="Types"
-                .value=${this.showTypes}
-                .multiple=${true}
-                @ionChange=${this.onTypesChange}
-                class="ion-text-wrap small-text"
+              <ion-button
+                slot="end"
+                fill="clear"
+                aria-label="Customize airspaces"
+                style="--padding-start: 4px; --padding-end: 0; margin: 0;"
+                @click=${this.openAirspaceModal}
               >
-                ${map(
-                  [
-                    Type.Prohibited,
-                    Type.Restricted,
-                    Type.Danger,
-                    Type.CTR,
-                    Type.TMA,
-                    Type.RMZ,
-                    Type.TMZ,
-                    Type.GlidingSector,
-                    Type.Other,
-                  ],
-                  (type) =>
-                    html`<ion-select-option .value=${type}
-                      >${type == Type.Other ? 'Other' : getTypeName(type)}</ion-select-option
-                    >`,
-                )}
-              </ion-select>
+                <i class="las la-cog" style="font-size: 1.5rem"></i>
+              </ion-button>
             </ion-item>
             <ion-item lines="none">
               <ion-select
@@ -371,12 +349,18 @@ export class AirspaceItems extends connect(store)(LitElement) {
     store.dispatch(airspaces.setUse3d(e.detail.checked));
   }
 
-  private onClassesChange(e: ToggleCustomEvent) {
-    store.dispatch(airspaces.showClasses(e.detail.value));
+  private onPresetChange(e: CustomEvent) {
+    const value = e.detail.value as AirspacePreset;
+    if (value === 'free-flight' || value === 'full-vfr') {
+      store.dispatch(airspaces.applyPreset(value));
+    }
   }
 
-  private onTypesChange(e: ToggleCustomEvent) {
-    store.dispatch(airspaces.showTypes(e.detail.value));
+  private async openAirspaceModal(): Promise<void> {
+    const modal = await modalController.create({
+      component: 'airspace-modal',
+    });
+    await modal.present();
   }
 
   // Updates the altitude select with the max altitude across tracks.

@@ -288,8 +288,12 @@ describe('Airspace overrides', () => {
       expect(applyOverrides(tma, new TZDate('2025-04-09', 'Europe/Paris'))).not.toEqual(tma);
       expect(applyOverrides(tma, new TZDate('2025-04-10', 'Europe/Paris'))).not.toEqual(tma);
       // Monday switches from Class D to Class E at 11:00 UTC
-      expect(applyOverrides(tma, new Date('2025-04-07T10:59:00Z')).icaoClass).toEqual(Class.D);
-      expect(applyOverrides(tma, new Date('2025-04-07T11:00:00Z')).icaoClass).toEqual(Class.E);
+      const before11 = applyOverrides(tma, new Date('2025-04-07T10:59:00Z'));
+      expect(before11.icaoClass).toEqual(Class.D);
+      expect(before11.openClassE).toBe(false);
+      const at11 = applyOverrides(tma, new Date('2025-04-07T11:00:00Z'));
+      expect(at11.icaoClass).toEqual(Class.E);
+      expect(at11.openClassE).toBe(true);
     }
   });
 
@@ -340,6 +344,7 @@ describe('Airspace overrides', () => {
     expect(julyMap.get(10)).toEqual({
       icaoClass: Class.E,
       type: Type.TMA,
+      openClassE: true,
     });
     expect(julyMap.get(13)).toMatchObject({
       icaoClass: Class.SUA,
@@ -370,6 +375,7 @@ describe('Airspace overrides', () => {
     expect(winterMap.get(10)).toEqual({
       icaoClass: Class.D,
       type: Type.TMA,
+      openClassE: false,
     });
     expect(winterMap.get(13)).toMatchObject({
       icaoClass: Class.D,

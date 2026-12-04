@@ -1,13 +1,13 @@
 import {
   AIRSPACE_3D_TILE_ZOOM,
   type AirspaceColorCategory,
+  type AirspaceFilter,
   type AirspaceServer,
   type AirspaceString,
   type AirspaceTyped,
   applyOverrides,
   type Bounds2D,
   boundsOverlap,
-  type Class,
   fetchPmtilesTile,
   getAirspace3dPmtilesUrl,
   getAirspaceColorCategory,
@@ -17,7 +17,6 @@ import {
   RESERVED_AIRSPACE_ID_MAX,
   setBoundedCache,
   toTypedAirspace,
-  type Type,
 } from '@flyxc/common';
 import { type Feature, FeatureType, VectorTile } from 'mapbox-vector-tile';
 
@@ -53,8 +52,7 @@ export interface AirspaceWorkerRequest {
   tiles: TileCoord[];
   bounds: Bounds2D;
   maxAltitude: number;
-  showClasses: Class[];
-  showTypes: Type[];
+  filter: AirspaceFilter;
   dateMs: number;
   tileServer: AirspaceServer;
   /**
@@ -153,7 +151,7 @@ export class Airspace3dProcessor {
     }
     this.lastRequestId = requestId;
 
-    const { tiles, bounds, maxAltitude, showClasses, showTypes, dateMs, tileServer } = request;
+    const { tiles, bounds, maxAltitude, filter, dateMs, tileServer } = request;
     const date = new Date(dateMs);
 
     // Check remote PMTiles metadata/ETag and invalidate caches on version change.
@@ -208,7 +206,7 @@ export class Airspace3dProcessor {
         airspace.id ??= feat.id;
         if (
           airspace.floorM > maxAltitude ||
-          !isAirspaceVisible(airspace.icaoClass, showClasses, airspace.type, showTypes) ||
+          !isAirspaceVisible(airspace, filter) ||
           (!airspace.floorRefGnd && !airspace.topRefGnd && airspace.topM <= airspace.floorM) ||
           !boundsOverlap(feat.extent, bounds)
         ) {

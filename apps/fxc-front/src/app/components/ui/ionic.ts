@@ -13,6 +13,7 @@ import { defineCustomElement as defineCard } from '@ionic/core/components/ion-ca
 import { defineCustomElement as defineCardHeader } from '@ionic/core/components/ion-card-header.js';
 import { defineCustomElement as defineCardTitle } from '@ionic/core/components/ion-card-title.js';
 import { defineCustomElement as defineCheckbox } from '@ionic/core/components/ion-checkbox.js';
+import { defineCustomElement as defineChip } from '@ionic/core/components/ion-chip.js';
 import { defineCustomElement as defineCol } from '@ionic/core/components/ion-col.js';
 import { defineCustomElement as defineContent } from '@ionic/core/components/ion-content.js';
 import { defineCustomElement as defineFabButton } from '@ionic/core/components/ion-fab-button.js';
@@ -67,6 +68,7 @@ const customElements = [
   defineCardHeader,
   defineCardTitle,
   defineCheckbox,
+  defineChip,
   defineCol,
   defineContent,
   defineFabButton,

@@ -354,7 +354,7 @@ export async function fetchAirspaces(track: protos.Track, altitude: protos.Groun
   return proto;
 }
 
-// Flags encode the color category and whether floor/top altitude ref is gnd.
+// Flags encode the color category, whether floor/top altitude ref is gnd, and openClassE.
 function getAirspaceFlags(airspace: AirspaceTyped): number {
   let flags = 0;
   switch (getAirspaceColorCategory(airspace)) {
@@ -378,6 +378,10 @@ function getAirspaceFlags(airspace: AirspaceTyped): number {
 
   if (airspace.topRefGnd) {
     flags |= Flags.TopRefGnd;
+  }
+
+  if (airspace.openClassE) {
+    flags |= Flags.OpenClassE;
   }
 
   return flags;

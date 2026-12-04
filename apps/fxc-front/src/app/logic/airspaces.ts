@@ -1,10 +1,11 @@
-import type { AirspaceString, AirspaceTyped, Class, LatLon, Point, Type } from '@flyxc/common';
+import type { AirspaceFilter, AirspaceString, AirspaceTyped, LatLon, Point } from '@flyxc/common';
 import {
   AIRSPACE_TILE_SIZE,
   AirspaceColorCategory,
   applyOverrides,
   ASP_CATEGORY_COLOR,
   fetchPmtilesTile,
+  FREE_FLIGHT_FILTER,
   getAirspaceCategory,
   getAirspaceColorCategory,
   getAirspacePmtilesUrl,
@@ -76,10 +77,8 @@ export interface AirspaceListQuery {
   gndAltitude?: number;
 
   // --- Visibility ---
-  /** ICAO classes to show. */
-  visibleClasses: Class[];
-  /** Airspace types to show. */
-  visibleTypes: Type[];
+  /** Airspace class, type, and open-Class-E filter. */
+  filter: AirspaceFilter;
   /** Date used to apply the airspace overrides (e.g. temporary activation). */
   date: Date;
 }
@@ -95,8 +94,7 @@ export async function getAirspaceList({
   altitudeMargin = 0,
   marginPx = 0,
   gndAltitude = 0,
-  visibleClasses,
-  visibleTypes,
+  filter,
   date,
 }: AirspaceListQuery): Promise<AirspaceTyped[]> {
   const tileZoom = Math.min(zoom, MAX_AIRSPACE_TILE_ZOOM);
@@ -134,7 +132,7 @@ export async function getAirspaceList({
         continue;
       }
     }
-    if (!isAirspaceVisible(airspace.icaoClass, visibleClasses, airspace.type, visibleTypes)) {
+    if (!isAirspaceVisible(airspace, filter)) {
       continue;
     }
     if (!isInFeature(px, f, marginPx)) {
@@ -183,8 +181,7 @@ export class AspMapType {
   minZoom = 2;
   maxZoom = 17;
   tileSize: google.maps.Size;
-  classes: Class[] = [];
-  types: Type[] = [];
+  filter: AirspaceFilter = FREE_FLIGHT_FILTER;
   date = new Date();
   private tiles = new Set<HTMLCanvasElement>();
 
@@ -248,17 +245,7 @@ export class AspMapType {
           return;
         }
         const vectorTile = new VectorTile(new Uint8Array(buffer));
-        renderTiles(
-          fetchKey,
-          this.fetchInfoMap,
-          vectorTile,
-          this.altitude,
-          this.classes,
-          this.types,
-          zoom,
-          tileZoom,
-          this.date,
-        );
+        renderTiles(fetchKey, this.fetchInfoMap, vectorTile, this.altitude, this.filter, zoom, tileZoom, this.date);
       })
       .catch((e) => {
         if (this.fetchInfoMap.get(fetchKey)?.abort === abort) {
@@ -319,10 +306,9 @@ export class AspMapType {
     }
   }
 
-  configure(options: { altitude: number; opacity: number; classes: Class[]; types: Type[]; date: Date }): void {
+  configure(options: { altitude: number; opacity: number; filter: AirspaceFilter; date: Date }): void {
     this.altitude = options.altitude;
-    this.classes = options.classes;
-    this.types = options.types;
+    this.filter = options.filter;
     this.date = options.date;
     this.setOpacity(options.opacity);
   }
@@ -350,8 +336,7 @@ export function renderTiles(
   fetchInfoMap: Map<string, FetchInfo>,
   vectorTile: VectorTile,
   altitude: number,
-  showClasses: Class[],
-  showTypes: Type[],
+  filter: AirspaceFilter,
   mapZoom: number,
   tileZoom: number,
   date: Date,
@@ -396,7 +381,7 @@ export function renderTiles(
       continue;
     }
     const airspace = applyOverrides(toTypedAirspace(f.properties, f.id), date);
-    if (airspace.floorM >= altitude || !isAirspaceVisible(airspace.icaoClass, showClasses, airspace.type, showTypes)) {
+    if (airspace.floorM > altitude || !isAirspaceVisible(airspace, filter)) {
       continue;
     }
     const scale = (renderSize / f.extent) * renderZoom;
