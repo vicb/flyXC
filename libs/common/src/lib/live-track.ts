@@ -410,7 +410,7 @@ export function IsSimplifiableFix(track: LiveTrack, index: number, start = 0, en
  * This function is invoked in the hot path across thousands of pilot tracks every minute (e.g. 4 times per
  * pilot per tick in the fetcher). It is optimized to:
  * 1. Avoid object allocations in boundary lookups (factored findLastIndexLessOrEqual instead of findIndexes()).
- * 2. Avoid array allocations and mutations when no points are removed (guarded .splice()).
+ * 2. Avoid array allocations and mutations when no points are removed (in-place .length truncation).
  * 3. Prevent V8 object de-optimization by checking if extra is populated before accessing/deleting keys.
  *
  * @param track - The live track to simplify in place.
@@ -494,16 +494,14 @@ export function simplifyLiveTrack(
     previousTimeSec = timeSec;
   }
 
-  // Only mutate/truncate arrays if points were actually removed.
-  // In JavaScript, arr.splice(len) creates and returns a new empty array []. Avoiding splice when dstIndex === len
-  // prevents tens of thousands of useless array allocations and GC passes per minute.
+  // Truncate arrays in place via `.length` when points were removed, avoiding `.splice()` allocations.
   if (dstIndex < len) {
-    track.lat.splice(dstIndex);
-    track.lon.splice(dstIndex);
-    track.alt.splice(dstIndex);
-    track.gndAlt.splice(dstIndex);
-    timeSecs.splice(dstIndex);
-    track.flags.splice(dstIndex);
+    track.lat.length = dstIndex;
+    track.lon.length = dstIndex;
+    track.alt.length = dstIndex;
+    track.gndAlt.length = dstIndex;
+    timeSecs.length = dstIndex;
+    track.flags.length = dstIndex;
   }
 }
 
