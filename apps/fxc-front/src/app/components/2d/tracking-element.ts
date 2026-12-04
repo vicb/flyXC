@@ -153,7 +153,7 @@ export class TrackingElement extends connect(store)(LitElement) {
   private info?: google.maps.InfoWindow;
 
   private features: google.maps.Data.Feature[] = [];
-  private clearCurrentPilotListener?: google.maps.MapsEventListener;
+  private listeners: google.maps.MapsEventListener[] = [];
   // A deprecated Marker is required here because the Data layer uses legacy markers
   // and z-indices between AdvancedMarkerElement and the Data layer do not interoperate.
   private positionMarker?: google.maps.Marker;
@@ -173,20 +173,26 @@ export class TrackingElement extends connect(store)(LitElement) {
     ORIGIN_MSG = new google.maps.Point(0, 35);
     this.setMapStyle(this.map);
     this.setupInfoWindow(this.map);
-    this.clearCurrentPilotListener = this.map.addListener('click', () => {
-      store.dispatch(liveTrack.setCurrentLiveId(undefined));
-      this.info?.close();
-    });
+    this.listeners.push(
+      this.map.addListener('click', () => {
+        store.dispatch(liveTrack.setCurrentLiveId(undefined));
+        this.info?.close();
+      }),
+    );
     this.updateMovingDot(true);
+    this.requestUpdate('geojson', undefined);
   }
 
   /**
-   * Cleans up map event listeners and removes the position marker.
+   * Cleans up map event listeners, features, info window, and position marker.
    */
   disconnectedCallback(): void {
     super.disconnectedCallback();
-    this.clearCurrentPilotListener?.remove();
-    this.clearCurrentPilotListener = undefined;
+    this.listeners.forEach((l) => l.remove());
+    this.listeners.length = 0;
+    this.features.forEach((f) => this.map?.data.remove(f));
+    this.features.length = 0;
+    this.info?.close();
     this.positionMarker?.setMap(null);
     this.positionMarker = undefined;
   }
@@ -198,6 +204,9 @@ export class TrackingElement extends connect(store)(LitElement) {
    * @returns True if Lit should render an update.
    */
   shouldUpdate(changedProps: PropertyValues): boolean {
+    if (!this.isConnected) {
+      return false;
+    }
     if (changedProps.has('geojson')) {
       const features = this.features;
       this.features = this.map.data.addGeoJson(this.geojson) || [];
@@ -310,40 +319,41 @@ export class TrackingElement extends connect(store)(LitElement) {
   private setupInfoWindow(map: google.maps.Map): void {
     this.info = new google.maps.InfoWindow({ headerDisabled: false });
     this.info.close();
-    this.info.addListener('closeclick', () => {
-      this.setMapStyle(this.map);
-    });
-
-    map.data.addListener('click', (event: any) => {
-      const feature: google.maps.Data.Feature | undefined = event.feature;
-      if (!feature) {
-        return;
-      }
-      const type = feature.getGeometry()?.getType();
-      if (type === 'LineString') {
-        const pilotId = getLineProp(feature, 'id');
-        this.info?.close();
-        store.dispatch(liveTrack.setCurrentLiveId(pilotId));
+    this.listeners.push(
+      this.info.addListener('closeclick', () => {
         this.setMapStyle(this.map);
-      } else if (type === 'Point' && this.units) {
-        const pilotId = getPointProp(feature, 'pilotId');
-        const index = getPointProp(feature, 'index');
-        const popup = popupContent(pilotId, index, this.units);
-
-        if (!popup) {
+      }),
+      map.data.addListener('click', (event: any) => {
+        const feature: google.maps.Data.Feature | undefined = event.feature;
+        if (!feature) {
           return;
         }
-
-        if (this.info) {
-          this.info.setContent(popup.content);
-          this.info.setHeaderContent(popup.title);
-          this.info.setPosition(event.latLng);
-          this.info.open(map);
+        const type = feature.getGeometry()?.getType();
+        if (type === 'LineString') {
+          const pilotId = getLineProp(feature, 'id');
+          this.info?.close();
           store.dispatch(liveTrack.setCurrentLiveId(pilotId));
           this.setMapStyle(this.map);
+        } else if (type === 'Point' && this.units) {
+          const pilotId = getPointProp(feature, 'pilotId');
+          const index = getPointProp(feature, 'index');
+          const popup = popupContent(pilotId, index, this.units);
+
+          if (!popup) {
+            return;
+          }
+
+          if (this.info) {
+            this.info.setContent(popup.content);
+            this.info.setHeaderContent(popup.title);
+            this.info.setPosition(event.latLng);
+            this.info.open(map);
+            store.dispatch(liveTrack.setCurrentLiveId(pilotId));
+            this.setMapStyle(this.map);
+          }
         }
-      }
-    });
+      }),
+    );
   }
 
   /**
