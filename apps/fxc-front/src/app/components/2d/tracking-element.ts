@@ -333,7 +333,6 @@ export class TrackingElement extends connect(store)(LitElement) {
           const pilotId = getLineProp(feature, 'id');
           this.info?.close();
           store.dispatch(liveTrack.setCurrentLiveId(pilotId));
-          this.setMapStyle(this.map);
         } else if (type === 'Point' && this.units) {
           const pilotId = getPointProp(feature, 'pilotId');
           const index = getPointProp(feature, 'index');
@@ -349,7 +348,6 @@ export class TrackingElement extends connect(store)(LitElement) {
             this.info.setPosition(event.latLng);
             this.info.open(map);
             store.dispatch(liveTrack.setCurrentLiveId(pilotId));
-            this.setMapStyle(this.map);
           }
         }
       }),
