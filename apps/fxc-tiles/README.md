@@ -13,7 +13,7 @@ Install [tippecanoe](https://github.com/felt/tippecanoe) - note that the mapbox 
   - Sets both top-level `feature.id` and property `id` so tippecanoe preserves native protobuf feature IDs.
   - Simplifies dense airspace boundaries using Ramer-Douglas-Peucker equirectangular simplification (default: 15m tolerance, configurable via `-t, --tolerance`), removing ~90% of redundant curve vertices while preserving visual and spatial fidelity.
 - Create the PMTiles archives with `node dist/airspaces/create-tiles.js`
-  - Generates 2D PMTiles (zooms 0 to 10) in `assets/tiles/airspaces.pmtiles`.
+  - Generates 2D PMTiles (zooms 0 to 10) in `assets/tiles/airspaces.pmtiles`, sorted in `AIRSPACE_DRAW_ORDER` (`Other → Restricted → Danger → Prohibited`) with `tippecanoe -pi`.
   - Generates 3D unclipped PMTiles (`-z 6 -Z 6 -pc`) in `assets/tiles/airspaces-3d.pmtiles`.
   - Embeds `{ "date": "YYYY-MM-DD", "timestamp": 1234567890 }` into both archives' PMTiles metadata (`--description`).
 

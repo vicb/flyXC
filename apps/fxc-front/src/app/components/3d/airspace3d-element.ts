@@ -10,6 +10,7 @@ import type LayerView from '@arcgis/core/views/layers/LayerView';
 import type SceneView from '@arcgis/core/views/SceneView';
 import type { ArcgisScene } from '@arcgis/map-components/components/arcgis-scene';
 import {
+  AIRSPACE_DRAW_ORDER,
   AirspaceColorCategory,
   type AirspaceFilter,
   type AirspaceTyped,
@@ -81,13 +82,6 @@ const PAN_REFRESH_THROTTLE_MS = 350;
 // Debounce terrain DEM updates before re-extruding ground-referenced airspaces.
 const SAMPLER_REFRESH_DEBOUNCE_MS = 450;
 
-const ALL_CATEGORIES = [
-  AirspaceColorCategory.Prohibited,
-  AirspaceColorCategory.Restricted,
-  AirspaceColorCategory.Danger,
-  AirspaceColorCategory.Other,
-];
-
 const FILTER_PROPS = ['map', 'view', 'enabled', 'showAirspace', 'maxAltitude', 'filter', 'effectiveHour'];
 
 /**
@@ -135,7 +129,9 @@ export class Airspace3dElement extends connect(store)(LitElement) {
   private highlightGraphic?: Graphic;
   private highlightedAirspaceId?: number;
   private highlightedMeshData?: AirspaceMeshData;
-  private categoryBuckets = new Map(ALL_CATEGORIES.map((c) => [c, { parts: [] as AirspaceMeshData[], sigHash: 0 }]));
+  private categoryBuckets = new Map(
+    AIRSPACE_DRAW_ORDER.map((c) => [c, { parts: [] as AirspaceMeshData[], sigHash: 0 }]),
+  );
   private meshCache = new AirspaceMeshCache();
   private currentAirspaces: CachedAirspaceItem[] = [];
   private lastQueryKey?: string;
@@ -741,7 +737,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     }
 
     this.populateCategoryBuckets();
-    this.syncCategoryGraphics(layer, onlyGroundRef ? dirtyCategories : ALL_CATEGORIES);
+    this.syncCategoryGraphics(layer, onlyGroundRef ? dirtyCategories : AIRSPACE_DRAW_ORDER);
   }
 
   private getCullWindow(extent?: Bounds2D | null): { cullKey: number; cullBounds: Bounds2D } | undefined {

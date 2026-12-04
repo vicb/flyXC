@@ -1,5 +1,6 @@
 import type { AirspaceFilter, AirspaceString, AirspaceTyped, LatLon, Point } from '@flyxc/common';
 import {
+  AIRSPACE_DRAW_ORDER,
   AIRSPACE_TILE_SIZE,
   AirspaceColorCategory,
   applyOverrides,
@@ -20,8 +21,10 @@ import { classifyRingsFlat, FeatureType, VectorTile } from 'mapbox-vector-tile';
 import { DistanceUnit, formatUnit } from './units';
 
 const KEY_X_MULTIPLIER = 2 ** 25;
-const BASE_FILL_OPACITY = 60;
-const BASE_STROKE_OPACITY = 68;
+/** Per-polygon fill alpha (%) baked into 2D canvas tiles and flat 3D vector style so overlapping zones blend. */
+export const BASE_FILL_OPACITY = 60;
+/** Per-polygon stroke/outline alpha (%) matching 2D strokes and flat 3D outlines. */
+export const BASE_STROKE_OPACITY = 68;
 
 function makeStyles(opacityPercent: number): Record<AirspaceColorCategory, string> {
   const alphaHex = Math.round((opacityPercent * 255) / 100)
@@ -38,8 +41,9 @@ function makeStyles(opacityPercent: number): Record<AirspaceColorCategory, strin
 const FILL_STYLES = makeStyles(BASE_FILL_OPACITY);
 const STROKE_STYLES = makeStyles(BASE_STROKE_OPACITY);
 
-function getCanvasOpacity(opacityPercent: number): string {
-  return String(Math.min(1, Math.max(0, opacityPercent / BASE_FILL_OPACITY)));
+/** Maps the user's opacity slider (0–100%) to layer opacity relative to {@link BASE_FILL_OPACITY}. */
+export function getAirspaceLayerOpacity(opacityPercent: number): number {
+  return Math.min(1, Math.max(0, opacityPercent / BASE_FILL_OPACITY));
 }
 
 // Information about a tile fetch.
@@ -142,6 +146,13 @@ export async function getAirspaceList({
     }
     airspaces.push(airspace);
   }
+
+  // Return highest-severity airspaces first so MAX_AIRSPACE_LIST_ITEMS truncation keeps Prohibited/Danger zones.
+  airspaces.sort(
+    (a, b) =>
+      AIRSPACE_DRAW_ORDER.indexOf(getAirspaceColorCategory(b)) -
+      AIRSPACE_DRAW_ORDER.indexOf(getAirspaceColorCategory(a)),
+  );
 
   return airspaces;
 }
@@ -270,7 +281,7 @@ export class AspMapType {
     canvas.width = canvas.height = 0;
     canvas.dataset.fetchKey = fetchKey;
     canvas.dataset.renderKey = String(renderKey);
-    canvas.style.opacity = getCanvasOpacity(this.opacity);
+    canvas.style.opacity = String(getAirspaceLayerOpacity(this.opacity));
     this.tiles.add(canvas);
 
     const fetchInfo = this.fetchInfoMap.get(fetchKey);
@@ -356,7 +367,7 @@ export class AspMapType {
 
   setOpacity(opacity: number): void {
     this.opacity = opacity;
-    const cssOpacity = getCanvasOpacity(opacity);
+    const cssOpacity = String(getAirspaceLayerOpacity(opacity));
     for (const tile of this.tiles) {
       tile.style.opacity = cssOpacity;
     }

@@ -29,7 +29,13 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { connect } from 'pwa-helpers';
 
 import { destroyLayer, openAirspacePopup } from '../../logic/airspace3d-graphics';
-import { getAirspaceList, getAirspaceListHtml } from '../../logic/airspaces';
+import {
+  BASE_FILL_OPACITY,
+  BASE_STROKE_OPACITY,
+  getAirspaceLayerOpacity,
+  getAirspaceList,
+  getAirspaceListHtml,
+} from '../../logic/airspaces';
 import { DistanceUnit } from '../../logic/units';
 import * as airspaces from '../../redux/airspace-slice';
 import * as app from '../../redux/app-slice';
@@ -90,7 +96,7 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
     if (stylePropsChanged || !this.layer) {
       this.setupLayer();
     } else if (changedProps.has('opacity')) {
-      this.layer.opacity = this.opacity / 100;
+      this.layer.opacity = getAirspaceLayerOpacity(this.opacity);
     }
     return false;
   }
@@ -131,12 +137,14 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
       return;
     }
 
+    // Use per-feature BASE_FILL_OPACITY + composited layer opacity (matching 2D) so overlapping
+    // airspaces blend instead of later polygons occluding earlier ones.
     this.layer = new VectorTileLayer({
-      opacity: this.opacity / 100,
+      opacity: getAirspaceLayerOpacity(this.opacity),
       style: buildAirspaceVectorTileStyle({
         maxAltitude: this.maxAltitude,
         filter: this.filter,
-        opacity: 100,
+        opacity: BASE_FILL_OPACITY,
         date: this.hasTrack ? new Date(this.effectiveHour * 3_600_000) : new Date(),
       }),
     });
@@ -234,7 +242,7 @@ export function buildAirspaceVectorTileStyle({
             ],
           ],
           'fill-opacity': opacity / 100,
-          'fill-outline-color': '#aaaaaa',
+          'fill-outline-color': `rgba(170, 170, 170, ${BASE_STROKE_OPACITY / 100})`,
         },
         filter: ['all', visibilityFilter, ['<=', floorMExpr, maxAltitude]],
       },
