@@ -299,6 +299,44 @@ export function getTrackerFlags(value: {
   return flags;
 }
 
+function ensureGndAlt(track: LiveTrack): void {
+  if (track.gndAlt?.length !== track.lat.length) {
+    track.gndAlt = Array(track.lat.length).fill(NO_GROUND_ALTITUDE);
+  }
+}
+
+/**
+ * Returns a copy of `track` sliced from `startIndex` onward, reindexing `extra` entries.
+ */
+export function sliceLiveTrack(track: LiveTrack, startIndex: number): LiveTrack {
+  if (startIndex <= 0) {
+    return track;
+  }
+  const extra: { [key: number]: LiveExtra } = {};
+  if (track.extra) {
+    for (const index in track.extra) {
+      const srcIndex = Number(index);
+      if (srcIndex >= startIndex) {
+        const item = track.extra[srcIndex];
+        if (item) {
+          extra[srcIndex - startIndex] = { ...item };
+        }
+      }
+    }
+  }
+  const len = track.timeSec.length;
+  return {
+    ...track,
+    timeSec: track.timeSec.slice(startIndex),
+    lat: track.lat.slice(startIndex),
+    lon: track.lon.slice(startIndex),
+    alt: track.alt.slice(startIndex),
+    gndAlt: track.gndAlt?.length === len ? track.gndAlt.slice(startIndex) : track.gndAlt,
+    flags: track.flags?.length === len ? track.flags.slice(startIndex) : track.flags,
+    extra,
+  };
+}
+
 /**
  * Deletes all fixes strictly before timeSec from the live track.
  *
@@ -312,9 +350,7 @@ export function removeBeforeFromLiveTrack(track: LiveTrack, timeSec: number): Li
     return track;
   }
 
-  if (track.gndAlt?.length !== track.lat.length) {
-    track.gndAlt = Array(track.lat.length).fill(NO_GROUND_ALTITUDE);
-  }
+  ensureGndAlt(track);
 
   // Fast boundary checks in O(1):
   // 1. If timeSec is before or at the first fix, no fixes are strictly before timeSec.
@@ -334,27 +370,7 @@ export function removeBeforeFromLiveTrack(track: LiveTrack, timeSec: number): Li
 
   // Find the first index whose time is >= timeSec.
   const numToDelete = findFirstIndex(track.timeSec, timeSec, Comparison.GREATER_EQUAL);
-
-  const extra: { [key: string]: LiveExtra } = {};
-  for (const index in track.extra) {
-    const srcIndex = Number(index);
-    if (srcIndex >= numToDelete) {
-      const dstIndex = srcIndex - numToDelete;
-      extra[dstIndex] = { ...track.extra[srcIndex] };
-    }
-  }
-
-  const result: LiveTrack = {
-    ...track,
-    timeSec: track.timeSec.slice(numToDelete),
-    lat: track.lat.slice(numToDelete),
-    lon: track.lon.slice(numToDelete),
-    alt: track.alt.slice(numToDelete),
-    gndAlt: track.gndAlt.slice(numToDelete),
-    flags: track.flags.slice(numToDelete),
-    extra,
-  };
-  return result;
+  return sliceLiveTrack(track, numToDelete);
 }
 
 /**
@@ -423,9 +439,7 @@ export function simplifyLiveTrack(
 ): void {
   const len = track.timeSec.length;
 
-  if (track.gndAlt?.length !== track.lat.length) {
-    track.gndAlt = Array(track.lat.length).fill(NO_GROUND_ALTITUDE);
-  }
+  ensureGndAlt(track);
 
   // Fast path: tracks with 0 or 1 fix can never be simplified (boundary fixes are always preserved).
   if (len <= 1) {
@@ -537,12 +551,8 @@ function copyFix(fromTrack: LiveTrack, fromIndex: number, toTrack: LiveTrack, to
  * @returns A new LiveTrack containing all merged fixes sorted chronologically.
  */
 export function mergeLiveTracks(track1: LiveTrack, track2: LiveTrack): LiveTrack {
-  if (track1.gndAlt?.length !== track1.lat.length) {
-    track1.gndAlt = Array(track1.lat.length).fill(NO_GROUND_ALTITUDE);
-  }
-  if (track2.gndAlt?.length !== track2.lat.length) {
-    track2.gndAlt = Array(track2.lat.length).fill(NO_GROUND_ALTITUDE);
-  }
+  ensureGndAlt(track1);
+  ensureGndAlt(track2);
 
   const toTrack = LiveTrack.create({
     name: track1.name ?? track2.name,
@@ -643,9 +653,7 @@ export function differentialEncodeLiveTrack(
   id: number | string,
   name?: string,
 ): LiveDifferentialTrack {
-  if (track.gndAlt?.length !== track.lat.length) {
-    track.gndAlt = Array(track.lat.length).fill(NO_GROUND_ALTITUDE);
-  }
+  ensureGndAlt(track);
   const lon = diffEncodeArray32bit(track.lon, 1e5);
   const lat = diffEncodeArray32bit(track.lat, 1e5);
   const timeSec = diffEncodeArray32bit(track.timeSec, 1, false);

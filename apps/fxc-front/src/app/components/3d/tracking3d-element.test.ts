@@ -43,8 +43,6 @@ function makeGeojson(gpsAlts = [300, 350, 400]) {
         },
         properties: {
           id: 'pilot-1',
-          firstIndex: 10,
-          lastIndex: 12,
           last: true,
           lastTimeSec: Math.floor(Date.now() / 1000),
           isEmergency: false,
@@ -65,7 +63,6 @@ function makeGeojson(gpsAlts = [300, 350, 400]) {
           name: 'Pilot 1',
           alt: gpsAlts[1],
           gndAlt: 0,
-          msg: 'All good',
           isUfo: false,
         },
       },
