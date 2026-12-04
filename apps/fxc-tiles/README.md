@@ -8,7 +8,7 @@ Install [tippecanoe](https://github.com/felt/tippecanoe) - note that the mapbox 
 - `cd apps/fxc-tiles`
 - `pnpm run download-airspaces`
 - Display stats with `node dist/airspaces/stats.js` (quick check of the airspaces)
-- Create the geojson with `node dist/airspaces/create-geojson.js`
+- Create the geojson with `node dist/airspaces/create-geojson.js` (see [AIRSPACE_CLASSIFICATION.md](AIRSPACE_CLASSIFICATION.md) for filtering, `openClassE`, OpenAIP overrides, and country-audit rules)
   - Assigns sequential 1-based integer `id`s (`id: 1..N`) across all airspaces (with reserved IDs `1..100` for temporal overrides).
   - Sets both top-level `feature.id` and property `id` so tippecanoe preserves native protobuf feature IDs.
   - Simplifies dense airspace boundaries using Ramer-Douglas-Peucker equirectangular simplification (default: 15m tolerance, configurable via `-t, --tolerance`), removing ~90% of redundant curve vertices while preserving visual and spatial fidelity.

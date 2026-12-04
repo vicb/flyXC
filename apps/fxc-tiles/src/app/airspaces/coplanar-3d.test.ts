@@ -318,4 +318,54 @@ describe('mergeCoplanarAirspaces', () => {
     // Must be 1 outer ring with 0 holes (opposite winding would have produced a hole in [0.5..1, 0..1])
     expect(coords).toHaveLength(1);
   });
+
+  it('does not merge overlapping coplanar airspaces with differing openClassE flags', async () => {
+    const mandatoryE: AirspaceFeature = {
+      type: 'Feature',
+      id: 601,
+      properties: { icaoClass: 4, type: 26, floorM: 100, topM: 500, floorRefGnd: false, topRefGnd: false },
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [0, 0],
+            [1, 0],
+            [1, 1],
+            [0, 1],
+            [0, 0],
+          ],
+        ],
+      },
+    };
+    const openE: AirspaceFeature = {
+      type: 'Feature',
+      id: 602,
+      properties: {
+        icaoClass: 4,
+        type: 26,
+        floorM: 100,
+        topM: 500,
+        floorRefGnd: false,
+        topRefGnd: false,
+        openClassE: true,
+      },
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [0.5, 0],
+            [1.5, 0],
+            [1.5, 1],
+            [0.5, 1],
+            [0.5, 0],
+          ],
+        ],
+      },
+    };
+
+    const result = await mergeCoplanarAirspaces([mandatoryE, openE]);
+    expect(result).toHaveLength(2);
+    expect(result.find((f) => f.id === 601)?.properties.openClassE).toBeUndefined();
+    expect(result.find((f) => f.id === 602)?.properties.openClassE).toBe(true);
+  });
 });
