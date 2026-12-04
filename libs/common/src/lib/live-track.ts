@@ -256,18 +256,17 @@ export function getFixSpeed(track: LiveTrack, index: number): number {
  * @returns Object containing the message text and timestamp, or undefined if no messages exist.
  */
 export function getLastMessage(track: LiveTrack): { timeSec: number; text: string } | undefined {
-  const extraIndexes = Object.keys(track.extra).map((v) => Number(v));
-  extraIndexes.sort((a, b) => b - a);
-  for (const index of extraIndexes) {
+  let lastIndex = -1;
+  let lastText: string | undefined;
+  for (const key in track.extra) {
+    const index = Number(key);
     const text = track.extra[index]?.message;
-    if (text) {
-      return {
-        timeSec: track.timeSec[index],
-        text,
-      };
+    if (text && index > lastIndex) {
+      lastIndex = index;
+      lastText = text;
     }
   }
-  return undefined;
+  return lastText != null ? { timeSec: track.timeSec[lastIndex], text: lastText } : undefined;
 }
 
 /**
