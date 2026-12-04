@@ -462,6 +462,14 @@ export const ASP_CATEGORY_COLOR: Record<AirspaceColorCategory, string> = {
   [AirspaceColorCategory.Other]: ASP_COLOR_OTHER,
 };
 
+/** Bottom-to-top severity order so higher-severity zones (Prohibited) paint above lower-severity zones. */
+export const AIRSPACE_DRAW_ORDER: readonly AirspaceColorCategory[] = [
+  AirspaceColorCategory.Other,
+  AirspaceColorCategory.Restricted,
+  AirspaceColorCategory.Danger,
+  AirspaceColorCategory.Prohibited,
+];
+
 // Returns the color of the airspace with the given opacity percentage (0-100).
 export function getAirspaceColor(airspace: AirspaceTyped, opacityPercent: number): string {
   const alpha255 = Math.min(255, Math.max(0, Math.round((opacityPercent * 255) / 100)));

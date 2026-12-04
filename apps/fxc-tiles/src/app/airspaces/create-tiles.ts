@@ -17,8 +17,10 @@ import { fileURLToPath } from 'node:url';
 import {
   AIRSPACE_3D_PMTILES_FILENAME,
   AIRSPACE_3D_TILE_ZOOM,
+  AIRSPACE_DRAW_ORDER,
   AIRSPACE_PMTILES_FILENAME,
   type AirspaceFeature,
+  getAirspaceColorCategory,
   MAX_AIRSPACE_TILE_ZOOM,
 } from '@flyxc/common';
 import { program } from 'commander';
@@ -65,45 +67,56 @@ const metadataDescription = JSON.stringify({ date, timestamp });
 
 console.log(`# Generate 2D PMTiles (${AIRSPACE_PMTILES_FILENAME}) from ${inputFiles.length} file(s)`);
 execFileSync('tippecanoe', ['-v']);
-const out2dPath = join(outFolder, AIRSPACE_PMTILES_FILENAME);
-// See https://github.com/felt/tippecanoe#options
-const args = [
-  '-o',
-  out2dPath,
-  '-z',
-  String(MAX_AIRSPACE_TILE_ZOOM), // max zoom
-  '-d',
-  '13', // 8192 extent at max zoom (~3.4m precision at 45 deg)
-  '-l',
-  'asp', // layer name
-  '-S',
-  '3', // tolerance multiplier
-  '-pS', // do not simplify max zoom
-  '-ab', // simplify shared border together
-  '-pi', // preserve input order
-  '-pt', // do not combine small squares
-  '--description',
-  metadataDescription,
-  '--drop-densest-as-needed', // drop least visible feats if too big
-  '-f', // overwrite existing output
-  '--',
-  ...inputFiles,
-];
-console.log(`executing:\ntippecanoe ${args.join(' ')}`);
-execFileSync('tippecanoe', args, { stdio: 'inherit' });
-
-console.log(`# Generate 3D unclipped PMTiles (${AIRSPACE_3D_PMTILES_FILENAME}, zoom ${AIRSPACE_3D_TILE_ZOOM})`);
 const tmpWorkspace = mkdtempSync(join(dirname(outFolder), '.tmp_airspaces_'));
+const tmp2dGeojson = join(tmpWorkspace, '2d_airspaces.geojson');
 const tmp3dGeojson = join(tmpWorkspace, '3d_airspaces.geojson');
+const out2dPath = join(outFolder, AIRSPACE_PMTILES_FILENAME);
 const out3dPath = join(outFolder, AIRSPACE_3D_PMTILES_FILENAME);
 
 try {
-  console.log(`# Dissolving overlapping coplanar airspaces for 3D tiles...`);
   const allFeatures: AirspaceFeature[] = [];
   for (const file of inputFiles) {
     const content = JSON.parse(readFileSync(file, 'utf8'));
     allFeatures.push(...content.features);
   }
+
+  // Sort in bottom-to-top severity order so `-pi` preserves draw order in every 2D tile
+  // (e.g. red Prohibited/CTR/TMA paint above yellow Restricted/RMZ).
+  allFeatures.sort(
+    (a, b) =>
+      AIRSPACE_DRAW_ORDER.indexOf(getAirspaceColorCategory(a.properties)) -
+      AIRSPACE_DRAW_ORDER.indexOf(getAirspaceColorCategory(b.properties)),
+  );
+  writeFileSync(tmp2dGeojson, JSON.stringify({ type: 'FeatureCollection', features: allFeatures }));
+
+  // See https://github.com/felt/tippecanoe#options
+  const args = [
+    '-o',
+    out2dPath,
+    '-z',
+    String(MAX_AIRSPACE_TILE_ZOOM), // max zoom
+    '-d',
+    '13', // 8192 extent at max zoom (~3.4m precision at 45 deg)
+    '-l',
+    'asp', // layer name
+    '-S',
+    '3', // tolerance multiplier
+    '-pS', // do not simplify max zoom
+    '-ab', // simplify shared border together
+    '-pi', // preserve input order
+    '-pt', // do not combine small squares
+    '--description',
+    metadataDescription,
+    '--drop-densest-as-needed', // drop least visible feats if too big
+    '-f', // overwrite existing output
+    '--',
+    tmp2dGeojson,
+  ];
+  console.log(`executing:\ntippecanoe ${args.join(' ')}`);
+  execFileSync('tippecanoe', args, { stdio: 'inherit' });
+
+  console.log(`# Generate 3D unclipped PMTiles (${AIRSPACE_3D_PMTILES_FILENAME}, zoom ${AIRSPACE_3D_TILE_ZOOM})`);
+  console.log(`# Dissolving overlapping coplanar airspaces for 3D tiles...`);
   const dissolved3dFeatures = await mergeCoplanarAirspaces(allFeatures);
   console.log(`  Merged ${allFeatures.length} input features into ${dissolved3dFeatures.length} 3D features`);
   writeFileSync(tmp3dGeojson, JSON.stringify({ type: 'FeatureCollection', features: dissolved3dFeatures }));

@@ -286,6 +286,45 @@ describe('getAirspaceList', () => {
       inFeatSpy.mockRestore();
     }
   });
+
+  it('orders returned airspaces by descending severity so Prohibited appears first', async () => {
+    const makeFeat = (id: number, icaoClass: Class, type: Type) => ({
+      id,
+      type: FeatureType.POLYGON,
+      extent: 4096,
+      bbox: () => [0, 0, 100, 100],
+      properties: { name: `ASP ${id}`, icaoClass, type, floorM: 0, topM: 1000 },
+      loadFlatGeometry: () => ({ coords: [0, 0, 100, 0, 100, 100, 0, 0], ends: [8] }),
+    });
+    const features = [
+      makeFeat(101, Class.SUA, Type.Other),
+      makeFeat(102, Class.SUA, Type.Restricted),
+      makeFeat(103, Class.SUA, Type.Danger),
+      makeFeat(104, Class.D, Type.CTR),
+    ];
+
+    const fetchSpy = vi.spyOn(common, 'fetchPmtilesTile').mockResolvedValue(new ArrayBuffer(0));
+    const layerSpy = vi.spyOn(VectorTile.prototype, 'getLayer').mockReturnValue({
+      length: features.length,
+      [Symbol.iterator]: () => features[Symbol.iterator](),
+    } as any);
+    const inFeatSpy = vi.spyOn(common, 'isInFeature').mockReturnValue(true);
+
+    try {
+      const list = await getAirspaceList({
+        latLon: { lat: 45, lon: 6 },
+        zoom: 10,
+        altitude: 500,
+        filter: { classes: [Class.D], types: [Type.Other], showOpenClassE: false },
+        date: new Date('2025-06-01T12:00:00Z'),
+      });
+      expect(list.map((a) => a.id)).toEqual([104, 103, 102, 101]);
+    } finally {
+      fetchSpy.mockRestore();
+      layerSpy.mockRestore();
+      inFeatSpy.mockRestore();
+    }
+  });
 });
 
 describe('getAirspaceListHtml', () => {

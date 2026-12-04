@@ -239,29 +239,30 @@ describe('FlatAirspace3dElement', () => {
       }) as any;
 
     try {
-      element.stateChanged(makeState({ id: 't1', v: 1 }, 1_752_577_200)); // 2025-07-15T11:00:00Z
+      element.stateChanged(makeState({ id: 't1', v: 1 }, 1_752_577_200, { opacity: 45 })); // 2025-07-15T11:00:00Z
       await element.updateComplete;
       expect(map.add).toHaveBeenCalledTimes(1);
-      expect(layers[0].opacity).toBeCloseTo(0.7);
+      expect(layers[0].opacity).toBeCloseTo(0.75);
+      expect((layers[0].style as any).layers[0].paint['fill-opacity']).toBeCloseTo(0.6);
 
       // Opacity change updates layer.opacity in place without recreating VectorTileLayer.
-      element.stateChanged(makeState({ id: 't1', v: 1 }, 1_752_577_200, { opacity: 40 }));
+      element.stateChanged(makeState({ id: 't1', v: 1 }, 1_752_577_200, { opacity: 30 }));
       await element.updateComplete;
       expect(map.add).toHaveBeenCalledTimes(1);
-      expect(layers[0].opacity).toBeCloseTo(0.4);
+      expect(layers[0].opacity).toBeCloseTo(0.5);
 
       // New track object reference at the same timeSec -> no layer rebuild.
-      element.stateChanged(makeState({ id: 't1', v: 2 }, 1_752_577_200, { opacity: 40 }));
+      element.stateChanged(makeState({ id: 't1', v: 2 }, 1_752_577_200, { opacity: 30 }));
       await element.updateComplete;
       expect(map.add).toHaveBeenCalledTimes(1);
 
       // Advancing timeSec within the same UTC hour -> no layer rebuild.
-      element.stateChanged(makeState({ id: 't1', v: 2 }, 1_752_577_200 + 1800, { opacity: 40 }));
+      element.stateChanged(makeState({ id: 't1', v: 2 }, 1_752_577_200 + 1800, { opacity: 30 }));
       await element.updateComplete;
       expect(map.add).toHaveBeenCalledTimes(1);
 
       // Crossing into the next UTC hour -> rebuilds VectorTileLayer.
-      element.stateChanged(makeState({ id: 't1', v: 2 }, 1_752_577_200 + 3600, { opacity: 40 }));
+      element.stateChanged(makeState({ id: 't1', v: 2 }, 1_752_577_200 + 3600, { opacity: 30 }));
       await element.updateComplete;
       expect(map.add).toHaveBeenCalledTimes(2);
     } finally {
