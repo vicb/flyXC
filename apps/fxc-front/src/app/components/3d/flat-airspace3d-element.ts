@@ -30,11 +30,13 @@ import { connect } from 'pwa-helpers';
 
 import { destroyLayer, openAirspacePopup } from '../../logic/airspace3d-graphics';
 import { getAirspaceList, getAirspaceListHtml } from '../../logic/airspaces';
+import { DistanceUnit } from '../../logic/units';
 import * as airspaces from '../../redux/airspace-slice';
 import * as app from '../../redux/app-slice';
 import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
 import { selectCurrentTrack } from '../../redux/track-slice';
+import { selectAltitudeUnit } from '../../redux/units-slice';
 
 @customElement('flat-airspace3d-element')
 export class FlatAirspace3dElement extends connect(store)(LitElement) {
@@ -56,6 +58,7 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
 
   private hasTrack = false;
   private timeSec = 0;
+  private altitudeUnit = DistanceUnit.Meters;
   private layer?: VectorTileLayer;
 
   stateChanged(state: RootState): void {
@@ -69,6 +72,7 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
     // so bucketing by hour avoids tearing down the VectorTileLayer on every playback tick
     // or unrelated track reference change.
     this.effectiveHour = getEffectiveAirspaceHour(this.hasTrack, this.timeSec);
+    this.altitudeUnit = selectAltitudeUnit(state);
   }
 
   protected shouldUpdate(changedProps: PropertyValues): boolean {
@@ -112,7 +116,7 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
       date: getEffectiveAirspaceDate(this.hasTrack, this.timeSec),
     });
     if (airspaces.length > 0) {
-      await openAirspacePopup(scene, latLon, getAirspaceListHtml(airspaces));
+      await openAirspacePopup(scene, latLon, getAirspaceListHtml(airspaces, this.altitudeUnit));
     }
   }
 

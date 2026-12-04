@@ -5,12 +5,14 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { connect } from 'pwa-helpers';
 
 import { AspMapType, getAirspaceList, getAirspaceListHtml } from '../../logic/airspaces';
+import { DistanceUnit } from '../../logic/units';
 import * as airspaces from '../../redux/airspace-slice';
 import * as app from '../../redux/app-slice';
 import { selectTrackGndAlt, selectTrackLatLonAlt } from '../../redux/selectors/position';
 import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
 import { selectCurrentTrack } from '../../redux/track-slice';
+import { selectAltitudeUnit } from '../../redux/units-slice';
 
 @customElement('airspace-element')
 export class AirspaceElement extends connect(store)(LitElement) {
@@ -35,6 +37,7 @@ export class AirspaceElement extends connect(store)(LitElement) {
   private overlay?: AspMapType;
   private info?: google.maps.InfoWindow;
   private clickListener?: google.maps.MapsEventListener;
+  private altitudeUnit = DistanceUnit.Meters;
 
   // We want to display the airspaces at the click location.
   // However clicking the map also results in a timeSec update (for the closest fix).
@@ -63,6 +66,7 @@ export class AirspaceElement extends connect(store)(LitElement) {
     this.track = selectCurrentTrack(state);
     this.timeSec = app.selectTimeSec(state);
     this.effectiveHour = common.getEffectiveAirspaceHour(Boolean(this.track), this.timeSec);
+    this.altitudeUnit = selectAltitudeUnit(state);
   }
 
   protected shouldUpdate(changedProperties: PropertyValues): boolean {
@@ -118,7 +122,7 @@ export class AirspaceElement extends connect(store)(LitElement) {
         date,
       });
       if (airspaces.length > 0) {
-        this.info?.setContent(getAirspaceListHtml(airspaces));
+        this.info?.setContent(getAirspaceListHtml(airspaces, this.altitudeUnit));
         this.info?.setPosition({ lat: point.lat, lng: point.lon });
         this.info?.open(this.map);
       } else {

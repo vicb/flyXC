@@ -3,7 +3,15 @@ import { type AirspaceTyped, Class, Type } from '@flyxc/common';
 import { FeatureType, VectorTile } from 'mapbox-vector-tile';
 import { describe, expect, it, vi } from 'vitest';
 
-import { AspMapType, getAirspaceList, getAirspaceListHtml, MAX_AIRSPACE_LIST_ITEMS, renderTiles } from './airspaces';
+import {
+  AspMapType,
+  formatAirspaceAltitude,
+  getAirspaceList,
+  getAirspaceListHtml,
+  MAX_AIRSPACE_LIST_ITEMS,
+  renderTiles,
+} from './airspaces';
+import { DistanceUnit } from './units';
 
 describe('renderTiles', () => {
   function makeMockFeature(opts: {
@@ -314,6 +322,53 @@ describe('getAirspaceListHtml', () => {
     expect(html).toContain(`ASP ${MAX_AIRSPACE_LIST_ITEMS}`);
     expect(html).not.toContain(`ASP ${MAX_AIRSPACE_LIST_ITEMS + 1}`);
     expect(html).toContain('<i>more...</i>');
+  });
+
+  it('formats floor and ceiling according to the altitude unit', () => {
+    const asp: AirspaceTyped = {
+      ...makeAirspace(1),
+      floorM: 213,
+      floorRefGnd: true,
+      floorLabel: '700ft GND',
+      topM: 3505,
+      topRefGnd: false,
+      topLabel: 'FL 115',
+    };
+
+    expect(getAirspaceListHtml([asp], DistanceUnit.Meters)).toContain('↧213m GND ↥3505m (FL 115)');
+    expect(getAirspaceListHtml([asp], DistanceUnit.Feet)).toContain('↧700ft GND ↥FL 115');
+  });
+});
+
+describe('formatAirspaceAltitude', () => {
+  it('handles GND, SFC, UNL, and FL 999 in both units', () => {
+    expect(formatAirspaceAltitude(0, true, 'GND', DistanceUnit.Meters)).toBe('GND');
+    expect(formatAirspaceAltitude(0, true, 'SFC', DistanceUnit.Feet)).toBe('GND');
+    expect(formatAirspaceAltitude(10000, false, 'UNL', DistanceUnit.Meters)).toBe('UNL');
+    expect(formatAirspaceAltitude(10000, false, 'UNL', DistanceUnit.Feet)).toBe('UNL');
+    expect(formatAirspaceAltitude(30449, false, 'FL 999', DistanceUnit.Meters)).toBe('UNL');
+    expect(formatAirspaceAltitude(30449, false, 'FL 999', DistanceUnit.Feet)).toBe('UNL');
+  });
+
+  it('formats Flight Levels in Meters as metric + (FL N) and in Feet as FL N', () => {
+    expect(formatAirspaceAltitude(3505, false, 'FL 115', DistanceUnit.Meters)).toBe('3505m (FL 115)');
+    expect(formatAirspaceAltitude(3505, false, 'FL 115', DistanceUnit.Feet)).toBe('FL 115');
+    expect(formatAirspaceAltitude(18288, false, 'FL 600', DistanceUnit.Meters)).toBe('18.3km (FL 600)');
+    expect(formatAirspaceAltitude(18288, false, 'FL600', DistanceUnit.Feet)).toBe('FL 600');
+  });
+
+  it('formats km above 10000m without trailing .0 and uses integer m/ft', () => {
+    expect(formatAirspaceAltitude(10000, false, '10000m MSL', DistanceUnit.Meters)).toBe('10000m MSL');
+    expect(formatAirspaceAltitude(12000, false, '12000m MSL', DistanceUnit.Meters)).toBe('12km MSL');
+    expect(formatAirspaceAltitude(12340, false, '40500ft MSL', DistanceUnit.Meters)).toBe('12.3km MSL');
+    expect(formatAirspaceAltitude(1500, false, '1500m MSL', DistanceUnit.Feet)).toBe('4921ft MSL');
+  });
+
+  it('preserves exact integer feet from ft source labels and normalizes datum', () => {
+    expect(formatAirspaceAltitude(213, true, '700ft GND', DistanceUnit.Feet)).toBe('700ft GND');
+    expect(formatAirspaceAltitude(213, true, '700ft GND', DistanceUnit.Meters)).toBe('213m GND');
+    expect(formatAirspaceAltitude(750, false, '2460ft AMSL', DistanceUnit.Feet)).toBe('2460ft MSL');
+    expect(formatAirspaceAltitude(1676, false, '5500ft STD', DistanceUnit.Feet)).toBe('5500ft STD');
   });
 });
 
