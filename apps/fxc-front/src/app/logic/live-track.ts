@@ -8,7 +8,7 @@ import {
   isEmergencyFix,
   isEmergencyTrack,
   isGroundAltitudeValid,
-  IsSimplifiableFix,
+  isProtectedFix,
   isUfo,
   LiveTrackDurationSec,
   LiveTrackPointIntervalSec,
@@ -18,12 +18,12 @@ import {
 } from '@flyxc/common';
 import { getRhumbLineBearing } from 'geolib';
 
-export enum FixType {
-  dot,
-  pilot,
-  message,
-  emergency,
-}
+export const FixType = {
+  pilot: 1,
+  message: 2,
+  emergency: 3,
+} as const;
+export type FixType = (typeof FixType)[keyof typeof FixType];
 
 export type LivePointProperties = {
   id: string;
@@ -148,16 +148,15 @@ export function trackToFeatures(track: protos.LiveTrack, gapMin: number): any[] 
     }
     segments.push({ firstIndex, lastIndex: track.timeSec.length - 1 });
 
-    const pointsByIndex = new Map<number, any>();
-
     // Create:
     // - a line for each segment.
-    // - points for non simplifiable fixes.
+    // - points for the pilot head and protected fixes (messages, emergencies).
+    const len = track.timeSec.length;
     segments.forEach(({ firstIndex, lastIndex }, index) => {
       const line: [number, number, number][] = [];
       for (let i = firstIndex; i <= lastIndex; i++) {
-        if (!IsSimplifiableFix(track, i, firstIndex, lastIndex)) {
-          addPoint(pointsByIndex, track, i);
+        if (i === len - 1 || isProtectedFix(track, i)) {
+          features.push(createPointFeature(track, i));
         }
         line.push([track.lon[i], track.lat[i], track.alt[i]]);
       }
@@ -181,30 +180,23 @@ export function trackToFeatures(track: protos.LiveTrack, gapMin: number): any[] 
         });
       }
     });
-
-    features.push(...pointsByIndex.values());
   }
 
   return features;
 }
 
 /**
- * Adds a GeoJSON Point feature for a specific fix of a live track to the map of points.
- *
- * @param pointsByIndex - Map storing created Point features keyed by fix index.
- * @param track - The live track protobuf object.
- * @param index - The index of the fix within the live track.
+ * Creates a GeoJSON Point feature for a specific fix of a live track.
  */
-function addPoint(pointsByIndex: Map<number, any>, track: protos.LiveTrack, index: number): void {
+function createPointFeature(track: protos.LiveTrack, index: number): any {
   const len = track.timeSec.length;
   // Compute the heading for the last fix of last segment.
-  let fixType: FixType = FixType.dot;
+  let fixType: FixType = FixType.pilot;
   const optProperties: {
     heading?: number;
     msg?: string;
   } = {};
   if (index == len - 1) {
-    fixType = FixType.pilot;
     if (len > 1) {
       const previous = { lat: track.lat[len - 2], lon: track.lon[len - 2] };
       const current = { lat: track.lat[len - 1], lon: track.lon[len - 1] };
@@ -235,14 +227,14 @@ function addPoint(pointsByIndex: Map<number, any>, track: protos.LiveTrack, inde
     name: track.name,
   };
 
-  pointsByIndex.set(index, {
+  return {
     type: 'Feature',
     geometry: {
       type: 'Point',
       coordinates: [track.lon[index], track.lat[index], track.alt[index]],
     },
     properties,
-  });
+  };
 }
 
 /**

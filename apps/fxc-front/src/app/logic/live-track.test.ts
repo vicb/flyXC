@@ -65,7 +65,7 @@ describe('Create GeoJSON features', () => {
       `);
     });
 
-    it('should add points for start, end', () => {
+    it('should add a point for end', () => {
       const track: protos.LiveTrack = {
         id: 123,
         timeSec: [1, 10, 20, 30, 40, 50, 60],
@@ -87,6 +87,29 @@ describe('Create GeoJSON features', () => {
 
       expect(trackToFeatures(track, 10)).toMatchInlineSnapshot(`
         [
+          {
+            "geometry": {
+              "coordinates": [
+                160,
+                260,
+                360,
+              ],
+              "type": "Point",
+            },
+            "properties": {
+              "alt": 360,
+              "fixType": 1,
+              "gndAlt": undefined,
+              "heading": 166,
+              "id": "123-6",
+              "index": 6,
+              "isUfo": false,
+              "name": undefined,
+              "pilotId": "123",
+              "timeSec": 60,
+            },
+            "type": "Feature",
+          },
           {
             "geometry": {
               "coordinates": [
@@ -139,51 +162,6 @@ describe('Create GeoJSON features', () => {
             },
             "type": "Feature",
           },
-          {
-            "geometry": {
-              "coordinates": [
-                11,
-                21,
-                31,
-              ],
-              "type": "Point",
-            },
-            "properties": {
-              "alt": 31,
-              "fixType": 0,
-              "gndAlt": undefined,
-              "id": "123-0",
-              "index": 0,
-              "isUfo": false,
-              "name": undefined,
-              "pilotId": "123",
-              "timeSec": 1,
-            },
-            "type": "Feature",
-          },
-          {
-            "geometry": {
-              "coordinates": [
-                160,
-                260,
-                360,
-              ],
-              "type": "Point",
-            },
-            "properties": {
-              "alt": 360,
-              "fixType": 1,
-              "gndAlt": undefined,
-              "heading": 166,
-              "id": "123-6",
-              "index": 6,
-              "isUfo": false,
-              "name": undefined,
-              "pilotId": "123",
-              "timeSec": 60,
-            },
-            "type": "Feature",
-          },
         ]
       `);
     });
@@ -203,10 +181,9 @@ describe('Create GeoJSON features', () => {
       };
 
       const features = trackToFeatures(track, 10).filter((f) => f.geometry.type === 'Point');
-      expect(features).toHaveLength(3);
-      expect(features[0].properties.gndAlt).toBe(99);
-      expect(features[1].properties.gndAlt).toBe(200);
-      expect(features[2].properties.gndAlt).toBe(300);
+      expect(features).toHaveLength(2);
+      expect(features[0].properties.gndAlt).toBe(200);
+      expect(features[1].properties.gndAlt).toBe(300);
     });
 
     it('should add points for messages', () => {
@@ -352,6 +329,29 @@ describe('Create GeoJSON features', () => {
           {
             "geometry": {
               "coordinates": [
+                160,
+                260,
+                360,
+              ],
+              "type": "Point",
+            },
+            "properties": {
+              "alt": 360,
+              "fixType": 1,
+              "gndAlt": undefined,
+              "heading": 166,
+              "id": "123-6",
+              "index": 6,
+              "isUfo": false,
+              "name": undefined,
+              "pilotId": "123",
+              "timeSec": 160,
+            },
+            "type": "Feature",
+          },
+          {
+            "geometry": {
+              "coordinates": [
                 [
                   130,
                   230,
@@ -383,95 +383,6 @@ describe('Create GeoJSON features', () => {
               "last": true,
               "lastIndex": 6,
               "lastTimeSec": 160,
-            },
-            "type": "Feature",
-          },
-          {
-            "geometry": {
-              "coordinates": [
-                11,
-                21,
-                31,
-              ],
-              "type": "Point",
-            },
-            "properties": {
-              "alt": 31,
-              "fixType": 0,
-              "gndAlt": undefined,
-              "id": "123-0",
-              "index": 0,
-              "isUfo": false,
-              "name": undefined,
-              "pilotId": "123",
-              "timeSec": 1,
-            },
-            "type": "Feature",
-          },
-          {
-            "geometry": {
-              "coordinates": [
-                120,
-                220,
-                320,
-              ],
-              "type": "Point",
-            },
-            "properties": {
-              "alt": 320,
-              "fixType": 0,
-              "gndAlt": undefined,
-              "id": "123-2",
-              "index": 2,
-              "isUfo": false,
-              "name": undefined,
-              "pilotId": "123",
-              "timeSec": 20,
-            },
-            "type": "Feature",
-          },
-          {
-            "geometry": {
-              "coordinates": [
-                130,
-                230,
-                330,
-              ],
-              "type": "Point",
-            },
-            "properties": {
-              "alt": 330,
-              "fixType": 0,
-              "gndAlt": undefined,
-              "id": "123-3",
-              "index": 3,
-              "isUfo": false,
-              "name": undefined,
-              "pilotId": "123",
-              "timeSec": 100,
-            },
-            "type": "Feature",
-          },
-          {
-            "geometry": {
-              "coordinates": [
-                160,
-                260,
-                360,
-              ],
-              "type": "Point",
-            },
-            "properties": {
-              "alt": 360,
-              "fixType": 1,
-              "gndAlt": undefined,
-              "heading": 166,
-              "id": "123-6",
-              "index": 6,
-              "isUfo": false,
-              "name": undefined,
-              "pilotId": "123",
-              "timeSec": 160,
             },
             "type": "Feature",
           },
