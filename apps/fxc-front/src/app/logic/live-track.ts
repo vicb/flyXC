@@ -14,6 +14,7 @@ import {
   LiveTrackPointIntervalSec,
   mergeLiveTracks,
   simplifyLiveTrack,
+  sliceLiveTrack,
   TRACK_GAP_MIN,
 } from '@flyxc/common';
 import { getRhumbLineBearing } from 'geolib';
@@ -26,7 +27,6 @@ export const FixType = {
 export type FixType = (typeof FixType)[keyof typeof FixType];
 
 export type LivePointProperties = {
-  id: string;
   pilotId: string;
   index: number;
   fixType: FixType;
@@ -36,13 +36,10 @@ export type LivePointProperties = {
   timeSec: number;
   name?: string;
   heading?: number;
-  msg?: string;
 };
 
 export type LiveLineProperties = {
   id: string;
-  firstIndex: number;
-  lastIndex: number;
   lastTimeSec: number;
   isUfo: boolean;
   isEmergency: boolean;
@@ -84,42 +81,14 @@ export function getActiveTrackSegment(track: protos.LiveTrack, gapMin = TRACK_GA
   if (track.timeSec.length === 0) {
     return track;
   }
-  const startIndex = getLastSegmentStartIndex(track.timeSec, gapMin);
-  if (startIndex === 0) {
-    return track;
-  }
-  // Reindex extra metadata entries so fix indices match the sliced arrays.
-  let extra: { [key: number]: protos.LiveExtra } | undefined;
-  if (track.extra) {
-    extra = {};
-    for (const index in track.extra) {
-      const srcIndex = Number(index);
-      if (srcIndex >= startIndex) {
-        const item = track.extra[srcIndex];
-        if (item) {
-          extra[srcIndex - startIndex] = { ...item };
-        }
-      }
-    }
-  }
-  return {
-    ...track,
-    timeSec: track.timeSec.slice(startIndex),
-    alt: track.alt.slice(startIndex),
-    lat: track.lat.slice(startIndex),
-    lon: track.lon.slice(startIndex),
-    gndAlt:
-      track.gndAlt && track.gndAlt.length === track.timeSec.length ? track.gndAlt.slice(startIndex) : track.gndAlt,
-    flags: track.flags && track.flags.length === track.timeSec.length ? track.flags.slice(startIndex) : track.flags,
-    extra: extra ?? track.extra,
-  };
+  return sliceLiveTrack(track, getLastSegmentStartIndex(track.timeSec, gapMin));
 }
 
 /**
  * Creates GeoJSON features from a live track.
  *
  * - Segments are created when there is a gap larger than gapMin,
- * - Segments are returned as a multi-line (earlier segments marked with `last: false`),
+ * - Each segment with at least 2 points is returned as a LineString feature (earlier segments marked with `last: false`),
  * - Points are returned for all points of interest (pilot fixes, messages, emergencies).
  *
  * @param track - The live track to convert to GeoJSON.
@@ -127,60 +96,51 @@ export function getActiveTrackSegment(track: protos.LiveTrack, gapMin = TRACK_GA
  * @returns An array of GeoJSON feature objects.
  */
 export function trackToFeatures(track: protos.LiveTrack, gapMin: number): any[] {
-  const features: any[] = [];
-
-  // Compute the segments
-
-  if (track.timeSec.length > 0) {
-    // A segment start at [start] and ends at [end].
-    const segments: { firstIndex: number; lastIndex: number }[] = [];
-    let firstIndex = 0;
-
-    // Compute segments.
-    let currentTime = track.timeSec[0];
-    for (let i = 1; i < track.timeSec.length; i++) {
-      const nextTime = track.timeSec[i];
-      if (nextTime - currentTime > 60 * gapMin) {
-        segments.push({ firstIndex, lastIndex: i - 1 });
-        firstIndex = i;
-      }
-      currentTime = nextTime;
-    }
-    segments.push({ firstIndex, lastIndex: track.timeSec.length - 1 });
-
-    // Create:
-    // - a line for each segment.
-    // - points for the pilot head and protected fixes (messages, emergencies).
-    const len = track.timeSec.length;
-    segments.forEach(({ firstIndex, lastIndex }, index) => {
-      const line: [number, number, number][] = [];
-      for (let i = firstIndex; i <= lastIndex; i++) {
-        if (i === len - 1 || isProtectedFix(track, i)) {
-          features.push(createPointFeature(track, i));
-        }
-        line.push([track.lon[i], track.lat[i], track.alt[i]]);
-      }
-      if (line.length > 1) {
-        const properties: LiveLineProperties = {
-          id: String(track.id ?? track.idStr),
-          firstIndex,
-          lastIndex,
-          lastTimeSec: track.timeSec[lastIndex],
-          isUfo: isUfo(track.flags[firstIndex]),
-          isEmergency: isEmergencyTrack(track),
-          last: index == segments.length - 1,
-        };
-        features.push({
-          type: 'Feature',
-          geometry: {
-            type: 'LineString',
-            coordinates: line,
-          },
-          properties,
-        });
-      }
-    });
+  const len = track.timeSec.length;
+  if (len === 0) {
+    return [];
   }
+
+  const features: any[] = [];
+  const maxGapSec = 60 * gapMin;
+  const pilotId = String(track.id ?? track.idStr);
+  const isEmergency = isEmergencyTrack(track);
+
+  let firstIndex = 0;
+  let line: [number, number, number][] = [];
+
+  const pushSegment = (lastIndex: number, last: boolean) => {
+    if (line.length > 1) {
+      const properties: LiveLineProperties = {
+        id: pilotId,
+        lastTimeSec: track.timeSec[lastIndex],
+        isUfo: isUfo(track.flags[firstIndex]),
+        isEmergency,
+        last,
+      };
+      features.push({
+        type: 'Feature',
+        geometry: {
+          type: 'LineString',
+          coordinates: line,
+        },
+        properties,
+      });
+    }
+  };
+
+  for (let i = 0; i < len; i++) {
+    if (i > 0 && track.timeSec[i] - track.timeSec[i - 1] > maxGapSec) {
+      pushSegment(i - 1, false);
+      firstIndex = i;
+      line = [];
+    }
+    if (i === len - 1 || isProtectedFix(track, i)) {
+      features.push(createPointFeature(track, pilotId, i));
+    }
+    line.push([track.lon[i], track.lat[i], track.alt[i]]);
+  }
+  pushSegment(len - 1, true);
 
   return features;
 }
@@ -188,35 +148,28 @@ export function trackToFeatures(track: protos.LiveTrack, gapMin: number): any[] 
 /**
  * Creates a GeoJSON Point feature for a specific fix of a live track.
  */
-function createPointFeature(track: protos.LiveTrack, index: number): any {
+function createPointFeature(track: protos.LiveTrack, pilotId: string, index: number): any {
   const len = track.timeSec.length;
-  // Compute the heading for the last fix of last segment.
   let fixType: FixType = FixType.pilot;
-  const optProperties: {
-    heading?: number;
-    msg?: string;
-  } = {};
-  if (index == len - 1) {
-    if (len > 1) {
-      const previous = { lat: track.lat[len - 2], lon: track.lon[len - 2] };
-      const current = { lat: track.lat[len - 1], lon: track.lon[len - 1] };
-      optProperties.heading = Math.round(getRhumbLineBearing(previous, current));
-    } else {
-      optProperties.heading = 0;
-    }
+  let heading: number | undefined;
+  if (index === len - 1) {
+    heading =
+      len > 1
+        ? Math.round(
+            getRhumbLineBearing(
+              { lat: track.lat[len - 2], lon: track.lon[len - 2] },
+              { lat: track.lat[len - 1], lon: track.lon[len - 1] },
+            ),
+          )
+        : 0;
   }
-  const message = getFixMessage(track, index);
-  if (message != null) {
+  if (getFixMessage(track, index) != null) {
     fixType = FixType.message;
-    optProperties.msg = message;
   }
   if (isEmergencyFix(track.flags[index])) {
     fixType = FixType.emergency;
   }
-  const pilotId = String(track.id ?? track.idStr);
   const properties: LivePointProperties = {
-    ...optProperties,
-    id: `${pilotId}-${index}`,
     pilotId,
     index,
     fixType,
@@ -226,6 +179,9 @@ function createPointFeature(track: protos.LiveTrack, index: number): any {
     timeSec: track.timeSec[index],
     name: track.name,
   };
+  if (heading !== undefined) {
+    properties.heading = heading;
+  }
 
   return {
     type: 'Feature',
@@ -260,16 +216,11 @@ export function updateLiveTracks(
 
   updates.tracks.forEach((diffTrack) => {
     const id = String(diffTrack.id ?? diffTrack.idStr);
-    if (id != null) {
-      updatedTracks[id] = differentialDecodeLiveTrack(diffTrack);
-    }
+    updatedTracks[id] = differentialDecodeLiveTrack(diffTrack);
   });
 
   if (isIncremental) {
-    // Update the current tracks by:
-    // - patching the deltas,
-    // - removing old points,
-    // - deleting processed tracks from the server tracks.
+    // Merge incoming deltas into existing tracks and preserve unchanged tracks.
     for (const id of Object.keys(tracks)) {
       let track = tracks[id];
       if (!track) {

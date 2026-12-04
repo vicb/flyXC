@@ -10,6 +10,7 @@ import {
   NO_GROUND_ALTITUDE,
   removeBeforeFromLiveTrack,
   simplifyLiveTrack,
+  sliceLiveTrack,
   trackerIdByName,
 } from './live-track';
 
@@ -1327,5 +1328,57 @@ describe('getLastMessage', () => {
     };
 
     expect(getLastMessage(track)).toEqual({ text: 'last', timeSec: 30 });
+  });
+});
+
+describe('sliceLiveTrack', () => {
+  it('returns the original track reference when startIndex <= 0', () => {
+    const track: LiveTrack = {
+      timeSec: [10, 20],
+      lat: [11, 21],
+      lon: [12, 22],
+      alt: [13, 23],
+      gndAlt: [14, 24],
+      flags: [1, 2],
+      extra: { 1: { message: 'hi' } },
+    };
+
+    expect(sliceLiveTrack(track, 0)).toBe(track);
+    expect(sliceLiveTrack(track, -1)).toBe(track);
+  });
+
+  it('slices arrays and reindexes/clones extra without mutating the source track', () => {
+    const track: LiveTrack = {
+      id: 7,
+      name: 'pilot',
+      timeSec: [10, 20, 30],
+      lat: [11, 21, 31],
+      lon: [12, 22, 32],
+      alt: [13, 23, 33],
+      gndAlt: [14, 24, 34],
+      flags: [1, 2, 3],
+      extra: {
+        0: { message: 'drop' },
+        1: { speed: 15 },
+        2: { message: 'keep', speed: 25 },
+      },
+    };
+
+    const sliced = sliceLiveTrack(track, 1);
+
+    expect(sliced).not.toBe(track);
+    expect(sliced.timeSec).toEqual([20, 30]);
+    expect(sliced.lat).toEqual([21, 31]);
+    expect(sliced.lon).toEqual([22, 32]);
+    expect(sliced.alt).toEqual([23, 33]);
+    expect(sliced.gndAlt).toEqual([24, 34]);
+    expect(sliced.flags).toEqual([2, 3]);
+    expect(sliced.extra).toEqual({
+      0: { speed: 15 },
+      1: { message: 'keep', speed: 25 },
+    });
+    expect(sliced.extra[1]).not.toBe(track.extra[2]);
+    expect(track.timeSec).toEqual([10, 20, 30]);
+    expect(track.extra[0]).toEqual({ message: 'drop' });
   });
 });
