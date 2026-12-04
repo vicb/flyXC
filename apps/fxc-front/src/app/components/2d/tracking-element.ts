@@ -111,6 +111,8 @@ const msgSvg = (
 <path fill="${color}" stroke="black" stroke-width="1" opacity="${opacity}" d="M2.5 2C1.7 2 1 2.7 1 3.5 l 0 8 c0 .8.7 1.5 1.5 1.5 H4 l 0 2.4 L 7.7 13 l 4.8 0 c.8 0 1.5 -.7 1.5 -1.5 l 0 -8 c 0 -.8 -.7 -1.5 -1.5 -1.5 z"/>
 </svg>`;
 
+const svgDataUrl = (svg: string): string => `data:image/svg+xml;base64,${btoa(svg)}`;
+
 /**
  * Generates an SVG string for an unidentified flying object (UFO) icon.
  *
@@ -126,6 +128,10 @@ const ufoSvg = (
 ): string => `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 183 183">
 <path fill="${color}" stroke="black" stroke-width="1" opacity="${opacity}" transform="rotate(${angle}, 91, 91)" d="M170 58h-56V29c0-9-4-14-13-16-2-7-5-13-9-13-5 0-8 6-10 13-8 2-13 7-13 16v29H13c-4 0-8 4-8 8v14c0 4 3 8 7 9l19 4 10 1h31a314 314 0 0 1 3 33l6 21-20 5c-3 1-5 4-5 7v5c0 3 3 5 6 5h22c2 9 4 13 8 13 3 0 5-4 7-13h22c3 0 6-2 6-5v-5c0-3-2-6-5-7l-20-5 7-23 1-8 2-23h29l10-1 20-4c3-1 6-5 6-9V66c0-4-3-8-7-8z"/>
 </svg>`;
+
+const MSG_ICON_RECENT = svgDataUrl(msgSvg('yellow', 0.9));
+const MSG_ICON_OLD = svgDataUrl(msgSvg('yellow', 0.3));
+const MSG_ICON_EMERGENCY = svgDataUrl(msgSvg('red', 1));
 
 @customElement('tracking-element')
 export class TrackingElement extends connect(store)(LitElement) {
@@ -290,13 +296,13 @@ export class TrackingElement extends connect(store)(LitElement) {
         zIndex: 10,
         cursor: 'default',
         icon: {
-          url: `data:image/svg+xml;base64,${btoa(positionSvg(color, 1))}`,
+          url: svgDataUrl(positionSvg(color, 1)),
           anchor: ANCHOR_POSITION_DOT,
         },
       });
     } else if (hasCurrentIdChanged) {
       this.positionMarker.setIcon({
-        url: `data:image/svg+xml;base64,${btoa(positionSvg(color, 1))}`,
+        url: svgDataUrl(positionSvg(color, 1)),
         anchor: ANCHOR_POSITION_DOT,
       });
     }
@@ -392,7 +398,7 @@ export class TrackingElement extends connect(store)(LitElement) {
       opacity = 0.9;
     }
 
-    let svg: string;
+    let iconUrl: string;
     let anchor: google.maps.Point | undefined;
     let labelOrigin: google.maps.Point | undefined;
     let zIndex = 10;
@@ -405,11 +411,11 @@ export class TrackingElement extends connect(store)(LitElement) {
           if (getPointProp(feature, 'isUfo')) {
             anchor = ANCHOR_UFO;
             labelOrigin = ORIGIN_UFO;
-            svg = ufoSvg(heading, color, opacity);
+            iconUrl = svgDataUrl(ufoSvg(heading, color, opacity));
           } else {
             anchor = ANCHOR_ARROW;
             labelOrigin = ORIGIN_ARROW;
-            svg = arrowSvg(heading, color, opacity);
+            iconUrl = svgDataUrl(arrowSvg(heading, color, opacity));
           }
           if (isActive) {
             zIndex = 20;
@@ -420,14 +426,14 @@ export class TrackingElement extends connect(store)(LitElement) {
       case FixType.message:
         anchor = ANCHOR_MSG;
         labelOrigin = ORIGIN_MSG;
-        svg = msgSvg('yellow', opacity);
+        iconUrl = opacity === 0.3 ? MSG_ICON_OLD : MSG_ICON_RECENT;
         zIndex = 50;
         break;
 
       case FixType.emergency:
         anchor = ANCHOR_MSG;
         labelOrigin = ORIGIN_MSG;
-        svg = msgSvg('red', 1);
+        iconUrl = MSG_ICON_EMERGENCY;
         zIndex = 60;
         break;
 
@@ -435,9 +441,9 @@ export class TrackingElement extends connect(store)(LitElement) {
         return { visible: false };
     }
 
+    const alt = getPointProp(feature, 'alt');
     let label: google.maps.MarkerLabel | undefined;
     if (fixType === FixType.pilot && this.displayLabels && (isActive || ageMin < 6 * 60)) {
-      const alt = getPointProp(feature, 'alt');
       const elevationStr = formatUnit(alt, this.units!.altitude);
       label = {
         color: isActive ? '#BF1515' : 'black',
@@ -447,7 +453,6 @@ export class TrackingElement extends connect(store)(LitElement) {
       };
     }
 
-    const alt = getPointProp(feature, 'alt');
     const gndAlt = getPointProp(feature, 'gndAlt');
     const title = gndAlt == null ? undefined : `${formatUnit(Math.max(0, alt - gndAlt), this.units!.altitude)} AGL`;
 
@@ -456,7 +461,7 @@ export class TrackingElement extends connect(store)(LitElement) {
       zIndex,
       cursor: 'zoom-in',
       icon: {
-        url: `data:image/svg+xml;base64,${btoa(svg)}`,
+        url: iconUrl,
         anchor,
         labelOrigin,
       },
