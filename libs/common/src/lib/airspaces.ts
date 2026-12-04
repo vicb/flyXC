@@ -39,6 +39,9 @@ export enum Flags {
   AirspaceOther = 1 << 3,
   FloorRefGnd = 1 << 4,
   TopRefGnd = 1 << 5,
+  // Older persisted track protobufs processed before this flag was added have bit 6 = 0
+  // and gracefully keep showing Class E on the altitude chart until reprocessed.
+  OpenClassE = 1 << 6,
 }
 
 // https://docs.openaip.net/#/Airspaces/get_airspaces__id_
@@ -204,6 +207,8 @@ export interface AirspaceTyped {
   topLabel: string;
   // Whether the ref is GND (vs MSL)
   topRefGnd: boolean;
+  // True for VFR-open elevated Class E (e.g. US E5/E6, SERA EU open Class E, JP ACA).
+  openClassE?: boolean;
 }
 
 /**
@@ -222,6 +227,7 @@ export interface AirspaceFeatureProperties {
   activity?: Activity | number;
   floorLabel?: string;
   topLabel?: string;
+  openClassE?: boolean;
   [key: string]: any;
 }
 
@@ -257,6 +263,7 @@ export function toTypedAirspace(
     topM: Number(airspace.topM),
     topLabel: airspace.topLabel ?? '',
     topRefGnd: Boolean(airspace.topRefGnd),
+    openClassE: Boolean(airspace.openClassE),
   };
 }
 
@@ -266,11 +273,57 @@ export function getAirspaceCategory(airspace: AirspaceTyped) {
   return parts.join(' ');
 }
 
+export type AirspacePreset = 'free-flight' | 'full-vfr' | 'custom';
+
+export interface AirspaceFilter {
+  classes: Class[];
+  types: Type[];
+  showOpenClassE: boolean;
+}
+
+export const FREE_FLIGHT_FILTER: AirspaceFilter = {
+  classes: [Class.A, Class.B, Class.C, Class.D, Class.E],
+  types: [Type.Prohibited, Type.Restricted, Type.Danger, Type.CTR, Type.TMA, Type.TMZ, Type.RMZ, Type.ATZ, Type.MATZ],
+  showOpenClassE: false,
+};
+
+export const FULL_VFR_FILTER: AirspaceFilter = {
+  classes: [Class.A, Class.B, Class.C, Class.D, Class.E],
+  types: [...FREE_FLIGHT_FILTER.types, Type.GlidingSector],
+  showOpenClassE: true,
+};
+
+function hasSameMembers<T>(a: readonly T[], b: readonly T[]): boolean {
+  const setB = new Set(b);
+  return new Set(a).size === setB.size && a.every((v) => setB.has(v));
+}
+
+function isSameFilter(a: AirspaceFilter, b: AirspaceFilter): boolean {
+  return (
+    a.showOpenClassE === b.showOpenClassE && hasSameMembers(a.classes, b.classes) && hasSameMembers(a.types, b.types)
+  );
+}
+
+/**
+ * Derives the active preset from the current filter state without storing a separate preset field.
+ */
+export function resolveAirspacePreset(filter: AirspaceFilter): AirspacePreset {
+  if (isSameFilter(filter, FREE_FLIGHT_FILTER)) {
+    return 'free-flight';
+  }
+  if (isSameFilter(filter, FULL_VFR_FILTER)) {
+    return 'full-vfr';
+  }
+  return 'custom';
+}
+
 /**
  * Additional OpenAIP types included whenever their parent category type is visible.
  */
 export const GROUPED_TYPES: Partial<Record<Type, readonly Type[]>> = {
-  [Type.Restricted]: [Type.LowAltitudeOverflightRestriction],
+  [Type.Restricted]: [Type.LowAltitudeOverflightRestriction, Type.ProtectedArea, Type.ADIZ],
+  [Type.CTR]: [Type.MilitaryControlledTowerRegion],
+  [Type.RMZ]: [Type.TIZ, Type.TIA],
 };
 
 /**
@@ -291,17 +344,22 @@ export function expandVisibleTypes(visibleTypes: readonly Type[]): Type[] {
 
 // Used by both 2D and 3D airspaces.
 export function isAirspaceVisible(
-  icaoClass: Class,
-  visibleClasses: Class[],
-  type: Type,
-  visibleTypes: Type[],
+  airspace: Pick<AirspaceTyped, 'icaoClass' | 'type' | 'openClassE'>,
+  filter: AirspaceFilter,
 ): boolean {
+  if (!filter.showOpenClassE && airspace.openClassE) {
+    return false;
+  }
   // Type.Other includes all types.
-  if (visibleTypes.includes(Type.Other) || visibleClasses.includes(icaoClass) || visibleTypes.includes(type)) {
+  if (
+    filter.types.includes(Type.Other) ||
+    filter.classes.includes(airspace.icaoClass) ||
+    filter.types.includes(airspace.type)
+  ) {
     return true;
   }
-  for (const visibleType of visibleTypes) {
-    if (GROUPED_TYPES[visibleType]?.includes(type)) {
+  for (const visibleType of filter.types) {
+    if (GROUPED_TYPES[visibleType]?.includes(airspace.type)) {
       return true;
     }
   }
@@ -309,31 +367,34 @@ export function isAirspaceVisible(
 }
 
 /**
- * Builds the Mapbox v8 visibility filter expression (`['any', ...]`) matching {@link isAirspaceVisible}.
+ * Builds the Mapbox v8 visibility filter expression matching {@link isAirspaceVisible}.
  */
 export function buildAirspaceMapboxFilter({
-  visibleClasses,
-  visibleTypes,
+  filter,
   icaoClassExpr = ['get', 'icaoClass'],
   typeExpr = ['get', 'type'],
+  openClassEExpr = ['==', ['get', 'openClassE'], true],
 }: {
-  visibleClasses: readonly Class[];
-  visibleTypes: readonly Type[];
+  filter: AirspaceFilter;
   icaoClassExpr?: unknown;
   typeExpr?: unknown;
+  openClassEExpr?: unknown;
 }): unknown[] {
-  if (visibleTypes.includes(Type.Other)) {
+  let anyFilter: unknown[];
+  if (filter.types.includes(Type.Other)) {
     // https://community.esri.com/t5/arcgis-javascript-maps-sdk-questions/bug-in-vectortilelayer-stlyling-mapbox-styles/m-p/1334083#M82365
-    return ['any', ['boolean', true]];
+    anyFilter = ['any', ['boolean', true]];
+  } else {
+    const clauses: unknown[] = [];
+    for (const cl of filter.classes) {
+      clauses.push(['==', icaoClassExpr, cl]);
+    }
+    for (const type of expandVisibleTypes(filter.types)) {
+      clauses.push(['==', typeExpr, type]);
+    }
+    anyFilter = ['any', ...clauses];
   }
-  const clauses: unknown[] = [];
-  for (const cl of visibleClasses) {
-    clauses.push(['==', icaoClassExpr, cl]);
-  }
-  for (const type of expandVisibleTypes(visibleTypes)) {
-    clauses.push(['==', typeExpr, type]);
-  }
-  return ['any', ...clauses];
+  return filter.showOpenClassE ? anyFilter : ['all', ['!', openClassEExpr], anyFilter];
 }
 
 // Pseudo type (legacy) that is now only use for the color.
@@ -346,13 +407,25 @@ export enum AirspaceColorCategory {
 
 export const PROHIBITED_CLASSES: readonly Class[] = [Class.A, Class.B, Class.C, Class.D];
 export const RESTRICTED_CLASSES: readonly Class[] = [Class.E, Class.F, Class.G];
-export const PROHIBITED_TYPES: readonly Type[] = [Type.CTR, Type.TMA, Type.ATZ, Type.CTA, Type.Prohibited];
+export const PROHIBITED_TYPES: readonly Type[] = [
+  Type.CTR,
+  Type.TMA,
+  Type.ATZ,
+  Type.CTA,
+  Type.Prohibited,
+  Type.MilitaryControlledTowerRegion,
+];
 export const RESTRICTED_TYPES: readonly Type[] = [
   Type.RMZ,
   Type.TMZ,
   Type.GlidingSector,
   Type.Restricted,
   Type.LowAltitudeOverflightRestriction,
+  Type.ProtectedArea,
+  Type.ADIZ,
+  Type.TIZ,
+  Type.TIA,
+  Type.MATZ,
 ];
 export const DANGER_TYPES: readonly Type[] = [Type.Danger];
 

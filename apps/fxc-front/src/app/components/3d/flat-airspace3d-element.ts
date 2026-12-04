@@ -2,26 +2,28 @@ import VectorTileLayer from '@arcgis/core/layers/VectorTileLayer';
 import type Map from '@arcgis/core/Map';
 import type { ArcgisScene } from '@arcgis/map-components/components/arcgis-scene';
 import {
+  type AirspaceFilter,
   type AirspaceTyped,
   ASP_COLOR_DANGER,
   ASP_COLOR_OTHER,
   ASP_COLOR_PROHIBITED,
   ASP_COLOR_RESTRICTED,
   buildAirspaceMapboxFilter,
-  type Class,
   DANGER_TYPES,
   fetchPmtilesTile,
+  FREE_FLIGHT_FILTER,
   getAirspaceOverrides,
   getAirspacePmtilesUrl,
   getEffectiveAirspaceDate,
+  getEffectiveAirspaceHour,
   type LatLon,
   MAX_AIRSPACE_TILE_ZOOM,
   PROHIBITED_CLASSES,
   PROHIBITED_TYPES,
   RESTRICTED_CLASSES,
   RESTRICTED_TYPES,
-  type Type,
 } from '@flyxc/common';
+import type { PropertyValues } from 'lit';
 import { LitElement } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { connect } from 'pwa-helpers';
@@ -46,9 +48,7 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
   @state()
   private showAirspace = false;
   @state()
-  private showClasses: Class[] = [];
-  @state()
-  private showTypes: Type[] = [];
+  private filter: AirspaceFilter = FREE_FLIGHT_FILTER;
   @state()
   private opacity = 70;
   @state()
@@ -61,19 +61,33 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
   stateChanged(state: RootState): void {
     this.maxAltitude = airspaces.selectMaxAltitude(state);
     this.showAirspace = airspaces.selectShowAirspaces(state);
-    this.showClasses = airspaces.selectShowClasses(state);
-    this.showTypes = airspaces.selectShowTypes(state);
+    this.filter = airspaces.selectAirspaceFilter(state);
     this.opacity = airspaces.selectOpacity(state);
     this.hasTrack = selectCurrentTrack(state) != null;
     this.timeSec = app.selectTimeSec(state);
     // Overrides depend at most on the UTC hour (e.g. Chambery 11:00 UTC transition),
     // so bucketing by hour avoids tearing down the VectorTileLayer on every playback tick
     // or unrelated track reference change.
-    this.effectiveHour = Math.floor(getEffectiveAirspaceDate(this.hasTrack, this.timeSec).getTime() / 3_600_000);
+    this.effectiveHour = getEffectiveAirspaceHour(this.hasTrack, this.timeSec);
   }
 
-  protected shouldUpdate(): boolean {
-    this.setupLayer();
+  protected shouldUpdate(changedProps: PropertyValues): boolean {
+    if (!this.map || !this.showAirspace || !this.enabled) {
+      this.removeLayer();
+      return false;
+    }
+    const stylePropsChanged =
+      changedProps.has('map') ||
+      changedProps.has('enabled') ||
+      changedProps.has('showAirspace') ||
+      changedProps.has('maxAltitude') ||
+      changedProps.has('filter') ||
+      changedProps.has('effectiveHour');
+    if (stylePropsChanged || !this.layer) {
+      this.setupLayer();
+    } else if (changedProps.has('opacity')) {
+      this.layer.opacity = this.opacity / 100;
+    }
     return false;
   }
 
@@ -94,8 +108,7 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
     const airspaces = await getAirspaceList({
       latLon,
       altitude: this.maxAltitude,
-      visibleClasses: this.showClasses,
-      visibleTypes: this.showTypes,
+      filter: this.filter,
       date: getEffectiveAirspaceDate(this.hasTrack, this.timeSec),
     });
     if (airspaces.length > 0) {
@@ -115,11 +128,11 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
     }
 
     this.layer = new VectorTileLayer({
+      opacity: this.opacity / 100,
       style: buildAirspaceVectorTileStyle({
         maxAltitude: this.maxAltitude,
-        showClasses: this.showClasses,
-        showTypes: this.showTypes,
-        opacity: this.opacity,
+        filter: this.filter,
+        opacity: 100,
         date: this.hasTrack ? new Date(this.effectiveHour * 3_600_000) : new Date(),
       }),
     });
@@ -143,38 +156,40 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
 /**
  * Builds the Mapbox v8 style specification for the 3D flat airspace VectorTileLayer.
  *
- * Bakes date-specific `icaoClass`, `type`, and `floorM` overrides (by feature `id`) into
- * Mapbox `match` expressions so visibility (`floorM <= maxAltitude`) and fill colors reflect the active date.
+ * Bakes date-specific `icaoClass`, `type`, `floorM`, and `openClassE` overrides (by feature `id`) into
+ * Mapbox `match` expressions so visibility (`floorM <= maxAltitude`, `openClassE`) and fill colors reflect the active date.
  */
 export function buildAirspaceVectorTileStyle({
   maxAltitude,
-  showClasses,
-  showTypes,
+  filter,
   opacity,
   date,
   overrides: overridesMap,
 }: {
   maxAltitude: number;
-  showClasses: Class[];
-  showTypes: Type[];
+  filter: AirspaceFilter;
   opacity: number;
   date: Date;
   overrides?: globalThis.Map<number, Partial<AirspaceTyped>>;
 }) {
   const overrides = [...(overridesMap ?? getAirspaceOverrides(date))];
-  const overrideExpr = (field: 'icaoClass' | 'type' | 'floorM'): any => {
+  const overrideExpr = (
+    field: 'icaoClass' | 'type' | 'floorM' | 'openClassE',
+    fallback: unknown = ['get', field],
+  ): any => {
     const pairs = overrides.flatMap(([id, o]) => (o[field] !== undefined ? [id, o[field]] : []));
-    return pairs.length > 0 ? ['match', ['id'], ...pairs, ['get', field]] : ['get', field];
+    return pairs.length > 0 ? ['match', ['id'], ...pairs, fallback] : fallback;
   };
+  const openClassEExpr = overrideExpr('openClassE', ['==', ['get', 'openClassE'], true]);
   const icaoClassExpr = overrideExpr('icaoClass');
   const typeExpr = overrideExpr('type');
   const floorMExpr = overrideExpr('floorM');
 
   const visibilityFilter = buildAirspaceMapboxFilter({
-    visibleClasses: showClasses,
-    visibleTypes: showTypes,
+    filter,
     icaoClassExpr,
     typeExpr,
+    openClassEExpr,
   });
 
   return {

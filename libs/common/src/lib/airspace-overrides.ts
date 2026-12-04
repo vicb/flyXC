@@ -15,7 +15,7 @@ export const RESERVED_AIRSPACE_ID_MAX = 99;
  * regardless of which state OpenAIP emitted at tile-build time.
  */
 export type AirspaceOverrideState = Partial<
-  Pick<AirspaceTyped, 'floorM' | 'floorLabel' | 'topM' | 'topLabel' | 'topRefGnd' | 'name'>
+  Pick<AirspaceTyped, 'floorM' | 'floorLabel' | 'topM' | 'topLabel' | 'topRefGnd' | 'name' | 'openClassE'>
 > &
   Pick<AirspaceTyped, 'icaoClass' | 'type'>;
 
@@ -80,8 +80,8 @@ function chamberyTmaSpec(id: number, name: string): AirspaceOverrideSpec {
     id,
     name,
     states: {
-      classE: { icaoClass: Class.E, type: Type.TMA },
-      classD: { icaoClass: Class.D, type: Type.TMA },
+      classE: { icaoClass: Class.E, type: Type.TMA, openClassE: true },
+      classD: { icaoClass: Class.D, type: Type.TMA, openClassE: false },
     },
     resolve: (tzDate, s) => (isChamberyWinterWeekend(tzDate) ? s.classD : s.classE),
   });
@@ -270,4 +270,12 @@ function isChamberyWinterWeekend(tzDate: TZDate): boolean {
  */
 export function getEffectiveAirspaceDate(hasTrack: boolean, timeSec: number): Date {
   return hasTrack && Number.isFinite(timeSec) ? new Date(timeSec * 1000) : new Date();
+}
+
+/**
+ * Returns the UTC hour bucket for {@link getEffectiveAirspaceDate} so renderers
+ * only rebuild across hourly override boundaries (e.g. Chambéry 11:00 UTC).
+ */
+export function getEffectiveAirspaceHour(hasTrack: boolean, timeSec: number): number {
+  return Math.floor(getEffectiveAirspaceDate(hasTrack, timeSec).getTime() / 3_600_000);
 }

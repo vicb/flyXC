@@ -11,18 +11,19 @@ import type SceneView from '@arcgis/core/views/SceneView';
 import type { ArcgisScene } from '@arcgis/map-components/components/arcgis-scene';
 import {
   AirspaceColorCategory,
+  type AirspaceFilter,
   type AirspaceTyped,
   type Bounds2D,
   boundsDistanceSquaredKm,
   clamp,
-  type Class,
   DEG_TO_RAD,
   FNV1A_OFFSET_BASIS,
   fnv1aMix,
+  FREE_FLIGHT_FILTER,
   getEffectiveAirspaceDate,
+  getEffectiveAirspaceHour,
   MAX_AIRSPACE_TILE_ZOOM,
   RESERVED_AIRSPACE_ID_MAX,
-  type Type,
 } from '@flyxc/common';
 import type { PropertyValues } from 'lit';
 import { LitElement } from 'lit';
@@ -85,7 +86,7 @@ const ALL_CATEGORIES = [
   AirspaceColorCategory.Other,
 ];
 
-const FILTER_PROPS = ['map', 'view', 'enabled', 'showAirspace', 'maxAltitude', 'showClasses', 'showTypes', 'hasTrack'];
+const FILTER_PROPS = ['map', 'view', 'enabled', 'showAirspace', 'maxAltitude', 'filter', 'effectiveHour'];
 
 /**
  * Lit component managing 3D extruded airspace volumes in an ArcGIS SceneView when zoomed in >= {@link MIN_3D_ZOOM}.
@@ -106,15 +107,15 @@ export class Airspace3dElement extends connect(store)(LitElement) {
   @state()
   private showAirspace = false;
   @state()
-  private showClasses: Class[] = [];
-  @state()
-  private showTypes: Type[] = [];
+  private filter: AirspaceFilter = FREE_FLIGHT_FILTER;
   @state()
   private opacity = 70;
   @state()
   private multiplier = 1;
   @state()
   private hasTrack = false;
+  @state()
+  private effectiveHour = 0;
 
   private timeSec = 0;
   private graphicsLayer?: GraphicsLayer;
@@ -149,13 +150,13 @@ export class Airspace3dElement extends connect(store)(LitElement) {
   stateChanged(state: RootState): void {
     this.maxAltitude = airspaces.selectMaxAltitude(state);
     this.showAirspace = airspaces.selectShowAirspaces(state);
-    this.showClasses = airspaces.selectShowClasses(state);
-    this.showTypes = airspaces.selectShowTypes(state);
+    this.filter = airspaces.selectAirspaceFilter(state);
     this.opacity = airspaces.selectOpacity(state);
     this.multiplier = arcgis.selectAltitudeMultiplier(state);
     const track = selectCurrentTrack(state);
     this.hasTrack = track != null;
     this.timeSec = app.selectTimeSec(state);
+    this.effectiveHour = getEffectiveAirspaceHour(this.hasTrack, this.timeSec);
   }
 
   protected shouldUpdate(changedProps: PropertyValues): boolean {
@@ -322,8 +323,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         latLon: { lat: pt.lat, lon: pt.lon },
         altitude: this.maxAltitude,
         marginPx: Number.isFinite(pt.z) ? 3 : 0,
-        visibleClasses: this.showClasses,
-        visibleTypes: this.showTypes,
+        filter: this.filter,
         date,
       });
 
@@ -626,8 +626,8 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       Math.round(bounds.xmax * 5),
       Math.round(bounds.ymax * 5),
     ].join(',');
-    const dateKey = this.hasTrack ? date.toISOString().slice(0, 10) : '';
-    const queryKey = `${tilesKey}|${boundsKey}|${this.maxAltitude}|${this.showClasses.join(',')}|${this.showTypes.join(',')}|${dateKey}`;
+    const dateKey = this.hasTrack ? String(this.effectiveHour) : '';
+    const queryKey = `${tilesKey}|${boundsKey}|${this.maxAltitude}|${this.filter.classes.join(',')}|${this.filter.types.join(',')}|${this.filter.showOpenClassE ? 1 : 0}|${dateKey}`;
     if (queryKey === this.lastQueryKey && this.graphicsLayer) {
       if (this.currentAirspaces.some((i) => this.getCullWindow(i.polygon.extent)?.cullKey !== i.cullKey)) {
         this.rebuildMeshes(false);
@@ -657,8 +657,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       tiles,
       bounds,
       maxAltitude: this.maxAltitude,
-      showClasses: this.showClasses,
-      showTypes: this.showTypes,
+      filter: this.filter,
       dateMs: date.getTime(),
       tileServer: import.meta.env.VITE_AIRSPACE_SERVER,
       ...(knownIds ? { knownIds, cacheGeneration: this.workerCacheGeneration } : {}),

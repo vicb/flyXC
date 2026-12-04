@@ -9,7 +9,8 @@ import '@ionic/core/css/typography.css';
 import './app/components/loader-element';
 import './app/components/ui/main-menu';
 
-import type { Class, LatLonAlt, Type } from '@flyxc/common';
+import type { AirspaceFilter, LatLonAlt } from '@flyxc/common';
+import { FREE_FLIGHT_FILTER } from '@flyxc/common';
 import type { NavigationHookCallback } from '@ionic/core';
 import type { PropertyValues, TemplateResult } from 'lit';
 import { html, LitElement } from 'lit';
@@ -289,10 +290,7 @@ export class MapsElement extends connect(store)(LitElement) {
   private units?: units.Units;
 
   @state()
-  private showClasses: Class[] = [];
-
-  @state()
-  private showTypes: Type[] = [];
+  private airspaceFilter: AirspaceFilter = FREE_FLIGHT_FILTER;
 
   @state()
   private isLiveTrack = false;
@@ -331,8 +329,7 @@ export class MapsElement extends connect(store)(LitElement) {
     this.minY = selectChartMinY(state);
     this.maxY = selectChartMaxY(state);
     this.units = unitsSlice.selectUnits(state);
-    this.showClasses = airspaces.selectShowClasses(state);
-    this.showTypes = airspaces.selectShowTypes(state);
+    this.airspaceFilter = airspaces.selectAirspaceFilter(state);
 
     // If a live track is selected, ensure timeSec is within its range.
     const currentLiveId = liveTrack.selectCurrentLiveId(state);
@@ -417,8 +414,7 @@ export class MapsElement extends connect(store)(LitElement) {
                 .minY=${this.minY}
                 .maxY=${this.maxY}
                 .units=${this.units}
-                .showClasses=${this.showClasses}
-                .showTypes=${this.showTypes}
+                .airspaceFilter=${this.airspaceFilter}
                 .isLiveTrack=${this.isLiveTrack}
                 @move=${(e: CustomEvent) => store.dispatch(app.setTimeSec(e.detail.timeSec))}
                 @pin=${(e: CustomEvent) => msg.centerMap.emit(this.coordinatesAt(e.detail.timeSec))}

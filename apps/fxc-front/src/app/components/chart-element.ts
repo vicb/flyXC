@@ -1,5 +1,5 @@
-import type { Class, Type } from '@flyxc/common';
-import { arrayMax, arrayMin, clamp, Flags, isAirspaceVisible, sampleAt } from '@flyxc/common';
+import type { AirspaceFilter } from '@flyxc/common';
+import { arrayMax, arrayMin, clamp, Flags, FREE_FLIGHT_FILTER, isAirspaceVisible, sampleAt } from '@flyxc/common';
 import { ticks } from 'd3-array';
 import type { CSSResult, PropertyValues, SVGTemplateResult, TemplateResult } from 'lit';
 import { css, html, LitElement, svg } from 'lit';
@@ -101,9 +101,7 @@ export class ChartElement extends LitElement {
   @property({ attribute: false })
   units?: units.Units;
   @property({ attribute: false })
-  showClasses: Class[] = [];
-  @property({ attribute: false })
-  showTypes: Type[] = [];
+  airspaceFilter: AirspaceFilter = FREE_FLIGHT_FILTER;
   @property({ type: Boolean })
   isLiveTrack = false;
 
@@ -409,8 +407,7 @@ export class ChartElement extends LitElement {
           [
             this.tracks,
             this.currentTrackId,
-            this.showClasses,
-            this.showTypes,
+            this.airspaceFilter,
             this.width,
             this.height,
             this.chartYAxis,
@@ -575,7 +572,16 @@ export class ChartElement extends LitElement {
     const paths: SVGTemplateResult[] = [];
 
     for (let i = 0; i < airspaces.startSec.length; i++) {
-      if (!isAirspaceVisible(airspaces.icaoClass[i], this.showClasses, airspaces.type[i], this.showTypes)) {
+      if (
+        !isAirspaceVisible(
+          {
+            icaoClass: airspaces.icaoClass[i],
+            type: airspaces.type[i],
+            openClassE: Boolean(airspaces.flags[i] & Flags.OpenClassE),
+          },
+          this.airspaceFilter,
+        )
+      ) {
         continue;
       }
       const startSec = airspaces.startSec[i];

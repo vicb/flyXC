@@ -1,4 +1,13 @@
-import { setUse3d, showClasses, showTypes } from '../airspace-slice';
+import { isAnyOf } from '@reduxjs/toolkit';
+
+import {
+  applyPreset,
+  selectAirspaceFilter,
+  setShowOpenClassE,
+  setUse3d,
+  showClasses,
+  showTypes,
+} from '../airspace-slice';
 import { setPwaInstallCancelled } from '../app-slice';
 import { RETURN_URL_KEY, setReturnUrl } from '../live-track-slice';
 import { setGeolocation } from '../location-slice';
@@ -54,18 +63,11 @@ export function setupStorageSyncListener(startListening: AppStartListening): voi
     },
   });
 
-  // Airspace classes and types
+  // Airspace filter (classes, types, showOpenClassE)
   startListening({
-    actionCreator: showClasses,
-    effect: (action) => {
-      localStorage.setItem('airspaceClasses', JSON.stringify(action.payload));
-    },
-  });
-
-  startListening({
-    actionCreator: showTypes,
-    effect: (action) => {
-      localStorage.setItem('airspaceTypes', JSON.stringify(action.payload));
+    matcher: isAnyOf(showClasses, showTypes, setShowOpenClassE, applyPreset),
+    effect: (_action, listenerApi) => {
+      localStorage.setItem('airspaceFilter', JSON.stringify(selectAirspaceFilter(listenerApi.getState())));
     },
   });
 
