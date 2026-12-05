@@ -128,6 +128,8 @@ export class Airspace3dElement extends connect(store)(LitElement) {
   private categoryFloorLineSymbols = new Map<AirspaceColorCategory, LineSymbol3D>();
   private highlightGraphic?: Graphic;
   private highlightedAirspaceId?: number;
+  // Incremented on each click so that a stale click does not highlight after a newer one.
+  private clickSeq = 0;
   private highlightedMeshData?: AirspaceMeshData;
   private categoryBuckets = new Map(
     AIRSPACE_DRAW_ORDER.map((c) => [c, { parts: [] as AirspaceMeshData[], sigHash: 0 }]),
@@ -266,7 +268,10 @@ export class Airspace3dElement extends connect(store)(LitElement) {
   /**
    * Clears any currently active 3D airspace highlight graphic.
    */
-  public clearHighlight(): void {
+  public clearHighlight(cancelPending = true): void {
+    if (cancelPending) {
+      this.clickSeq++;
+    }
     this.highlightedAirspaceId = undefined;
     this.highlightedMeshData = undefined;
     if (this.highlightGraphic) {
@@ -281,7 +286,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
    * Highlights the selected 3D airspace volume while its popup is displayed.
    */
   public highlightAirspace(item: CachedAirspaceItem): void {
-    this.clearHighlight();
+    this.clearHighlight(false);
     const sampleGroundZ = createGroundSampler(this.sampler);
     const cullBounds = this.getCullWindow(item.polygon.extent)?.cullBounds;
     const meshData =
@@ -304,7 +309,10 @@ export class Airspace3dElement extends connect(store)(LitElement) {
 
   /**
    * Queries 2D airspace vector tiles at the 3D hit locations returned by ArcGIS `SceneView.hitTest`,
-   * highlights the primary matched 3D volume, and opens a popup at the closest matching 3D hit point.
+   * opens a popup at the closest matching 3D hit point, then highlights the primary matched 3D volume.
+   *
+   * The highlight is deferred to the next macrotask after the popup opens because building its mesh
+   * is synchronous and would otherwise delay the popup.
    */
   public async handleClick(
     hitPoints: Array<{ lat: number; lon: number; z?: number }>,
@@ -314,6 +322,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       return;
     }
 
+    const clickSeq = ++this.clickSeq;
     const date = getEffectiveAirspaceDate(this.hasTrack, this.timeSec);
     const airspaces = new Map<number, AirspaceTyped>();
     let popupPoint: { lat: number; lon: number; z?: number } | undefined;
@@ -337,19 +346,30 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       }
     }
 
+    if (clickSeq !== this.clickSeq) {
+      return;
+    }
     this.clearHighlight();
     if (airspaces.size > 0 && popupPoint) {
+      const highlightSeq = this.clickSeq;
       const list = Array.from(airspaces.values());
       const matches = new Map(list.map((asp) => [asp.id, findMatching3dItem(this.currentAirspaces, asp, popupPoint)]));
       const hasZ = Number.isFinite(popupPoint.z);
       const clickAltM = popupPoint.z! / (this.multiplier || 1);
       const gndAltM = hasZ ? createGroundSampler(this.sampler)(popupPoint.lon, popupPoint.lat) : 0;
       sortClickedAirspaces(list, matches, hasZ, clickAltM, gndAltM);
-      const hitItem = matches.get(list[0].id);
-      if (hitItem) {
-        this.highlightAirspace(hitItem);
-      }
       await openAirspacePopup(scene, popupPoint, getAirspaceListHtml(list, this.altitudeUnit), popupPoint.z);
+      const hitItem = matches.get(list[0].id);
+      if (hitItem && highlightSeq === this.clickSeq) {
+        setTimeout(() => {
+          if (highlightSeq === this.clickSeq) {
+            const current = this.currentAirspaces.find((i) => i.airspace.id === hitItem.airspace.id);
+            if (current) {
+              this.highlightAirspace(current);
+            }
+          }
+        });
+      }
     } else {
       await scene.closePopup?.();
     }
