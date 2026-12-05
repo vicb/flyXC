@@ -723,7 +723,7 @@ describe('Airspace3dElement', () => {
     expect(view.stage._layers['lv-1'].pickable).toBe(false);
     expect(view.stage.renderer.navigationDepthCache.getMinimalDepthForArea()).toBeNull();
 
-    // Clicking an active 3D volume queries 2D tiles, highlights the matching 3D volume, and opens popup.
+    // Clicking an active 3D volume queries 2D tiles, opens the popup, then highlights the matching 3D volume.
     hoisted.getAirspaceListMock.mockResolvedValueOnce([
       {
         id: RESERVED_AIRSPACE_ID_MAX + 1,
@@ -738,14 +738,23 @@ describe('Airspace3dElement', () => {
         topLabel: '1200m',
       } as any,
     ]);
+    const findHighlight = () =>
+      hoisted.graphicsLayers[0]?.graphics.find((g: any) => g.attributes?.isAirspaceHighlight);
+    let highlightAtPopup: unknown = null;
+    scene.openPopup.mockImplementationOnce(async () => {
+      highlightAtPopup = findHighlight();
+    });
     await element.handleClick([{ lat: 45.455, lon: 6.005, z: 900 }], scene);
+    // The popup is opened before the highlight mesh is built.
+    expect(highlightAtPopup).toBeUndefined();
+    expect(findHighlight()).toBeUndefined();
+    await vi.runOnlyPendingTimersAsync();
     expect(hoisted.getAirspaceListMock).toHaveBeenCalledTimes(1);
     expect(scene.openPopup).toHaveBeenCalledTimes(1);
     expect(scene.openPopup.mock.calls[0][0].location.z).toBe(900);
 
     // Selected airspace volume is highlighted on the GraphicsLayer.
-    const highlight = hoisted.graphicsLayers[0].graphics.find((g: any) => g.attributes?.isAirspaceHighlight);
-    expect(highlight).toBeDefined();
+    expect(findHighlight()).toBeDefined();
 
     // Clicking an empty location without airspace clears the highlight and closes any open popup.
     hoisted.getAirspaceListMock.mockResolvedValueOnce([]);
@@ -923,6 +932,7 @@ describe('Airspace3dElement', () => {
       },
     ] as any[]);
     await element.handleClick([{ lat: 48.02, lon: 30.77, z: 600 }], scene);
+    await vi.runOnlyPendingTimersAsync();
     const tiedPopup = scene.openPopup.mock.calls[1][0];
     const tiedContent = tiedPopup.content.shadowRoot?.innerHTML ?? tiedPopup.content.innerHTML;
     expect(tiedContent.indexOf('SMALL RESTRICTED')).toBeLessThan(tiedContent.indexOf('LARGE CTR'));
