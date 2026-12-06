@@ -1,9 +1,9 @@
 // Do not use "process" because the global "process.env" is
 // replaced at build time by Vite.
 import nodeProcess from 'node:process';
-import * as zlib from 'node:zlib';
 
-import { Keys, LIVE_REFRESH_SEC, protos } from '@flyxc/common';
+import type { protos } from '@flyxc/common';
+import { LIVE_REFRESH_SEC } from '@flyxc/common';
 import type { RedisClientMultiCmd } from '@flyxc/common-node';
 import { getDatastore, getRedisClient } from '@flyxc/common-node';
 import type { Datastore } from '@google-cloud/datastore';
@@ -23,7 +23,7 @@ import {
   SHUTDOWN_STATE_PATH,
 } from './app/state/state';
 import { syncFromDatastore } from './app/state/sync';
-import { createLiveTrackGroups, protoToBuffer } from './app/track-groups';
+import { LiveTrackPublisher } from './app/track-groups';
 import { disconnectOgnClient, refreshTrackers } from './app/trackers/refresh';
 import { refreshUfoFleets } from './app/ufos/refresh';
 
@@ -35,6 +35,7 @@ const exitAfterHour = parseFloat(program.opts().exit_hours);
 const exitAfterSec = isNaN(exitAfterHour) ? 0 : Math.round(exitAfterHour * 3600);
 
 let state = createInitState();
+const liveTrackPublisher = new LiveTrackPublisher();
 
 (async () => {
   const datastore = getDatastore();
@@ -91,23 +92,30 @@ async function tick(state: protos.FetcherState, datastore: Datastore) {
 
     const pipeline = redis.multi();
 
-    await updateAll(pipeline, state, datastore);
+    const commitPublish = await updateAll(pipeline, state, datastore);
 
     addStateLogs(pipeline, state);
     await addHostInfo(pipeline);
 
     if (state.nextStopSec > 0 && state.lastTickSec > state.nextStopSec) {
       // We do not need to sync on shutdown as there will be a sync on startup.
-      await pipeline.execTyped(true);
+      await pipeline.execTyped();
+      commitPublish?.();
       state.nextStopSec = state.lastTickSec + exitAfterSec;
       await shutdown(state);
     } else {
       // Sync from Datastore.
       if (state.lastTickSec > state.nextFullSyncSec) {
         const status = await syncFromDatastore(datastore, state, { full: true });
+        if (status.numSync > 0 || status.numDeleted > 0) {
+          liveTrackPublisher.invalidate();
+        }
         addSyncLogs(pipeline, status, state.lastTickSec);
       } else if (state.lastTickSec > state.nextPartialSyncSec) {
         const status = await syncFromDatastore(datastore, state, { full: false });
+        if (status.numSync > 0 || status.numDeleted > 0) {
+          liveTrackPublisher.invalidate();
+        }
         addSyncLogs(pipeline, status, state.lastTickSec);
       }
 
@@ -121,12 +129,16 @@ async function tick(state: protos.FetcherState, datastore: Datastore) {
         addExportLogs(pipeline, success, state.lastTickSec);
       }
 
-      await pipeline.execTyped(true);
+      await pipeline.execTyped();
+      commitPublish?.();
     }
 
     // Handle commands received via Redis
-    await HandleCommand(redis, state, datastore);
+    if (await HandleCommand(redis, state, datastore)) {
+      liveTrackPublisher.invalidate();
+    }
   } catch (e) {
+    liveTrackPublisher.clearHashes();
     console.error(`tick: ${e}`);
     console.log(e);
   } finally {
@@ -135,47 +147,23 @@ async function tick(state: protos.FetcherState, datastore: Datastore) {
 }
 
 // Update every tick.
-async function updateAll(pipeline: RedisClientMultiCmd, state: protos.FetcherState, datastore: Datastore) {
+async function updateAll(
+  pipeline: RedisClientMultiCmd,
+  state: protos.FetcherState,
+  datastore: Datastore,
+): Promise<(() => void) | undefined> {
   try {
-    await Promise.allSettled([refreshTrackers(pipeline, state, redis, datastore), refreshUfoFleets(pipeline, state)]);
+    const results = await Promise.allSettled([
+      refreshTrackers(pipeline, state, redis, datastore),
+      refreshUfoFleets(pipeline, state),
+    ]);
+    const hasNewFixes = results.some((r) => r.status === 'fulfilled' && r.value);
 
-    // Create the binary proto output.
     const nowSec = Math.round(Date.now() / 1000);
-    const trackGroups = createLiveTrackGroups(state, nowSec);
-
-    pipeline
-      .set(
-        Keys.fetcherFullProtoH12,
-        zlib.gzipSync(protoToBuffer(protos.LiveDifferentialTrackGroup.toBinary(trackGroups.fullH12))),
-      )
-      .set(
-        Keys.fetcherFullProtoH24,
-        zlib.gzipSync(protoToBuffer(protos.LiveDifferentialTrackGroup.toBinary(trackGroups.fullH24))),
-      )
-      .set(
-        Keys.fetcherFullProtoH48,
-        zlib.gzipSync(protoToBuffer(protos.LiveDifferentialTrackGroup.toBinary(trackGroups.fullH48))),
-      )
-      .set(Keys.fetcherFullNumTracksH12, trackGroups.fullH12.tracks.length)
-      .set(Keys.fetcherFullNumTracksH24, trackGroups.fullH24.tracks.length)
-      .set(Keys.fetcherFullNumTracksH48, trackGroups.fullH48.tracks.length)
-      .set(
-        Keys.fetcherIncrementalProtoM20,
-        zlib.gzipSync(protoToBuffer(protos.LiveDifferentialTrackGroup.toBinary(trackGroups.incM20))),
-      )
-      .set(
-        Keys.fetcherIncrementalProtoM5,
-        zlib.gzipSync(protoToBuffer(protos.LiveDifferentialTrackGroup.toBinary(trackGroups.incM5))),
-      )
-      .set(Keys.fetcherIncrementalNumTracksM20, trackGroups.incM20.tracks.length)
-      .set(
-        Keys.fetcherPartnersProtoM30,
-        zlib.gzipSync(protoToBuffer(protos.LiveDifferentialTrackGroup.toBinary(trackGroups.partnersM30))),
-      );
+    return liveTrackPublisher.publish(pipeline, state, nowSec, hasNewFixes);
   } catch (e) {
     console.log(`tick error ${e}`);
-  } finally {
-    state.inTick = false;
+    return undefined;
   }
 }
 
