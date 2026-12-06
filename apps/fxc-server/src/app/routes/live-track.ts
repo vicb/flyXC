@@ -3,7 +3,7 @@ import * as zlib from 'node:zlib';
 
 import csurf from '@dr.pogodin/csurf';
 import type { AccountModel, LiveTrackEntity } from '@flyxc/common';
-import { AccountFormModel, Keys, LiveTrackDurationSec, protos } from '@flyxc/common';
+import { AccountFormModel, Keys, LiveTrackBucket, LiveTrackDurationSec, protos } from '@flyxc/common';
 import type { BufferRedisClient, RedisClient } from '@flyxc/common-node';
 import {
   FlyMeValidator,
@@ -24,102 +24,166 @@ import { getUserInfo, isLoggedIn, logout } from './session';
 // Store the token in the session.
 const csrfProtection = csurf();
 
+export type ProtoEncoding = 'gzip' | 'br';
+
+export interface CachedProto {
+  data: Buffer | null;
+  hash: string | null;
+  encoding: ProtoEncoding;
+}
+
 /**
- * Decompresses a gzipped protobuf buffer from Redis.
+ * Parses a Redis hash entry (`"br:<hash>"`, or `null` when written by the legacy gzip fetcher).
+ */
+export function parseHashEntry(rawHash: string | null): { hash: string | null; encoding: ProtoEncoding } {
+  return rawHash?.startsWith('br:') ? { hash: rawHash.slice(3), encoding: 'br' } : { hash: rawHash, encoding: 'gzip' };
+}
+
+/**
+ * Decompresses a compressed protobuf buffer from Redis.
  *
- * @param buffer - Gzip-compressed buffer from Redis.
+ * @param buffer - Compressed buffer from Redis.
+ * @param encoding - Compression encoding (`'gzip'` or `'br'`).
  * @returns Decompressed buffer, or `null` if the input was null.
  */
-export function decompressProto(buffer: Buffer | null): Buffer | null {
-  return buffer ? zlib.gunzipSync(buffer) : null;
+export function decompressProto(buffer: Buffer | null, encoding: ProtoEncoding = 'gzip'): Buffer | null {
+  if (!buffer) {
+    return null;
+  }
+  return encoding === 'br' ? zlib.brotliDecompressSync(buffer) : zlib.gunzipSync(buffer);
 }
+
+const BUCKET_TO_KEY = new Map<string, Keys>([
+  [LiveTrackBucket.M5, Keys.fetcherIncrementalProtoM5],
+  [LiveTrackBucket.M20, Keys.fetcherIncrementalProtoM20],
+  [LiveTrackBucket.H12, Keys.fetcherFullProtoH12],
+  [LiveTrackBucket.H24, Keys.fetcherBucketProtoH24],
+  [LiveTrackBucket.H48, Keys.fetcherBucketProtoH48],
+]);
+
+// Temporary fallback for older clients polling ?sec=...; remove after fxc-front migrates to ?bucket=.
+const LEGACY_SEC_TO_KEY = new Map<number, Keys>([
+  [LiveTrackDurationSec.M5, Keys.fetcherIncrementalProtoM5],
+  [LiveTrackDurationSec.M20, Keys.fetcherIncrementalProtoM20],
+]);
 
 /**
  * Resolves the appropriate Redis key for live tracks based on the requested
- * history duration or incremental window (in seconds).
- *
- * @param fetchSec - Requested duration in seconds.
- * @returns The matching Redis key for incremental or full track data.
+ * bucket or legacy duration in seconds.
  */
-export function resolveLiveTrackKey(fetchSec: number): Keys {
-  switch (fetchSec) {
-    case LiveTrackDurationSec.M5:
-      return Keys.fetcherIncrementalProtoM5;
-    case LiveTrackDurationSec.M20:
-      return Keys.fetcherIncrementalProtoM20;
-    case LiveTrackDurationSec.H24:
-      return Keys.fetcherFullProtoH24;
-    case LiveTrackDurationSec.H48:
-      return Keys.fetcherFullProtoH48;
-    case LiveTrackDurationSec.H12:
-    default:
-      return Keys.fetcherFullProtoH12;
-  }
+export function resolveLiveTrackKey(fetchSec: number, bucket?: string): Keys {
+  return (
+    (bucket ? BUCKET_TO_KEY.get(bucket) : undefined) ?? LEGACY_SEC_TO_KEY.get(fetchSec) ?? Keys.fetcherFullProtoH12
+  );
 }
 
 /**
- * Sends a gzipped protobuf buffer to the client:
- * - If the client accepts gzip, sends with `Content-Encoding: gzip` directly (zero server CPU decompression).
- * - If the client does not accept gzip, decompresses on the fly.
+ * Sends a compressed protobuf buffer to the client:
+ * - Sets `ETag` and returns `304 Not Modified` when `If-None-Match` matches.
+ * - If the client accepts the stored encoding (`gzip` or `br`), sends it directly (zero server CPU decompression).
+ * - Otherwise decompresses on the fly.
  *
- * @param req - Express request object used to check accepted encodings.
+ * @param req - Express request object used to check accepted encodings and `If-None-Match`.
  * @param res - Express response object.
- * @param buffer - The gzipped protobuf buffer (or null).
+ * @param proto - Cached protobuf buffer, hash, and encoding.
  */
-export function sendProtobufResponse(req: Request, res: Response, buffer: Buffer | null): void {
+export function sendProtobufResponse(req: Request, res: Response, proto: CachedProto): void {
   res.set('Content-Type', 'application/x-protobuf');
+  const acceptsStored = req.acceptsEncodings(proto.encoding) === proto.encoding;
 
-  if (!buffer) {
+  if (proto.hash) {
+    const etag = `"${proto.hash}-${acceptsStored ? proto.encoding : 'raw'}"`;
+    res.set('ETag', etag);
+    const ifNoneMatch = req.header?.('if-none-match');
+    if (
+      ifNoneMatch &&
+      ifNoneMatch.split(',').some((tag) => {
+        const trimmed = tag.trim();
+        return trimmed === '*' || trimmed === etag || trimmed === `W/${etag}`;
+      })
+    ) {
+      res.status(304).end();
+      return;
+    }
+  }
+
+  if (!proto.data) {
     res.send(Buffer.alloc(0));
     return;
   }
 
-  if (req.acceptsEncodings('gzip') === 'gzip') {
-    res.set('Content-Encoding', 'gzip');
-    res.send(buffer);
+  if (acceptsStored) {
+    res.set('Content-Encoding', proto.encoding);
+    res.send(proto.data);
   } else {
-    res.send(zlib.gunzipSync(buffer));
+    res.send(decompressProto(proto.data, proto.encoding));
   }
 }
 
 /** In-memory cache TTL for live track protobuf buffers in milliseconds. */
 export const LIVE_TRACK_CACHE_TTL_MS = 20 * 1000;
 
-type CacheEntry = { data: Buffer | null; expiresAtMs: number } | { inFlight: Promise<Buffer | null> };
+/** In-memory cache TTL for historical bucket protobuf buffers in milliseconds. */
+export const HISTORICAL_BUCKET_CACHE_TTL_MS = 10 * 60 * 1000;
+
+type CacheEntry = { proto: CachedProto; expiresAtMs: number } | { inFlight: Promise<CachedProto> };
 
 const protoCache = new Map<string, CacheEntry>();
 
 /**
  * Retrieves a live track buffer from the in-memory cache or falls back to Redis.
+ * On cache expiry, checks `f:live:hashes` first and skips the Redis blob `GET` if unchanged.
  * Deduplicates concurrent in-flight requests for the same key.
  *
+ * @param redis - Standard Redis client (used for `hGet` on `f:live:hashes`).
  * @param bufferRedis - Redis client configured for binary buffers.
  * @param key - Redis key to retrieve.
  * @param ttlMs - Cache TTL in milliseconds (defaults to 20s).
  * @param nowMs - Current timestamp in milliseconds (defaults to Date.now()).
- * @returns The protobuf buffer or null.
+ * @returns The cached protobuf buffer, hash, and encoding.
  */
 export async function getCachedProto(
+  redis: RedisClient,
   bufferRedis: BufferRedisClient,
   key: string,
   ttlMs = LIVE_TRACK_CACHE_TTL_MS,
   nowMs = Date.now(),
-): Promise<Buffer | null> {
+): Promise<CachedProto> {
   const cached = protoCache.get(key);
+  let prevProto: CachedProto | undefined;
   if (cached) {
-    if ('data' in cached && cached.expiresAtMs > nowMs) {
-      return cached.data;
-    }
-    if ('inFlight' in cached) {
+    if ('proto' in cached) {
+      if (cached.expiresAtMs > nowMs) {
+        return cached.proto;
+      }
+      prevProto = cached.proto;
+    } else {
       return cached.inFlight;
     }
   }
 
   const inFlightPromise = (async () => {
     try {
-      const data = (await bufferRedis.get(key)) as Buffer | null;
-      protoCache.set(key, { data, expiresAtMs: nowMs + ttlMs });
-      return data;
+      if (prevProto != null) {
+        const rawHash = ((await redis.hGet(Keys.fetcherLiveHashes, key)) as string | null) ?? null;
+        const { hash, encoding } = parseHashEntry(rawHash);
+        if (hash != null && prevProto.hash === hash && prevProto.encoding === encoding) {
+          protoCache.set(key, { proto: prevProto, expiresAtMs: nowMs + ttlMs });
+          return prevProto;
+        }
+      }
+
+      // Read hash and payload atomically in a single transaction so ETag and bytes match.
+      const [rawHashVal, data] = (await bufferRedis.multi().hGet(Keys.fetcherLiveHashes, key).get(key).execTyped()) as [
+        Buffer | string | null,
+        Buffer | null,
+      ];
+      const rawHash = rawHashVal != null ? rawHashVal.toString('utf8') : null;
+      const { hash, encoding } = parseHashEntry(rawHash);
+      const proto: CachedProto = { data, hash, encoding };
+
+      protoCache.set(key, { proto, expiresAtMs: nowMs + ttlMs });
+      return proto;
     } catch (err) {
       protoCache.delete(key);
       throw err;
@@ -143,20 +207,22 @@ export function clearProtoCache(): void {
  * @param req - Express request object.
  * @param res - Express response object.
  * @param token - The partner authorization token.
+ * @param redis - Standard Redis client (used for `hGet` on `f:live:hashes`).
  * @param bufferRedis - Redis client configured for binary buffers.
  */
 export async function handlePartnerTokenRequest(
   req: Request,
   res: Response,
   token: string,
+  redis: RedisClient,
   bufferRedis: BufferRedisClient,
 ): Promise<Response> {
   switch (token) {
     case SECRETS.FLYME_TOKEN:
     case SECRETS.WING_TOKEN:
     case SECRETS.ZIPLINE_TOKEN: {
-      const liveGroupProtoGzip = await getCachedProto(bufferRedis, Keys.fetcherPartnersProtoM30);
-      const liveGroupProto = decompressProto(liveGroupProtoGzip);
+      const cached = await getCachedProto(redis, bufferRedis, Keys.fetcherPartnersProtoM30);
+      const liveGroupProto = decompressProto(cached.data, cached.encoding);
 
       const liveGroup = liveGroupProto
         ? protos.LiveDifferentialTrackGroup.fromBinary(liveGroupProto)
@@ -233,15 +299,18 @@ export function getTrackerRouter(redis: RedisClient, datastore: Datastore): Rout
     const token = req.header('token');
     if (token) {
       res.set('Cache-Control', 'no-store');
-      return await handlePartnerTokenRequest(req, res, token, bufferRedis);
+      return await handlePartnerTokenRequest(req, res, token, redis, bufferRedis);
     }
 
-    // 2. Handle public live track requests based on requested duration in seconds.
-    res.set('Cache-Control', 'public, max-age=30').vary('Accept-Encoding');
+    // 2. Handle public live track requests based on requested bucket or duration in seconds.
     const sec = Number(req.query.sec ?? 0);
-    const key = resolveLiveTrackKey(sec);
-    const protoBuffer = await getCachedProto(bufferRedis, key);
-    sendProtobufResponse(req, res, protoBuffer);
+    const bucket = typeof req.query.bucket === 'string' ? req.query.bucket : undefined;
+    const key = resolveLiveTrackKey(sec, bucket);
+    const isHistoricalBucket = key === Keys.fetcherBucketProtoH24 || key === Keys.fetcherBucketProtoH48;
+    res.set('Cache-Control', isHistoricalBucket ? 'public, max-age=900' : 'public, max-age=30').vary('Accept-Encoding');
+    const ttlMs = isHistoricalBucket ? HISTORICAL_BUCKET_CACHE_TTL_MS : LIVE_TRACK_CACHE_TTL_MS;
+    const proto = await getCachedProto(redis, bufferRedis, key, ttlMs);
+    sendProtobufResponse(req, res, proto);
   });
 
   // Get the account information.
