@@ -585,7 +585,7 @@ export function mergeLiveTracks(track1: LiveTrack, track2: LiveTrack): LiveTrack
   ensureGndAlt(track2);
 
   const toTrack = LiveTrack.create({
-    name: track1.name ?? track2.name,
+    name: track2.name || track1.name,
     id: track1.id ?? track2.id,
     idStr: track1.idStr ?? track2.idStr,
     lastOutlierFixSec: track2.lastOutlierFixSec ?? track1.lastOutlierFixSec,

@@ -26,7 +26,7 @@ describe('live-track-slice', () => {
     expect(selectGeojson({ liveTrack: state } as any)).toBe(geojson);
   });
 
-  it('updateTrackers transfers the ArrayBuffer without cloning tracks into the worker', async () => {
+  it('updateTrackers fetches buckets in parallel and transfers ArrayBuffers without cloning tracks', async () => {
     const postMessage = vi.fn();
     vi.stubGlobal(
       'Worker',
@@ -35,14 +35,13 @@ describe('live-track-slice', () => {
         postMessage = postMessage;
       },
     );
-    const buffer = new ArrayBuffer(16);
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => ({
-        status: 200,
-        arrayBuffer: async () => buffer,
-      })),
-    );
+    const buffer1 = new ArrayBuffer(16);
+    const buffer2 = new ArrayBuffer(8);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ status: 200, arrayBuffer: async () => buffer1 })
+      .mockResolvedValueOnce({ status: 200, arrayBuffer: async () => buffer2 });
+    vi.stubGlobal('fetch', fetchMock);
 
     try {
       const { initLiveTracking, reducer, updateTrackers } = await import('./live-track-slice');
@@ -53,15 +52,19 @@ describe('live-track-slice', () => {
       const thunk = updateTrackers();
       await thunk(dispatch, () => ({ liveTrack: initialState }) as any, undefined);
 
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock.mock.calls[0][0]).toContain('bucket=h12');
+      expect(fetchMock.mock.calls[1][0]).toContain('bucket=m20');
+
       expect(postMessage).toHaveBeenCalledTimes(1);
       const [payload, transfer] = postMessage.mock.calls[0];
       expect(payload).toEqual({
-        buffer,
+        buffers: [buffer1, buffer2],
         historySec: initialState.historySec,
         isIncremental: false,
       });
       expect('tracks' in payload).toBe(false);
-      expect(transfer).toEqual([buffer]);
+      expect(transfer).toEqual([buffer1, buffer2]);
     } finally {
       vi.unstubAllGlobals();
       vi.restoreAllMocks();

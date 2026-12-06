@@ -5,7 +5,7 @@ import { isUfo, LiveTrackDurationSec, protos, removeBeforeFromLiveTrack, TRACK_G
 import { trackToFeatures, updateLiveTracks } from '../logic/live-track';
 
 export interface Request {
-  buffer: ArrayBuffer;
+  buffers: ArrayBuffer[];
   historySec: number;
   isIncremental: boolean;
 }
@@ -24,24 +24,35 @@ export function createLiveTrackMessageHandler() {
   const featuresById = new Map<string, any[]>();
 
   return (request: Request, nowSec = Math.round(Date.now() / 1000)): Response => {
-    const updates = protos.LiveDifferentialTrackGroup.fromBinary(new Uint8Array(request.buffer));
     const updatedIds = new Set<string>();
-    if (request.isIncremental) {
-      for (const t of updates.tracks) {
-        updatedIds.add(String(t.id ?? t.idStr));
-      }
+    if (!request.isIncremental) {
+      tracksById = {};
+      featuresById.clear();
     }
 
-    const updatedTracks = updateLiveTracks(tracksById, updates, request.isIncremental);
-    if (!request.isIncremental) {
-      featuresById.clear();
+    // Merge each incoming bucket (ordered oldest-to-newest) into tracksById.
+    let merged: protos.LiveTrack[] = [];
+    for (let i = 0; i < request.buffers.length; i++) {
+      const updates = protos.LiveDifferentialTrackGroup.fromBinary(new Uint8Array(request.buffers[i]));
+      if (request.isIncremental) {
+        for (const t of updates.tracks) {
+          updatedIds.add(String(t.id ?? t.idStr));
+        }
+      }
+      merged = updateLiveTracks(tracksById, updates, true);
+      if (i < request.buffers.length - 1) {
+        tracksById = {};
+        for (const t of merged) {
+          tracksById[String(t.id ?? t.idStr)] = t;
+        }
+      }
     }
 
     const nextTracksById: { [id: string]: protos.LiveTrack } = {};
     const tracks: protos.LiveTrack[] = [];
     const features: any[] = [];
 
-    for (const prevTrack of updatedTracks) {
+    for (const prevTrack of merged) {
       const id = String(prevTrack.id ?? prevTrack.idStr);
       const dropBeforeSec = nowSec - (isUfo(prevTrack.flags[0]) ? LiveTrackDurationSec.UfoH1 : request.historySec);
       const track = removeBeforeFromLiveTrack(prevTrack, dropBeforeSec);

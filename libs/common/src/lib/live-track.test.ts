@@ -691,6 +691,33 @@ describe('IsSimplifiableFix', () => {
 });
 
 describe('mergeLiveTracks', () => {
+  it('should prefer the newer track name when non-empty', () => {
+    const older: LiveTrack = {
+      id: 1,
+      name: 'Old Name',
+      timeSec: [10],
+      lat: [45],
+      lon: [6],
+      alt: [1000],
+      gndAlt: [500],
+      flags: [1],
+      extra: {},
+    };
+    const newer: LiveTrack = {
+      id: 1,
+      name: 'New Name',
+      timeSec: [20],
+      lat: [45.1],
+      lon: [6.1],
+      alt: [1100],
+      gndAlt: [500],
+      flags: [1],
+      extra: {},
+    };
+    expect(mergeLiveTracks(older, newer).name).toBe('New Name');
+    expect(mergeLiveTracks(older, { ...newer, name: '' }).name).toBe('Old Name');
+  });
+
   it('should merge 2 empty tracks', () => {
     const track = LiveTrack.create();
     expect(mergeLiveTracks(track, track)).toEqual(track);

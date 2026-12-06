@@ -140,21 +140,23 @@ export const updateTrackers = createAsyncThunk('liveTrack/fetch', async (_: unde
     const state = (api.getState() as RootState).liveTrack;
     const nowMs = Date.now();
     const lastFetchAgeSec = (nowMs - state.fetchMillis) / 1000;
-    const { fetchSec, isIncremental } = getFetchParameters(lastFetchAgeSec, state.historySec);
-    const response = await fetch(`${import.meta.env.VITE_API_SERVER}/api/live/tracks.pbf?sec=${fetchSec}`);
-    if (response.status === 200) {
-      const buffer = await response.arrayBuffer();
+    const { buckets, isIncremental } = getFetchParameters(lastFetchAgeSec, state.historySec);
+    const responses = await Promise.all(
+      buckets.map((bucket) => fetch(`${import.meta.env.VITE_API_SERVER}/api/live/tracks.pbf?bucket=${bucket}`)),
+    );
+    if (responses.every((res) => res.status === 200)) {
+      const buffers = await Promise.all(responses.map((res) => res.arrayBuffer()));
       trackWorker?.postMessage(
         {
-          buffer,
+          buffers,
           historySec: state.historySec,
           isIncremental,
         },
-        [buffer],
+        buffers,
       );
       api.dispatch(trackSlice.actions.setFetchMillis(nowMs));
     } else {
-      response.body?.cancel?.();
+      responses.forEach((res) => res.body?.cancel?.());
     }
   } catch (e) {
     console.error(e);
