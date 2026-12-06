@@ -65,10 +65,9 @@ export async function syncFromDatastore(
         }
       }
 
+      status.numSync = syncedId.size;
       start = results[1].endCursor;
     } while (results[1].moreResults != datastore.NO_MORE_RESULTS);
-
-    status.numSync = syncedId.size;
 
     // Delete unseen ids on full sync.
     if (full) {

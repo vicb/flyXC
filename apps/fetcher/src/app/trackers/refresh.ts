@@ -52,13 +52,14 @@ export function disconnectOgnClient(): void {
  * @param state - The FetcherState object containing current state information.
  * @param redis - The Redis client for caching data.
  * @param datastore - The Datastore instance for storing data.
+ * @returns Whether any pilot received new fixes or status updates.
  */
 export async function refreshTrackers(
   pipeline: RedisClientMultiCmd,
   state: protos.FetcherState,
   redis: RedisClient,
   datastore: Datastore,
-) {
+): Promise<boolean> {
   const fetchers = [
     new InreachFetcher(state, pipeline),
     new SpotFetcher(state, pipeline),
@@ -98,6 +99,7 @@ export async function refreshTrackers(
   }
   const elevationUpdates = await patchTracksElevation(tracksToPatch);
   addElevationLogs(pipeline, elevationUpdates, state.lastTickSec);
+  return updatedPilots.size > 0 || trackerUpdates.some((u) => (u.trackerStatus?.size ?? 0) > 0);
 }
 
 /**

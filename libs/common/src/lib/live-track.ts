@@ -330,35 +330,66 @@ function ensureGndAlt(track: LiveTrack): void {
 }
 
 /**
- * Returns a copy of `track` sliced from `startIndex` onward, reindexing `extra` entries.
+ * Returns a copy of `track` sliced to `[startIndex, endIndex)`, reindexing `extra` entries.
  */
-export function sliceLiveTrack(track: LiveTrack, startIndex: number): LiveTrack {
-  if (startIndex <= 0) {
+export function sliceLiveTrack(track: LiveTrack, startIndex: number, endIndex = track.timeSec.length): LiveTrack {
+  const len = track.timeSec.length;
+  const start = Math.max(0, startIndex);
+  const end = Math.min(len, endIndex);
+  if (start === 0 && end === len) {
     return track;
+  }
+  if (start >= end) {
+    return LiveTrack.create({
+      name: track.name,
+      id: track.id,
+      idStr: track.idStr,
+      lastOutlierFixSec: track.lastOutlierFixSec,
+    });
   }
   const extra: { [key: number]: LiveExtra } = {};
   if (track.extra) {
     for (const index in track.extra) {
       const srcIndex = Number(index);
-      if (srcIndex >= startIndex) {
+      if (srcIndex >= start && srcIndex < end) {
         const item = track.extra[srcIndex];
         if (item) {
-          extra[srcIndex - startIndex] = { ...item };
+          extra[srcIndex - start] = { ...item };
         }
       }
     }
   }
-  const len = track.timeSec.length;
   return {
     ...track,
-    timeSec: track.timeSec.slice(startIndex),
-    lat: track.lat.slice(startIndex),
-    lon: track.lon.slice(startIndex),
-    alt: track.alt.slice(startIndex),
-    gndAlt: track.gndAlt?.length === len ? track.gndAlt.slice(startIndex) : track.gndAlt,
-    flags: track.flags?.length === len ? track.flags.slice(startIndex) : track.flags,
+    timeSec: track.timeSec.slice(start, end),
+    lat: track.lat.slice(start, end),
+    lon: track.lon.slice(start, end),
+    alt: track.alt.slice(start, end),
+    gndAlt: track.gndAlt?.length === len ? track.gndAlt.slice(start, end) : track.gndAlt,
+    flags: track.flags?.length === len ? track.flags.slice(start, end) : track.flags,
     extra,
   };
+}
+
+/**
+ * Returns a copy of `track` keeping fixes with `fromSec <= timeSec` (and `timeSec <= toSec` when provided).
+ */
+export function sliceLiveTrackByTime(track: LiveTrack, fromSec: number, toSec?: number): LiveTrack {
+  const len = track.timeSec.length;
+  if (len === 0) {
+    return track;
+  }
+
+  ensureGndAlt(track);
+
+  if (fromSec > track.timeSec[len - 1] || (toSec != null && toSec < track.timeSec[0])) {
+    return sliceLiveTrack(track, 0, 0);
+  }
+
+  const startIndex = fromSec <= track.timeSec[0] ? 0 : findFirstIndex(track.timeSec, fromSec, Comparison.GREATER_EQUAL);
+  const endIndex =
+    toSec == null || toSec >= track.timeSec[len - 1] ? len : findFirstIndex(track.timeSec, toSec, Comparison.GREATER);
+  return sliceLiveTrack(track, startIndex, endIndex);
 }
 
 /**
@@ -369,32 +400,7 @@ export function sliceLiveTrack(track: LiveTrack, startIndex: number): LiveTrack 
  * @returns The trimmed track, or the original track if no fixes are strictly before timeSec.
  */
 export function removeBeforeFromLiveTrack(track: LiveTrack, timeSec: number): LiveTrack {
-  const len = track.timeSec.length;
-  if (len === 0) {
-    return track;
-  }
-
-  ensureGndAlt(track);
-
-  // Fast boundary checks in O(1):
-  // 1. If timeSec is before or at the first fix, no fixes are strictly before timeSec.
-  if (timeSec <= track.timeSec[0]) {
-    return track;
-  }
-
-  // 2. If timeSec is strictly after the last fix, all fixes are dropped.
-  if (timeSec > track.timeSec[len - 1]) {
-    return LiveTrack.create({
-      name: track.name,
-      id: track.id,
-      idStr: track.idStr,
-      lastOutlierFixSec: track.lastOutlierFixSec,
-    });
-  }
-
-  // Find the first index whose time is >= timeSec.
-  const numToDelete = findFirstIndex(track.timeSec, timeSec, Comparison.GREATER_EQUAL);
-  return sliceLiveTrack(track, numToDelete);
+  return sliceLiveTrackByTime(track, timeSec);
 }
 
 /**

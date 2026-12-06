@@ -15,7 +15,7 @@ import { pushListCap } from '@flyxc/common-node';
 import { AviantFetcher } from './aviant';
 import type { UfoFleetUpdates } from './ufo';
 
-export async function refreshUfoFleets(pipeline: RedisClientMultiCmd, state: protos.FetcherState) {
+export async function refreshUfoFleets(pipeline: RedisClientMultiCmd, state: protos.FetcherState): Promise<boolean> {
   const fetchers = [new AviantFetcher(state, pipeline)];
 
   const updatePromises = await Promise.allSettled(fetchers.map((f) => f.refresh(LIVE_FETCH_TIMEOUT_SEC)));
@@ -33,6 +33,7 @@ export async function refreshUfoFleets(pipeline: RedisClientMultiCmd, state: pro
   }
 
   applyUfoFleetUpdates(state, fleetUpdates, Math.round(Date.now() / 1000), pipeline);
+  return fleetUpdates.some((u) => u.deltas.size > 0);
 }
 
 export function applyUfoFleetUpdates(

@@ -118,12 +118,17 @@ export function addStateLogs(pipeline: RedisClientMultiCmd, state: protos.Fetche
   }
 }
 
-// Handle the commands received via REDIS.
+/**
+ * Handles commands received via Redis.
+ *
+ * @returns Whether a datastore sync updated any pilot state.
+ */
 export async function HandleCommand(
   redis: RedisClient,
   state: protos.FetcherState,
   datastore: Datastore,
-): Promise<void> {
+): Promise<boolean> {
+  let didSync = false;
   try {
     const [cmdCapture, cmdExport, cmdSyncCount, cmdSyncFull] = await redis
       .multi()
@@ -159,6 +164,7 @@ export async function HandleCommand(
         pipeline.del(Keys.fetcherCmdSyncIncCount);
       } else if (count > 0) {
         const status = await syncFromDatastore(datastore, state, { full: false });
+        didSync ||= status.numSync > 0 || status.numDeleted > 0;
         pipeline.decrBy(Keys.fetcherCmdSyncIncCount, count);
         addSyncLogs(pipeline, status, state.lastTickSec);
       }
@@ -167,6 +173,7 @@ export async function HandleCommand(
 
     if (cmdSyncFull != null) {
       const status = await syncFromDatastore(datastore, state, { full: true });
+      didSync ||= status.numSync > 0 || status.numDeleted > 0;
       const pipeline = redis.multi();
       pipeline.del(Keys.fetcherCmdSyncFull);
       addSyncLogs(pipeline, status, state.lastTickSec);
@@ -175,4 +182,5 @@ export async function HandleCommand(
   } catch (e) {
     console.error(`[cmd] error:\n${e}`);
   }
+  return didSync;
 }

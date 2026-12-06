@@ -11,6 +11,7 @@ import {
   removeBeforeFromLiveTrack,
   simplifyLiveTrack,
   sliceLiveTrack,
+  sliceLiveTrackByTime,
   trackerIdByName,
 } from './live-track';
 
@@ -1380,5 +1381,58 @@ describe('sliceLiveTrack', () => {
     expect(sliced.extra[1]).not.toBe(track.extra[2]);
     expect(track.timeSec).toEqual([10, 20, 30]);
     expect(track.extra[0]).toEqual({ message: 'drop' });
+  });
+
+  it('supports exclusive endIndex and returns empty track when start >= end', () => {
+    const track: LiveTrack = {
+      id: 7,
+      name: 'pilot',
+      timeSec: [10, 20, 30, 40],
+      lat: [11, 21, 31, 41],
+      lon: [12, 22, 32, 42],
+      alt: [13, 23, 33, 43],
+      gndAlt: [14, 24, 34, 44],
+      flags: [1, 2, 3, 4],
+      extra: { 1: { speed: 15 }, 3: { message: 'end' } },
+    };
+
+    const middle = sliceLiveTrack(track, 1, 3);
+    expect(middle.timeSec).toEqual([20, 30]);
+    expect(middle.extra).toEqual({ 0: { speed: 15 } });
+
+    const empty = sliceLiveTrack(track, 2, 2);
+    expect(empty.timeSec).toEqual([]);
+    expect(empty.id).toBe(7);
+    expect(empty.name).toBe('pilot');
+  });
+});
+
+describe('sliceLiveTrackByTime', () => {
+  const track: LiveTrack = {
+    id: 9,
+    name: 'pilot9',
+    timeSec: [100, 200, 300, 400],
+    lat: [1, 2, 3, 4],
+    lon: [5, 6, 7, 8],
+    alt: [10, 20, 30, 40],
+    gndAlt: [0, 0, 0, 0],
+    flags: [1, 2, 3, 4],
+    extra: { 1: { speed: 10 }, 2: { message: 'mid' }, 3: { speed: 30 } },
+  };
+
+  it('keeps inclusive [fromSec, toSec] range and reindexes extra', () => {
+    const sliced = sliceLiveTrackByTime(track, 200, 300);
+    expect(sliced.timeSec).toEqual([200, 300]);
+    expect(sliced.lat).toEqual([2, 3]);
+    expect(sliced.extra).toEqual({ 0: { speed: 10 }, 1: { message: 'mid' } });
+  });
+
+  it('returns original track when all fixes fall inside [fromSec, toSec]', () => {
+    expect(sliceLiveTrackByTime(track, 100, 400)).toBe(track);
+  });
+
+  it('returns empty track when range does not overlap any fixes', () => {
+    expect(sliceLiveTrackByTime(track, 401, 500).timeSec).toEqual([]);
+    expect(sliceLiveTrackByTime(track, 10, 99).timeSec).toEqual([]);
   });
 });

@@ -55,8 +55,6 @@ export enum Keys {
 
   // Full tracks
   fetcherFullProtoH12 = 'f:live:full:proto:h12',
-  fetcherFullProtoH24 = 'f:live:full:proto',
-  fetcherFullProtoH48 = 'f:live:full:proto:48',
   // Number of pilots in full live tracks
   fetcherFullNumTracksH12 = 'f:live:full:size:h12',
   fetcherFullNumTracksH24 = 'f:live:full:size',
