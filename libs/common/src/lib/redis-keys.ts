@@ -67,6 +67,11 @@ export enum Keys {
   // Incremental tracks.
   fetcherIncrementalProtoM20 = 'f:live:inc:long:proto',
   fetcherIncrementalProtoM5 = 'f:live:inc:short:proto',
+  // Disjoint historical buckets (with 2h overlap).
+  fetcherBucketProtoH24 = 'f:live:bucket:h24',
+  fetcherBucketProtoH48 = 'f:live:bucket:h48',
+  // Redis Hash mapping live-track key -> "br:<hash>".
+  fetcherLiveHashes = 'f:live:hashes',
   // Number of pilots in incremental tracks.
   fetcherIncrementalNumTracksM20 = 'f:live:inc:size',
   // [List] Number of filtered outlier fixes by track.

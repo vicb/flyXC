@@ -39,6 +39,30 @@ export const LiveTrackDurationSec = {
 } as const;
 
 /**
+ * Bucket identifiers for public live-track endpoints (`?bucket=...`).
+ */
+export const LiveTrackBucket = {
+  M5: 'm5',
+  M20: 'm20',
+  H12: 'h12',
+  H24: 'h24',
+  H48: 'h48',
+} as const;
+export type LiveTrackBucket = (typeof LiveTrackBucket)[keyof typeof LiveTrackBucket];
+
+/**
+ * Age bounds in seconds (`[now - maxAgeSec, now - minAgeSec]`) for each public bucket.
+ * `H24` and `H48` are disjoint historical slices with a 2h overlap to cover 60m refreshes plus server/HTTP cache TTLs.
+ */
+export const LiveTrackBucketWindowSec: Readonly<Record<LiveTrackBucket, { minAgeSec: number; maxAgeSec: number }>> = {
+  [LiveTrackBucket.M5]: { minAgeSec: 0, maxAgeSec: LiveTrackDurationSec.M5 },
+  [LiveTrackBucket.M20]: { minAgeSec: 0, maxAgeSec: LiveTrackDurationSec.M20 },
+  [LiveTrackBucket.H12]: { minAgeSec: 0, maxAgeSec: LiveTrackDurationSec.H12 },
+  [LiveTrackBucket.H24]: { minAgeSec: 10 * 3600, maxAgeSec: LiveTrackDurationSec.H24 },
+  [LiveTrackBucket.H48]: { minAgeSec: 22 * 3600, maxAgeSec: LiveTrackDurationSec.H48 },
+};
+
+/**
  * Minimum track point intervals for each segment of live tracks.
  */
 export enum LiveTrackPointIntervalSec {
