@@ -40,10 +40,12 @@ describe('createLiveTrackMessageHandler', () => {
       // Full load computes features for both pilots.
       const res1 = handle(
         {
-          buffer: encodeGroup([
-            { id: 1, name: 'Pilot 1', track: track1 },
-            { id: 2, name: 'Pilot 2', track: track2 },
-          ]),
+          buffers: [
+            encodeGroup([
+              { id: 1, name: 'Pilot 1', track: track1 },
+              { id: 2, name: 'Pilot 2', track: track2 },
+            ]),
+          ],
           historySec: 3600,
           isIncremental: false,
         },
@@ -65,7 +67,7 @@ describe('createLiveTrackMessageHandler', () => {
       spy.mockClear();
       const res2 = handle(
         {
-          buffer: encodeGroup([{ id: 1, name: 'Pilot 1', track: delta1 }]),
+          buffers: [encodeGroup([{ id: 1, name: 'Pilot 1', track: delta1 }])],
           historySec: 3600,
           isIncremental: true,
         },
@@ -83,7 +85,7 @@ describe('createLiveTrackMessageHandler', () => {
       spy.mockClear();
       const res3 = handle(
         {
-          buffer: encodeGroup([]),
+          buffers: [encodeGroup([])],
           historySec: 3600,
           isIncremental: true,
         },
@@ -96,7 +98,7 @@ describe('createLiveTrackMessageHandler', () => {
       spy.mockClear();
       const res4 = handle(
         {
-          buffer: encodeGroup([]),
+          buffers: [encodeGroup([])],
           historySec: 3600,
           isIncremental: true,
         },
@@ -107,5 +109,42 @@ describe('createLiveTrackMessageHandler', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('merges multiple disjoint/overlapping buckets sequentially on full load', () => {
+    const handle = createLiveTrackMessageHandler();
+    const bucketH24: protos.LiveTrack = {
+      timeSec: [100, 200],
+      lat: [45, 45.1],
+      lon: [6, 6.1],
+      alt: [1000, 1050],
+      gndAlt: [500, 500],
+      flags: [1, 1],
+      extra: {},
+    };
+    const bucketH12: protos.LiveTrack = {
+      timeSec: [200, 300],
+      lat: [45.1, 45.2],
+      lon: [6.1, 6.2],
+      alt: [1050, 1100],
+      gndAlt: [500, 500],
+      flags: [1, 1],
+      extra: {},
+    };
+
+    const res = handle(
+      {
+        buffers: [
+          encodeGroup([{ id: 1, name: 'Pilot 1', track: bucketH24 }]),
+          encodeGroup([{ id: 1, name: 'Pilot 1', track: bucketH12 }]),
+        ],
+        historySec: 2000,
+        isIncremental: false,
+      },
+      1000,
+    );
+
+    expect(res.tracks).toHaveLength(1);
+    expect(res.tracks[0].timeSec).toEqual([100, 200, 300]);
   });
 });

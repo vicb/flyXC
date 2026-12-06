@@ -10,6 +10,7 @@ import {
   isGroundAltitudeValid,
   isProtectedFix,
   isUfo,
+  LiveTrackBucket,
   LiveTrackDurationSec,
   LiveTrackPointIntervalSec,
   mergeLiveTracks,
@@ -250,27 +251,28 @@ export function updateLiveTracks(
 }
 
 /**
- * Determines the appropriate fetch parameters based on the age of the last fetch and the history duration.
+ * Determines the appropriate buckets to fetch based on the age of the last fetch and the history duration.
  *
- * @param lastFetchAgeSec The age of the last fetch in seconds.
- * @param historySec The history duration in seconds.
- * @returns An object containing the incremental flag and the fetch duration in seconds.
+ * Full loads are ordered oldest-to-newest (plus `M20`) so newer buckets overlay older ones during merging
+ * and initial page loads cover up to 20m of recent fixes even when `H12` is throttled to 5m.
  */
 export function getFetchParameters(
   lastFetchAgeSec: number,
   historySec: number,
-): { isIncremental: boolean; fetchSec: number } {
+): { isIncremental: boolean; buckets: LiveTrackBucket[] } {
   if (lastFetchAgeSec <= LiveTrackDurationSec.M5) {
-    return { isIncremental: true, fetchSec: LiveTrackDurationSec.M5 };
+    return { isIncremental: true, buckets: [LiveTrackBucket.M5] };
   }
   if (lastFetchAgeSec <= LiveTrackDurationSec.M20) {
-    return { isIncremental: true, fetchSec: LiveTrackDurationSec.M20 };
+    return { isIncremental: true, buckets: [LiveTrackBucket.M20] };
   }
-  if (historySec <= LiveTrackDurationSec.H12) {
-    return { isIncremental: false, fetchSec: LiveTrackDurationSec.H12 };
+  const buckets: LiveTrackBucket[] = [];
+  if (historySec > LiveTrackDurationSec.H24) {
+    buckets.push(LiveTrackBucket.H48);
   }
-  if (historySec <= LiveTrackDurationSec.H24) {
-    return { isIncremental: false, fetchSec: LiveTrackDurationSec.H24 };
+  if (historySec > LiveTrackDurationSec.H12) {
+    buckets.push(LiveTrackBucket.H24);
   }
-  return { isIncremental: false, fetchSec: LiveTrackDurationSec.H48 };
+  buckets.push(LiveTrackBucket.H12, LiveTrackBucket.M20);
+  return { isIncremental: false, buckets };
 }

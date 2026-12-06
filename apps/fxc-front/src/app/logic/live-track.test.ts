@@ -1,6 +1,7 @@
 import * as common from '@flyxc/common';
 import {
   differentialEncodeLiveTrack,
+  LiveTrackBucket,
   LiveTrackDurationSec,
   LiveTrackFlag,
   NO_GROUND_ALTITUDE,
@@ -782,47 +783,47 @@ describe('Update live tracks', () => {
     it('should return incremental M5 when lastFetchAgeSec <= M5', () => {
       expect(getFetchParameters(100, LiveTrackDurationSec.H12)).toEqual({
         isIncremental: true,
-        fetchSec: LiveTrackDurationSec.M5,
+        buckets: [LiveTrackBucket.M5],
       });
       expect(getFetchParameters(LiveTrackDurationSec.M5, LiveTrackDurationSec.H12)).toEqual({
         isIncremental: true,
-        fetchSec: LiveTrackDurationSec.M5,
+        buckets: [LiveTrackBucket.M5],
       });
     });
 
     it('should return incremental M20 when lastFetchAgeSec <= M20 and > M5', () => {
       expect(getFetchParameters(600, LiveTrackDurationSec.H12)).toEqual({
         isIncremental: true,
-        fetchSec: LiveTrackDurationSec.M20,
+        buckets: [LiveTrackBucket.M20],
       });
       expect(getFetchParameters(LiveTrackDurationSec.M20, LiveTrackDurationSec.H12)).toEqual({
         isIncremental: true,
-        fetchSec: LiveTrackDurationSec.M20,
+        buckets: [LiveTrackBucket.M20],
       });
     });
 
-    it('should return full H12 when historySec <= H12 and last fetch is old', () => {
+    it('should return full H12 + M20 when historySec <= H12 and last fetch is old', () => {
       expect(getFetchParameters(3600, LiveTrackDurationSec.H12)).toEqual({
         isIncremental: false,
-        fetchSec: LiveTrackDurationSec.H12,
+        buckets: [LiveTrackBucket.H12, LiveTrackBucket.M20],
       });
       expect(getFetchParameters(3600, 40 * 60)).toEqual({
         isIncremental: false,
-        fetchSec: LiveTrackDurationSec.H12,
+        buckets: [LiveTrackBucket.H12, LiveTrackBucket.M20],
       });
     });
 
-    it('should return full H24 when historySec <= H24 and > H12 and last fetch is old', () => {
+    it('should return H24 + H12 + M20 when historySec <= H24 and > H12 and last fetch is old', () => {
       expect(getFetchParameters(3600, LiveTrackDurationSec.H24)).toEqual({
         isIncremental: false,
-        fetchSec: LiveTrackDurationSec.H24,
+        buckets: [LiveTrackBucket.H24, LiveTrackBucket.H12, LiveTrackBucket.M20],
       });
     });
 
-    it('should return full H48 when historySec > H24 and last fetch is old', () => {
+    it('should return H48 + H24 + H12 + M20 when historySec > H24 and last fetch is old', () => {
       expect(getFetchParameters(3600, LiveTrackDurationSec.H48)).toEqual({
         isIncremental: false,
-        fetchSec: LiveTrackDurationSec.H48,
+        buckets: [LiveTrackBucket.H48, LiveTrackBucket.H24, LiveTrackBucket.H12, LiveTrackBucket.M20],
       });
     });
   });
