@@ -122,6 +122,41 @@ export function pointInFlatPolygon(
 }
 
 /**
+ * Computes the minimum distance in meters from `(lon, lat)` to any edge of a flat polygon.
+ */
+export function distanceToFlatPolygonBoundaryM(
+  lon: number,
+  lat: number,
+  coords: ArrayLike<number>,
+  ends: ArrayLike<number>,
+): number {
+  const mPerDegLon = METERS_PER_DEG_LAT * Math.cos((lat * Math.PI) / 180);
+  const px = lon * mPerDegLon;
+  const py = lat * METERS_PER_DEG_LAT;
+  let minDistSq = Infinity;
+  let start = 0;
+  for (let r = 0; r < ends.length; r++) {
+    const end = ends[r];
+    if (end - start >= 6) {
+      let xj = coords[end - 2] * mPerDegLon;
+      let yj = coords[end - 1] * METERS_PER_DEG_LAT;
+      for (let i = start; i < end; i += 2) {
+        const xi = coords[i] * mPerDegLon;
+        const yi = coords[i + 1] * METERS_PER_DEG_LAT;
+        const d2 = pointToSegmentSquared2D(px, py, xj, yj, xi, yi);
+        if (d2 < minDistSq) {
+          minDistSq = d2;
+        }
+        xj = xi;
+        yj = yi;
+      }
+    }
+    start = end;
+  }
+  return Math.sqrt(minDistSq);
+}
+
+/**
  * Returns whether a point (in 256x256 tile pixels) is within a feature's bounding box
  * (with optional `marginPx` buffer).
  */

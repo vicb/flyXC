@@ -362,12 +362,13 @@ export class Map3dElement extends connect(store)(LitElement) {
           store.dispatch(setCurrentTrackId(trackId));
         }
       } else if (this.is3dAirspace) {
-        const hitPoints = results
+        const hitPoints: Parameters<Airspace3dElement['handleClick']>[0] = results
           .filter((r) => r.graphic?.attributes?.isAirspace && r.mapPoint)
           .map((r) => ({
             lat: r.mapPoint.latitude ?? 0,
             lon: r.mapPoint.longitude ?? 0,
             z: r.mapPoint.z,
+            category: r.graphic.attributes.category,
           }));
         if (e.mapPoint) {
           hitPoints.push({

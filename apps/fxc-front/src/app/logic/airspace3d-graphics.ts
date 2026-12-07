@@ -14,6 +14,7 @@ import {
   type AirspaceTyped,
   ASP_CATEGORY_COLOR,
   clamp,
+  distanceToFlatPolygonBoundaryM,
   getAirspaceColorCategory,
   type LatLon,
   MERGED_AIRSPACE_ID_MIN,
@@ -159,6 +160,11 @@ export function findMatching3dItem(
   return undefined;
 }
 
+const SURFACE_TOLERANCE_M = 10;
+
+/**
+ * Returns the vertical distance in meters from `clickAltM` to `[floor, top]` of `asp` (`0` when inside).
+ */
 function verticalDistanceM(asp: AirspaceTyped, clickAltM: number, gndAltM: number): number {
   const floor = asp.floorM + (asp.floorRefGnd ? gndAltM : 0);
   const top = asp.topM + (asp.topRefGnd ? gndAltM : 0);
@@ -166,7 +172,53 @@ function verticalDistanceM(asp: AirspaceTyped, clickAltM: number, gndAltM: numbe
 }
 
 /**
- * Sorts clicked 2D airspaces by 3D vertical proximity to `clickAltM` (when `hasZ`), floor height, and 3D bbox area.
+ * Estimates the distance in meters from the 3D click point to the nearest boundary surface
+ * (side wall, floor cap, or top cap) of an airspace volume.
+ *
+ * Distances within {@link SURFACE_TOLERANCE_M} are snapped to `0` so airspaces that share
+ * a boundary tie cleanly on surface proximity and fall through to area/floor tie-breakers,
+ * while keeping a strict weak ordering for `Array.prototype.sort`.
+ */
+function surfaceDistanceM(
+  asp: AirspaceTyped,
+  item: CachedAirspaceItem | undefined,
+  clickPoint: LatLon,
+  hasZ: boolean,
+  clickAltM: number,
+  gndAltM: number,
+): number {
+  const poly = item?.polygon;
+  const hasPoly = Boolean(poly?.coords && poly.ends);
+  const wallDist = hasPoly
+    ? distanceToFlatPolygonBoundaryM(clickPoint.lon, clickPoint.lat, poly!.coords!, poly!.ends!)
+    : Infinity;
+  let minDist = wallDist;
+  if (hasZ) {
+    const floor = asp.floorM + (asp.floorRefGnd ? gndAltM : 0);
+    const top = asp.topM + (asp.topRefGnd ? gndAltM : 0);
+    const vDist = Math.max(0, floor - clickAltM, clickAltM - top);
+    const sideDist = Math.hypot(wallDist, vDist);
+    const inside = hasPoly && pointInFlatPolygon(clickPoint.lon, clickPoint.lat, poly!.coords!, poly!.ends!);
+    const capDist = Math.hypot(inside ? 0 : wallDist, Math.min(Math.abs(clickAltM - floor), Math.abs(clickAltM - top)));
+    minDist = Math.min(sideDist, capDist);
+  }
+  return minDist <= SURFACE_TOLERANCE_M ? 0 : minDist;
+}
+
+/**
+ * Sorts clicked airspaces in-place so the most likely intended 3D volume comes first (for popup order
+ * and highlighting).
+ *
+ * Ranking criteria (in priority order):
+ * 1. When clicking a 3D airspace mesh (`clickPoint.category != null`):
+ *    a. Hit color category: airspaces matching `clickPoint.category` from `SceneView.hitTest` first, since
+ *       3D airspaces are merged per category graphic.
+ *    b. 3D surface proximity (`surfaceDistanceM`): prefers the airspace whose wall or cap was actually
+ *       clicked over a larger enclosing airspace of the same category (even on sloped terrain where a
+ *       single-point ground sample exceeds the interpolated wall's ceiling).
+ * 2. Vertical containment/proximity (`verticalDistanceM`): airspaces containing `clickAltM` (`0`) first.
+ * 3. 2D bounding-box area: prefers nested/smaller volumes when surfaces tie (e.g. shared walls/caps).
+ * 4. Floor altitude (`floorM`): prefers the lower volume when footprints are identical (stacked airspaces).
  */
 export function sortClickedAirspaces(
   list: AirspaceTyped[],
@@ -174,17 +226,41 @@ export function sortClickedAirspaces(
   hasZ: boolean,
   clickAltM: number,
   gndAltM: number,
+  clickPoint?: LatLon & { category?: AirspaceColorCategory },
 ): void {
+  if (list.length <= 1) {
+    return;
+  }
   const area = (id: number) => {
-    const ext = matches.get(id)?.polygon.extent;
+    const ext = matches.get(id)?.polygon?.extent;
     return ext ? (ext.xmax - ext.xmin) * (ext.ymax - ext.ymin) : Infinity;
   };
   const floorM = (asp: AirspaceTyped) => asp.floorM + (asp.floorRefGnd ? gndAltM : 0);
+  const categoryMismatch = (asp: AirspaceTyped) =>
+    clickPoint?.category == null
+      ? 0
+      : (matches.get(asp.id)?.category ?? getAirspaceColorCategory(asp)) === clickPoint.category
+        ? 0
+        : 1;
+  let surfDist: Map<number, number> | undefined;
+  const getSurfDist = (asp: AirspaceTyped) => {
+    if (!clickPoint) {
+      return 0;
+    }
+    let d = surfDist?.get(asp.id);
+    if (d === undefined) {
+      d = surfaceDistanceM(asp, matches.get(asp.id), clickPoint, hasZ, clickAltM, gndAltM);
+      (surfDist ??= new Map()).set(asp.id, d);
+    }
+    return d;
+  };
+  const isMeshHit = clickPoint?.category != null;
   list.sort(
     (a, b) =>
-      (hasZ
-        ? verticalDistanceM(a, clickAltM, gndAltM) - verticalDistanceM(b, clickAltM, gndAltM) || floorM(a) - floorM(b)
-        : 0) || area(a.id) - area(b.id),
+      (isMeshHit ? categoryMismatch(a) - categoryMismatch(b) || getSurfDist(a) - getSurfDist(b) : 0) ||
+      (hasZ ? verticalDistanceM(a, clickAltM, gndAltM) - verticalDistanceM(b, clickAltM, gndAltM) : 0) ||
+      area(a.id) - area(b.id) ||
+      (hasZ ? floorM(a) - floorM(b) : 0),
   );
 }
 
