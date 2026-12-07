@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-empty-function */
 import * as zlib from 'node:zlib';
 
-import { Keys, LiveTrackBucket, LiveTrackDurationSec, protos } from '@flyxc/common';
+import { Keys, LiveTrackBucket, protos } from '@flyxc/common';
 import type { Request, Response } from 'express';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -55,35 +55,22 @@ describe('live-track routes and helpers', () => {
   });
 
   describe('resolveLiveTrackKey', () => {
-    it('should return ShortIncremental key when sec is M5', () => {
-      expect(resolveLiveTrackKey(LiveTrackDurationSec.M5)).toBe(Keys.fetcherIncrementalProtoM5);
-    });
-
-    it('should return LongIncremental key when sec is M20', () => {
-      expect(resolveLiveTrackKey(LiveTrackDurationSec.M20)).toBe(Keys.fetcherIncrementalProtoM20);
-    });
-
     it('should resolve all buckets when bucket is specified', () => {
-      expect(resolveLiveTrackKey(0, LiveTrackBucket.M5)).toBe(Keys.fetcherIncrementalProtoM5);
-      expect(resolveLiveTrackKey(0, LiveTrackBucket.M20)).toBe(Keys.fetcherIncrementalProtoM20);
-      expect(resolveLiveTrackKey(0, LiveTrackBucket.H12)).toBe(Keys.fetcherFullProtoH12);
-      expect(resolveLiveTrackKey(0, LiveTrackBucket.H24)).toBe(Keys.fetcherBucketProtoH24);
-      expect(resolveLiveTrackKey(0, LiveTrackBucket.H48)).toBe(Keys.fetcherBucketProtoH48);
-    });
-
-    it('should fall back legacy H24 and H48 to FullProtoH12', () => {
-      expect(resolveLiveTrackKey(LiveTrackDurationSec.H24)).toBe(Keys.fetcherFullProtoH12);
-      expect(resolveLiveTrackKey(LiveTrackDurationSec.H48)).toBe(Keys.fetcherFullProtoH12);
+      expect(resolveLiveTrackKey(LiveTrackBucket.M5)).toBe(Keys.fetcherIncrementalProtoM5);
+      expect(resolveLiveTrackKey(LiveTrackBucket.M20)).toBe(Keys.fetcherIncrementalProtoM20);
+      expect(resolveLiveTrackKey(LiveTrackBucket.H12)).toBe(Keys.fetcherFullProtoH12);
+      expect(resolveLiveTrackKey(LiveTrackBucket.H24)).toBe(Keys.fetcherBucketProtoH24);
+      expect(resolveLiveTrackKey(LiveTrackBucket.H48)).toBe(Keys.fetcherBucketProtoH48);
     });
 
     it('should ignore inherited Object.prototype property names in bucket', () => {
-      expect(resolveLiveTrackKey(0, 'constructor')).toBe(Keys.fetcherFullProtoH12);
-      expect(resolveLiveTrackKey(0, '__proto__')).toBe(Keys.fetcherFullProtoH12);
+      expect(resolveLiveTrackKey('constructor')).toBe(Keys.fetcherFullProtoH12);
+      expect(resolveLiveTrackKey('__proto__')).toBe(Keys.fetcherFullProtoH12);
     });
 
-    it('should default to FullProtoH12 for H12 or other values', () => {
-      expect(resolveLiveTrackKey(LiveTrackDurationSec.H12)).toBe(Keys.fetcherFullProtoH12);
-      expect(resolveLiveTrackKey(0)).toBe(Keys.fetcherFullProtoH12);
+    it('should default to FullProtoH12 when bucket is omitted or unknown', () => {
+      expect(resolveLiveTrackKey()).toBe(Keys.fetcherFullProtoH12);
+      expect(resolveLiveTrackKey('unknown')).toBe(Keys.fetcherFullProtoH12);
     });
   });
 
@@ -540,14 +527,14 @@ describe('live-track routes and helpers', () => {
       clearProtoCache();
     });
 
-    it('should set public Cache-Control max-age=30 and resolve key based on sec query param', async () => {
+    it('should set public Cache-Control max-age=30 and resolve key based on bucket query param', async () => {
       const { mockRedis, multiObj } = createRouteMockRedis(null, gzippedData);
       const router = getTrackerRouter(mockRedis, {} as any);
       const headers: Record<string, string> = {};
       const req = {
         method: 'GET',
-        url: `/tracks.pbf?sec=${LiveTrackDurationSec.M5}`,
-        query: { sec: String(LiveTrackDurationSec.M5) },
+        url: `/tracks.pbf?bucket=${LiveTrackBucket.M5}`,
+        query: { bucket: LiveTrackBucket.M5 },
         header: vi.fn().mockReturnValue(undefined),
         acceptsEncodings: vi.fn().mockReturnValue('gzip'),
       } as any;
