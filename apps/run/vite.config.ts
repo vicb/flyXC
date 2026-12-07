@@ -80,7 +80,7 @@ export default defineConfig(({ mode }) => {
     // SSR mode for Node.js
     ssr: {
       external: [
-        '@cwasm/lodepng',
+        '@jsquash/webp',
         '@google-cloud/datastore',
         '@google-cloud/storage',
         '@google-cloud/pubsub',
@@ -96,8 +96,8 @@ export default defineConfig(({ mode }) => {
       include: ['src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],
       server: {
         deps: {
-          // Externalize @cwasm/lodepng so Vitest loads it directly
-          external: ['@cwasm/lodepng'],
+          // Externalize @jsquash/webp so Vitest loads it directly
+          external: ['@jsquash/webp'],
         },
       },
       coverage: {

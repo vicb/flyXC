@@ -13,6 +13,7 @@
     "@flyxc/optimizer": "workspace:*",
     "@googlemaps/js-api-loader": "^2.1.3",
     "@ionic/core": "catalog:",
+    "@jsquash/webp": "catalog:default",
     "@reduxjs/toolkit": "catalog:",
     "@stencil/core": "^4.45.6",
     "d3-array": "^3.2.5",

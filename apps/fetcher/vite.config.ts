@@ -80,7 +80,7 @@ export default defineConfig(({ mode }) => {
     // SSR mode for Node.js
     ssr: {
       external: [
-        '@cwasm/lodepng',
+        '@jsquash/webp',
         '@google-cloud/datastore',
         '@google-cloud/storage',
         '@google-cloud/pubsub',

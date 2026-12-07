@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import lodepng from '@cwasm/lodepng';
-import { diffDecodeTrack, protos } from '@flyxc/common';
+import { diffDecodeTrack, getAltitudeFromTile, protos, TILE_PIXELS } from '@flyxc/common';
+import { nodeTileDecoder } from '@flyxc/common-node';
 
 import { fetchGroundAltitude } from './altitude';
 
@@ -24,25 +24,17 @@ describe('Altitude', () => {
     expect(await fetchGroundAltitude(track)).toMatchSnapshot();
   });
 
-  describe('PNG decoding and altitude parsing', () => {
-    it('should decode a terrarium tile and parse altitude correctly for Mont Blanc', () => {
-      // Tile 10/531/364 contains the Mont Blanc in France (45.8326° N, 6.8652° E).
-      const pbf = readFileSync(path.join(__dirname, 'fixtures', 'x531y364z10.png'));
-      const img = lodepng.decode(pbf);
+  describe('WebP decoding and altitude parsing', () => {
+    it('should decode a Mapterhorn terrarium tile and parse altitude correctly for Mont Blanc', async () => {
+      // Tile 9/265/182 (512x512) contains Mont Blanc in France (45.8326° N, 6.8652° E).
+      const webp = readFileSync(path.join(__dirname, 'fixtures', 'x265y182z9.webp'));
+      const tile = await nodeTileDecoder(webp.buffer.slice(webp.byteOffset, webp.byteOffset + webp.byteLength));
 
-      expect(img.width).toBe(256);
-      expect(img.height).toBe(256);
-      expect(img.data).toBeInstanceOf(Uint8ClampedArray);
-      expect(img.data.length).toBe(256 * 256 * 4);
+      expect(tile).toBeInstanceOf(Int16Array);
+      expect(tile?.length).toBe(TILE_PIXELS);
 
-      // Verify the altitude at the pixel (135, 252) corresponding to the peak of Mont Blanc.
-      const offset = 4 * (256 * 252 + 135);
-      const red = img.data[offset];
-      const green = img.data[offset + 1];
-      const blue = img.data[offset + 2];
-
-      const altitude = Math.round(red * 256 + green + blue / 256 - 32768);
-      expect(altitude).toBe(4757);
+      // Verify the altitude at the pixel (391, 252) corresponding to Mont Blanc.
+      expect(getAltitudeFromTile(tile!, 391, 252)).toBe(4780);
     });
   });
 });
