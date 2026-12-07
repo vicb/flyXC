@@ -943,6 +943,52 @@ describe('Airspace3dElement', () => {
     hoisted.getAirspaceListMock.mockResolvedValue([{ name: 'Airspace list', floorM: 0, topM: 1000 }] as any[]);
   });
 
+  it('prioritizes the airspace whose wall/category was hit over an enclosing lower-floor airspace', async () => {
+    const scene = { openPopup: vi.fn(async () => undefined), closePopup: vi.fn(async () => undefined) } as any;
+    element.map = mockMap;
+    element.view = makeMockView(11, -76.5, 3.6, -76.1, 4.0);
+    element.sampler = { noDataValue: -9999, queryElevation: () => ({ z: 1318 }), on: vi.fn(() => ({ remove: vi.fn() })) } as any;
+    await element.updateComplete;
+    await flushAsync();
+
+    // Enclosing TMA (floor 457m MSL) and nested Restricted zone (floor 0m GND) share the wall at lon -76.29.
+    const tmaCoords = new Float64Array([-76.29, 2.4, -75.1, 2.4, -75.1, 4.3, -76.29, 4.3]);
+    const nestedCoords = new Float64Array([-76.29, 3.8, -76.2, 3.8, -76.2, 3.9, -76.29, 3.9]);
+    const makeItem = (id: number, floorM: number, floorRefGnd: boolean, topM: number, category: AirspaceColorCategory, coords: Float64Array, extent: any) => ({
+      airspace: { id, floorM, floorRefGnd, topM, topRefGnd: false },
+      category,
+      polygon: { coords, ends: new Uint32Array([8]), extent },
+      meshData: { positions: new Float64Array([id, 0, 0]), faces: new Uint32Array([0, 0, 0]) },
+    });
+    (element as any).currentAirspaces = [
+      makeItem(26917, 457, false, 5334, AirspaceColorCategory.Prohibited, tmaCoords, { xmin: -76.29, xmax: -75.1, ymin: 2.4, ymax: 4.3 }),
+      makeItem(24839, 0, true, 1981, AirspaceColorCategory.Restricted, nestedCoords, { xmin: -76.29, xmax: -76.2, ymin: 3.8, ymax: 3.9 }),
+    ];
+
+    const airspaces = [
+      { id: 26917, name: 'TMA CALI', floorM: 457, topM: 5334, type: Type.TMA, icaoClass: Class.D },
+      { id: 24839, name: 'SKR5 NORTE', floorM: 0, floorRefGnd: true, topM: 1981, type: Type.Restricted, icaoClass: Class.SUA },
+    ] as any[];
+
+    // 1. Category priority on shared wall: larger TMA wins when hit category is Prohibited, smaller SKR5 wins for Restricted.
+    hoisted.getAirspaceListMock.mockResolvedValueOnce([...airspaces]);
+    await element.handleClick([{ lat: 3.846, lon: -76.29, z: 1500, category: AirspaceColorCategory.Prohibited }], scene);
+    await vi.runOnlyPendingTimersAsync();
+    expect((element as any).highlightedAirspaceId).toBe(26917);
+
+    // 2. Wall proximity beats smaller area & lower floor: click on larger zone's wall (lon -76.29) away from smaller zone's wall,
+    // even when local ground elevation (2591m) exceeds topM (1981m) along a sloped wall.
+    element.sampler = { noDataValue: -9999, queryElevation: () => ({ z: 2591 }), on: vi.fn(() => ({ remove: vi.fn() })) } as any;
+    (element as any).currentAirspaces = [
+      makeItem(26917, 457, false, 5334, AirspaceColorCategory.Restricted, new Float64Array([-76.4, 3.7, -76.1, 3.7, -76.1, 4.0, -76.4, 4.0]), { xmin: -76.4, xmax: -76.1, ymin: 3.7, ymax: 4.0 }),
+      makeItem(24839, 0, true, 1981, AirspaceColorCategory.Restricted, new Float64Array([-77.4, 2.4, -76.29, 2.4, -76.29, 4.3, -77.4, 4.3]), { xmin: -77.4, xmax: -76.29, ymin: 2.4, ymax: 4.3 }),
+    ];
+    hoisted.getAirspaceListMock.mockResolvedValueOnce([...airspaces]);
+    await element.handleClick([{ lat: 3.846, lon: -76.29, z: 1500, category: AirspaceColorCategory.Restricted }], scene);
+    await vi.runOnlyPendingTimersAsync();
+    expect((element as any).highlightedAirspaceId).toBe(24839);
+  });
+
   it('handles progressive worker responses from coarse (LOD 0) to fine (LOD 1) updating graphic geometry in place', async () => {
     element.map = mockMap;
     element.view = makeMockView(10, 6.0, 45.0, 6.2, 45.2);

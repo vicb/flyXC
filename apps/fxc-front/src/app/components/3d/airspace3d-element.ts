@@ -310,7 +310,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
    * is synchronous and would otherwise delay the popup.
    */
   public async handleClick(
-    hitPoints: Array<{ lat: number; lon: number; z?: number }>,
+    hitPoints: Array<{ lat: number; lon: number; z?: number; category?: AirspaceColorCategory }>,
     scene: ArcgisScene,
   ): Promise<void> {
     if (!this.showAirspace || !this.enabled || hitPoints.length === 0) {
@@ -320,7 +320,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     const clickSeq = ++this.clickSeq;
     const date = getEffectiveAirspaceDate(this.hasTrack, this.timeSec);
     const airspaces = new Map<number, AirspaceTyped>();
-    let popupPoint: { lat: number; lon: number; z?: number } | undefined;
+    let popupPoint: { lat: number; lon: number; z?: number; category?: AirspaceColorCategory } | undefined;
 
     for (const pt of hitPoints) {
       const list = await getAirspaceList({
@@ -352,7 +352,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       const hasZ = Number.isFinite(popupPoint.z);
       const clickAltM = popupPoint.z! / (this.multiplier || 1);
       const gndAltM = hasZ ? createGroundSampler(this.sampler, this.multiplier)(popupPoint.lon, popupPoint.lat) : 0;
-      sortClickedAirspaces(list, matches, hasZ, clickAltM, gndAltM);
+      sortClickedAirspaces(list, matches, hasZ, clickAltM, gndAltM, popupPoint);
       await openAirspacePopup(scene, popupPoint, getAirspaceListHtml(list, this.altitudeUnit), popupPoint.z);
       const hitItem = matches.get(list[0].id);
       if (hitItem && highlightSeq === this.clickSeq) {

@@ -2,6 +2,7 @@ import {
   boundsDistanceSquaredKm,
   boundsOverlap,
   densifyFlatRings,
+  distanceToFlatPolygonBoundaryM,
   isInFeature,
   isPointInFeatureBbox,
   isPointInFlatGeometry,
@@ -52,6 +53,15 @@ describe('geometry', () => {
 
     it('handles degenerate zero-length segments', () => {
       expect(pointToSegmentSquared2D(3, 4, 0, 0, 0, 0)).toBe(25);
+    });
+  });
+
+  describe('distanceToFlatPolygonBoundaryM', () => {
+    it('computes 0 on an edge/closing edge and ~1113m per 0.01 deg lat inside', () => {
+      const coords = new Float64Array([6.0, 45.0, 6.1, 45.0, 6.1, 45.1, 6.0, 45.1]);
+      const ends = new Uint32Array([8]);
+      expect(distanceToFlatPolygonBoundaryM(6.0, 45.05, coords, ends)).toBeCloseTo(0, 6);
+      expect(distanceToFlatPolygonBoundaryM(6.05, 45.01, coords, ends)).toBeCloseTo(1111.39, 1);
     });
   });
 
