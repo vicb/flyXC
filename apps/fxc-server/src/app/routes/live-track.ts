@@ -3,7 +3,7 @@ import * as zlib from 'node:zlib';
 
 import csurf from '@dr.pogodin/csurf';
 import type { AccountModel, LiveTrackEntity } from '@flyxc/common';
-import { AccountFormModel, Keys, LiveTrackBucket, LiveTrackDurationSec, protos } from '@flyxc/common';
+import { AccountFormModel, Keys, LiveTrackBucket, protos } from '@flyxc/common';
 import type { BufferRedisClient, RedisClient } from '@flyxc/common-node';
 import {
   FlyMeValidator,
@@ -33,7 +33,7 @@ export interface CachedProto {
 }
 
 /**
- * Parses a Redis hash entry (`"br:<hash>"`, or `null` when written by the legacy gzip fetcher).
+ * Parses a Redis hash entry (`"br:<hash>"`, or `null` when missing).
  */
 export function parseHashEntry(rawHash: string | null): { hash: string | null; encoding: ProtoEncoding } {
   return rawHash?.startsWith('br:') ? { hash: rawHash.slice(3), encoding: 'br' } : { hash: rawHash, encoding: 'gzip' };
@@ -61,20 +61,11 @@ const BUCKET_TO_KEY = new Map<string, Keys>([
   [LiveTrackBucket.H48, Keys.fetcherBucketProtoH48],
 ]);
 
-// Temporary fallback for older clients polling ?sec=...; remove after fxc-front migrates to ?bucket=.
-const LEGACY_SEC_TO_KEY = new Map<number, Keys>([
-  [LiveTrackDurationSec.M5, Keys.fetcherIncrementalProtoM5],
-  [LiveTrackDurationSec.M20, Keys.fetcherIncrementalProtoM20],
-]);
-
 /**
- * Resolves the appropriate Redis key for live tracks based on the requested
- * bucket or legacy duration in seconds.
+ * Resolves the appropriate Redis key for live tracks based on the requested bucket.
  */
-export function resolveLiveTrackKey(fetchSec: number, bucket?: string): Keys {
-  return (
-    (bucket ? BUCKET_TO_KEY.get(bucket) : undefined) ?? LEGACY_SEC_TO_KEY.get(fetchSec) ?? Keys.fetcherFullProtoH12
-  );
+export function resolveLiveTrackKey(bucket?: string): Keys {
+  return (bucket ? BUCKET_TO_KEY.get(bucket) : undefined) ?? Keys.fetcherFullProtoH12;
 }
 
 /**
@@ -302,10 +293,9 @@ export function getTrackerRouter(redis: RedisClient, datastore: Datastore): Rout
       return await handlePartnerTokenRequest(req, res, token, redis, bufferRedis);
     }
 
-    // 2. Handle public live track requests based on requested bucket or duration in seconds.
-    const sec = Number(req.query.sec ?? 0);
+    // 2. Handle public live track requests based on requested bucket.
     const bucket = typeof req.query.bucket === 'string' ? req.query.bucket : undefined;
-    const key = resolveLiveTrackKey(sec, bucket);
+    const key = resolveLiveTrackKey(bucket);
     const isHistoricalBucket = key === Keys.fetcherBucketProtoH24 || key === Keys.fetcherBucketProtoH48;
     res.set('Cache-Control', isHistoricalBucket ? 'public, max-age=900' : 'public, max-age=30').vary('Accept-Encoding');
     const ttlMs = isHistoricalBucket ? HISTORICAL_BUCKET_CACHE_TTL_MS : LIVE_TRACK_CACHE_TTL_MS;
