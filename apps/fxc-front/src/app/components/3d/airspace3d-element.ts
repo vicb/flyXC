@@ -180,20 +180,12 @@ export class Airspace3dElement extends connect(store)(LitElement) {
 
     const filterOrMapChanged = FILTER_PROPS.some((k) => changedProps.has(k));
 
-    const multiplierChanged = changedProps.has('multiplier');
-    if (multiplierChanged) {
-      this.meshCache.clear();
-      for (const item of this.currentAirspaces) {
-        item.meshData = undefined;
-      }
-    }
-
     if (filterOrMapChanged) {
       this.lastQueryKey = undefined;
       this.scheduleRefresh(true);
-    } else if (multiplierChanged || changedProps.has('sampler')) {
+    } else if (changedProps.has('multiplier') || changedProps.has('sampler')) {
       if (this.currentAirspaces.length > 0) {
-        this.rebuildMeshes(!multiplierChanged);
+        this.rebuildMeshes(changedProps.has('multiplier') ? (changedProps.has('sampler') ? 'all' : 'rescale') : 'ground');
       } else {
         this.scheduleRefresh(true);
       }
@@ -287,12 +279,15 @@ export class Airspace3dElement extends connect(store)(LitElement) {
    */
   public highlightAirspace(item: CachedAirspaceItem): void {
     this.clearHighlight(false);
-    const sampleGroundZ = createGroundSampler(this.sampler);
-    const cullBounds = this.getCullWindow(item.polygon.extent)?.cullBounds;
     const meshData =
       item.meshData ??
       (item.footprint
-        ? extrudeAirspaceFootprint(item.footprint, item.airspace, this.multiplier, sampleGroundZ, { cullBounds })
+        ? extrudeAirspaceFootprint(
+            item.footprint,
+            item.airspace,
+            createGroundSampler(this.sampler, this.multiplier),
+            { cullBounds: this.getCullWindow(item.polygon.extent)?.cullBounds },
+          )
         : null);
     if (!meshData || meshData.positions.length === 0 || meshData.faces.length === 0) {
       return;
@@ -300,9 +295,9 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     this.highlightedAirspaceId = item.airspace.id;
     this.highlightedMeshData = meshData;
     this.highlightGraphic = new Graphic({
-      geometry: createMesh(meshData.positions, meshData.faces, meshData.floorFaceStart),
+      geometry: createMesh(meshData.positions, meshData.faces, meshData.floorFaceStart, this.multiplier),
       symbol: createAirspaceFillSymbol(item.category ?? AirspaceColorCategory.Other, 0.8),
-      attributes: { isAirspace: true, isAirspaceHighlight: true },
+      attributes: { isAirspace: true, isAirspaceHighlight: true, multiplier: this.multiplier },
     });
     this.ensureGraphicsLayer().add(this.highlightGraphic);
   }
@@ -356,7 +351,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       const matches = new Map(list.map((asp) => [asp.id, findMatching3dItem(this.currentAirspaces, asp, popupPoint)]));
       const hasZ = Number.isFinite(popupPoint.z);
       const clickAltM = popupPoint.z! / (this.multiplier || 1);
-      const gndAltM = hasZ ? createGroundSampler(this.sampler)(popupPoint.lon, popupPoint.lat) : 0;
+      const gndAltM = hasZ ? createGroundSampler(this.sampler, this.multiplier)(popupPoint.lon, popupPoint.lat) : 0;
       sortClickedAirspaces(list, matches, hasZ, clickAltM, gndAltM);
       await openAirspacePopup(scene, popupPoint, getAirspaceListHtml(list, this.altitudeUnit), popupPoint.z);
       const hitItem = matches.get(list[0].id);
@@ -383,7 +378,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         return;
       }
       clearTimeout(this.samplerTimer);
-      this.samplerTimer = window.setTimeout(() => this.rebuildMeshes(true), SAMPLER_REFRESH_DEBOUNCE_MS);
+      this.samplerTimer = window.setTimeout(() => this.rebuildMeshes('ground'), SAMPLER_REFRESH_DEBOUNCE_MS);
     });
   }
 
@@ -620,7 +615,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       }
     }
 
-    this.rebuildMeshes(false);
+    this.rebuildMeshes('all');
   }
 
   private async refreshView(): Promise<void> {
@@ -650,7 +645,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     const queryKey = `${tilesKey}|${boundsKey}|${this.maxAltitude}|${this.filter.classes.join(',')}|${this.filter.types.join(',')}|${this.filter.showOpenClassE ? 1 : 0}|${dateKey}`;
     if (queryKey === this.lastQueryKey && this.graphicsLayer) {
       if (this.currentAirspaces.some((i) => this.getCullWindow(i.polygon.extent)?.cullKey !== i.cullKey)) {
-        this.rebuildMeshes(false);
+        this.rebuildMeshes('all');
       }
       return;
     }
@@ -736,14 +731,15 @@ export class Airspace3dElement extends connect(store)(LitElement) {
    *    Polyline + 4 dashed 3D floor Polyline + 4 dashed ground-draped Polyline graphics.
    * 3. FNV-1a Signature Hashing: Skips GPU graphic reallocation when a category's signature is unchanged.
    */
-  private rebuildMeshes(onlyGroundRef: boolean): void {
+  private rebuildMeshes(mode: 'all' | 'ground' | 'rescale'): void {
     if (!this.map || !this.showAirspace) {
       return;
     }
 
     const layer = this.ensureGraphicsLayer();
-    const dirtyCategories = this.extrudeStaleItems(onlyGroundRef);
-    if (onlyGroundRef && dirtyCategories.size === 0) {
+    const onlyGroundRef = mode === 'ground';
+    const dirtyCategories = mode === 'rescale' ? undefined : this.extrudeStaleItems(onlyGroundRef);
+    if (dirtyCategories && onlyGroundRef && dirtyCategories.size === 0) {
       return;
     }
 
@@ -751,13 +747,16 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       const highlightedItem = this.currentAirspaces.find((i) => i.airspace.id === this.highlightedAirspaceId);
       if (!highlightedItem?.meshData) {
         this.clearHighlight();
-      } else if (highlightedItem.meshData !== this.highlightedMeshData) {
+      } else if (
+        highlightedItem.meshData !== this.highlightedMeshData ||
+        this.highlightGraphic.attributes?.multiplier !== this.multiplier
+      ) {
         this.highlightAirspace(highlightedItem);
       }
     }
 
     this.populateCategoryBuckets();
-    this.syncCategoryGraphics(layer, onlyGroundRef ? dirtyCategories : AIRSPACE_DRAW_ORDER);
+    this.syncCategoryGraphics(layer, dirtyCategories && onlyGroundRef ? dirtyCategories : AIRSPACE_DRAW_ORDER);
   }
 
   private getCullWindow(extent?: Bounds2D | null): { cullKey: number; cullBounds: Bounds2D } | undefined {
@@ -785,7 +784,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
    * Re-extrudes cached footprints whose terrain signature, culling window, or LOD changed, returning the affected categories.
    */
   private extrudeStaleItems(onlyGroundRef: boolean): Set<AirspaceColorCategory> {
-    const sampleGroundZ = createGroundSampler(this.sampler);
+    const sampleGroundZ = createGroundSampler(this.sampler, this.multiplier);
     const dirtyCategories = new Set<AirspaceColorCategory>();
     const camLon = this.view?.camera?.position?.longitude ?? this.view?.center?.longitude;
     const camLat = this.view?.camera?.position?.latitude ?? this.view?.center?.latitude;
@@ -837,7 +836,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         continue;
       }
 
-      const meshData = extrudeAirspaceFootprint(item.footprint, item.airspace, this.multiplier, sampleGroundZ, {
+      const meshData = extrudeAirspaceFootprint(item.footprint, item.airspace, sampleGroundZ, {
         maxRidgePasses,
         skipContours,
         cullBounds,
@@ -922,7 +921,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         continue;
       }
 
-      const mergedMesh = parts ? mergeMeshData(parts) : null;
+      const mergedMesh = parts ? mergeMeshData(parts, this.multiplier) : null;
       syncCategoryGraphic(
         this.categoryGraphics,
         category,
@@ -934,7 +933,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         toRemove,
       );
 
-      const topContourPaths = parts ? mergeContourPaths(parts) : [];
+      const topContourPaths = parts ? mergeContourPaths(parts, 'topContourPaths', this.multiplier) : [];
       const polyline =
         topContourPaths.length > 0
           ? new Polyline({ paths: topContourPaths, hasZ: true, spatialReference: { wkid: 4326 } })
@@ -950,7 +949,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
         toRemove,
       );
 
-      const floorContourPaths = parts ? mergeContourPaths(parts, 'floorContourPaths') : [];
+      const floorContourPaths = parts ? mergeContourPaths(parts, 'floorContourPaths', this.multiplier) : [];
       const floorPolyline =
         floorContourPaths.length > 0
           ? new Polyline({ paths: floorContourPaths, hasZ: true, spatialReference: { wkid: 4326 } })

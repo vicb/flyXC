@@ -32,7 +32,7 @@ const FLOOR_STRIPE_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAwElEQVR42sXXWwqAMAxE0bt0F+BOu4iIqCCi9pVMBL970DadwY6nmNlqZovw3dcrnIunIbgkWQjunyMDwfOfqBG8bQwlgq/dqULwd0QUCGrnNBpBy7CIRNA6saIQ9IzNCAS9s9sbwcgF4olg9BbzQjBzlXogmL3PZxF4hIoZBF7JZhSBZ7waQeCd8XoRRATNHgRRabcVQWTkbkEQnftrCBTl4w+BqgF9IVDWsDcE6i74RJBRSO8IslrxhSCzmu+CDY04InNnTDIlAAAAAElFTkSuQmCC';
 
 /**
- * Synchronous terrain elevation sampler returning exaggerated ground elevation in meters at `(lon, lat)`.
+ * Synchronous terrain elevation sampler returning unexaggerated (1x) ground elevation in meters at `(lon, lat)`.
  */
 export type GroundSampler = (lon: number, lat: number) => number;
 
@@ -159,7 +159,6 @@ function refineTerrainCapForRidges(
   tri: Triangulated2D,
   wallRings: FlatRings,
   clearanceM: number,
-  multiplier: number,
   sampleGroundZ: GroundSampler,
   maxPasses = RIDGE_REFINE_MAX_PASSES,
   vertRemap?: Int32Array,
@@ -190,7 +189,7 @@ function refineTerrainCapForRidges(
 
   const cosLat = Math.max(0.1, Math.cos(((minLat + maxLat) * 0.5 * Math.PI) / 180));
   const mPerDegLon = METERS_PER_DEG_LAT * cosLat;
-  const tau = clamp(clearanceM * 0.3, 35, 100) * multiplier;
+  const tau = clamp(clearanceM * 0.3, 35, 100);
   const boundarySegments = buildBoundarySegmentSet(wallRings, vertRemap, usesRawCoords);
   const edgeMidpoint = new Map<number, number>();
   let boundarySplit = false;
@@ -498,17 +497,16 @@ function appendClippedGroundRun(
 }
 
 /**
- * Synchronously extrudes a cached 2D {@link AirspaceFootprint} into raw 3D vertex and index buffers.
+ * Synchronously extrudes a cached 2D {@link AirspaceFootprint} into raw 1x (unexaggerated) 3D vertex and index buffers.
  */
 export function extrudeAirspaceFootprint(
   footprint: AirspaceFootprint,
   airspace: AirspaceTyped,
-  multiplier: number,
   sampleGroundZ: GroundSampler,
   options?: ExtrudeAirspaceFootprintOptions,
 ): AirspaceMeshData | null {
-  const floorOffset = airspace.floorM * multiplier;
-  const topOffset = airspace.topM * multiplier;
+  const floorOffset = airspace.floorM;
+  const topOffset = airspace.topM;
   const sinkZeroFloor = airspace.floorRefGnd && airspace.floorM === 0;
   const hasGroundRef = airspace.floorRefGnd || airspace.topRefGnd;
   const needFloorCap = !sinkZeroFloor;
@@ -532,7 +530,6 @@ export function extrudeAirspaceFootprint(
       terrainTri,
       footprint.wallRings,
       clearanceM ?? 300,
-      multiplier,
       sampleGroundZ,
       maxPasses,
       vertRemap,
@@ -618,7 +615,7 @@ export function extrudeAirspaceFootprint(
     for (let i = start, k = 0; i < end; i += 2, k++) {
       const lon = coords[i];
       const lat = coords[i + 1];
-      // Sample exaggerated terrain elevation once per vertex when any boundary is ground-referenced.
+      // Sample unexaggerated terrain elevation once per vertex when any boundary is ground-referenced.
       const gnd = hasGroundRef ? sampleGroundZ(lon, lat) : 0;
       const rawTop = (airspace.topRefGnd ? gnd : 0) + topOffset;
       const rawFloor = (airspace.floorRefGnd ? gnd : 0) + floorOffset;
@@ -633,7 +630,7 @@ export function extrudeAirspaceFootprint(
 
       // 3. Subsurface skirt sinking: Airspaces starting at GND sink their wall base 250m into the
       // terrain, preventing z-fighting against terrain DEM meshes and eliminating redundant bottom caps.
-      const bottomZ = sinkZeroFloor && topZ > nominalFloor ? nominalFloor - GND_BASE_SINK_M * multiplier : nominalFloor;
+      const bottomZ = sinkZeroFloor && topZ > nominalFloor ? nominalFloor - GND_BASE_SINK_M : nominalFloor;
 
       const p = vCursor * 3;
       positions[p] = lon;
@@ -755,6 +752,7 @@ export function extrudeAirspaceFootprint(
 export function mergeContourPaths(
   parts: AirspaceMeshData[],
   key: 'topContourPaths' | 'floorContourPaths' | 'groundContourPaths' = 'topContourPaths',
+  multiplier = 1,
 ): number[][][] {
   const stride = key === 'groundContourPaths' ? 2 : 3;
   const merged: number[][][] = [];
@@ -768,7 +766,7 @@ export function mergeContourPaths(
       const end = ends[r];
       const path: number[][] = [];
       for (let i = start; i < end; i += stride) {
-        path.push(stride === 3 ? [coords[i], coords[i + 1], coords[i + 2]] : [coords[i], coords[i + 1]]);
+        path.push(stride === 3 ? [coords[i], coords[i + 1], coords[i + 2] * multiplier] : [coords[i], coords[i + 1]]);
       }
       merged.push(path);
       start = end;
@@ -777,23 +775,40 @@ export function mergeContourPaths(
   return merged;
 }
 
+function scaleZInPlace(positions: Float64Array, multiplier: number): void {
+  for (let i = 2; i < positions.length; i += 3) {
+    positions[i] *= multiplier;
+  }
+}
+
 /**
- * Creates an ArcGIS {@link Mesh} geometry from 3D vertex positions and face indices.
+ * Creates an ArcGIS {@link Mesh} geometry from 3D vertex positions and face indices,
+ * scaling Z coordinates by `multiplier` when different from `1` without mutating `positions`.
  */
-export function createMesh(positions: Float64Array, faces: Uint32Array, floorFaceStart = faces.length): Mesh {
+export function createMesh(
+  positions: Float64Array,
+  faces: Uint32Array,
+  floorFaceStart = faces.length,
+  multiplier = 1,
+): Mesh {
+  let scaledPositions = positions;
+  if (multiplier !== 1) {
+    scaledPositions = new Float64Array(positions);
+    scaleZInPlace(scaledPositions, multiplier);
+  }
   const hasFloor = faces.length > floorFaceStart;
   let uv: Float32Array<ArrayBuffer> | undefined;
   if (hasFloor) {
-    const numVerts = positions.length / 3;
+    const numVerts = scaledPositions.length / 3;
     uv = new Float32Array(numVerts * 2);
     if (numVerts > 0) {
       const uvLatPerDeg = 111_000 / FLOOR_PATTERN_SCALE_M;
-      const originLon = positions[0];
-      const originLat = positions[1];
+      const originLon = scaledPositions[0];
+      const originLat = scaledPositions[1];
       const uvLonPerDeg = uvLatPerDeg * Math.cos((originLat * Math.PI) / 180);
       for (let i = 0; i < numVerts; i++) {
-        uv[i * 2] = (positions[i * 3] - originLon) * uvLonPerDeg;
-        uv[i * 2 + 1] = (positions[i * 3 + 1] - originLat) * uvLatPerDeg;
+        uv[i * 2] = (scaledPositions[i * 3] - originLon) * uvLonPerDeg;
+        uv[i * 2 + 1] = (scaledPositions[i * 3 + 1] - originLat) * uvLatPerDeg;
       }
     }
   }
@@ -818,7 +833,7 @@ export function createMesh(positions: Float64Array, faces: Uint32Array, floorFac
     spatialReference: { wkid: 4326 },
     vertexSpace: sharedVertexSpace,
     vertexAttributes: {
-      position: positions as Float64Array<ArrayBuffer>,
+      position: scaledPositions as Float64Array<ArrayBuffer>,
       ...(uv ? { uv } : {}),
     },
     components,
@@ -826,16 +841,16 @@ export function createMesh(positions: Float64Array, faces: Uint32Array, floorFac
 }
 
 /**
- * Merges multiple raw {@link AirspaceMeshData} buffers into a single ArcGIS {@link Mesh}.
+ * Merges multiple raw 1x {@link AirspaceMeshData} buffers into a single ArcGIS {@link Mesh} scaled by `multiplier`.
  */
-export function mergeMeshData(parts: AirspaceMeshData[]): Mesh | null {
+export function mergeMeshData(parts: AirspaceMeshData[], multiplier = 1): Mesh | null {
   if (parts.length === 0) {
     return null;
   }
   if (parts.length === 1) {
     const part = parts[0];
     return part.positions.length > 0 && part.faces.length > 0
-      ? createMesh(part.positions, part.faces, part.floorFaceStart)
+      ? createMesh(part.positions, part.faces, part.floorFaceStart, multiplier)
       : null;
   }
 
@@ -873,6 +888,10 @@ export function mergeMeshData(parts: AirspaceMeshData[]): Mesh | null {
       faces[floorOffset++] = baseVertex + srcFaces[i];
     }
     posOffset += part.positions.length;
+  }
+
+  if (multiplier !== 1) {
+    scaleZInPlace(positions, multiplier);
   }
 
   return createMesh(positions, faces, totalBodyFaces);

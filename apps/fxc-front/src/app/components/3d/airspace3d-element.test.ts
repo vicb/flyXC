@@ -517,14 +517,14 @@ describe('Airspace3dElement', () => {
     expect(prevGraphic.symbol).not.toBe(prevSymbol);
     expect(lineGraphic!.symbol).not.toBe(prevLineSymbol);
 
-    // Changing exaggeration multiplier re-extrudes synchronously and updates Graphic.geometry in place.
+    // Changing exaggeration multiplier reuses cached 1x meshes without re-extrusion and updates Graphic.geometry in place.
     hoisted.state.multiplier = 2;
     store.dispatch({ type: 'TEST_MULTIPLIER' });
     await element.updateComplete;
     await flushAsync();
 
     expect(meshModule.buildAirspaceFootprint).toHaveBeenCalledTimes(2);
-    expect(meshModule.extrudeAirspaceFootprint).toHaveBeenCalledTimes(4);
+    expect(meshModule.extrudeAirspaceFootprint).toHaveBeenCalledTimes(2);
     expect(hoisted.graphicsLayers[0].graphics).toHaveLength(3);
     expect(meshGraphic).toBe(prevGraphic);
     expect(meshGraphic.geometry).not.toBe(prevGeom);
@@ -1498,7 +1498,7 @@ describe('Airspace3dElement', () => {
       footprint: { wallRings: { coords: new Float64Array(0), ends: new Uint32Array(0) }, lod: 1 } as any,
     };
 
-    vi.mocked(meshModule.extrudeAirspaceFootprint).mockImplementation((_fp, _asp, _mult, _sample, opts) => ({
+    vi.mocked(meshModule.extrudeAirspaceFootprint).mockImplementation((_fp, _asp, _sample, opts) => ({
       positions: new Float64Array([6, 45, 500, 6.1, 45, 500, 6.1, 45.1, 1500]),
       faces: new Uint32Array([0, 1, 2]),
       topContourPaths: opts?.skipContours
@@ -1511,7 +1511,6 @@ describe('Airspace3dElement', () => {
     expect(vi.mocked(meshModule.extrudeAirspaceFootprint)).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.anything(),
-      expect.any(Number),
       expect.any(Function),
       expect.objectContaining({ skipContours: true }),
     );
@@ -1523,7 +1522,6 @@ describe('Airspace3dElement', () => {
     expect(vi.mocked(meshModule.extrudeAirspaceFootprint)).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.anything(),
-      expect.any(Number),
       expect.any(Function),
       expect.objectContaining({ skipContours: false }),
     );
