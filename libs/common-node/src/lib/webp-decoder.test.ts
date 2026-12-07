@@ -60,12 +60,15 @@ describe('nodeTileDecoder in common-node', () => {
   });
 
   it('handles concurrent cold-start decodes safely', async () => {
+    vi.resetModules();
+    const { nodeTileDecoder: freshDecoder } = await import('./webp-decoder');
+
     const raw = new Uint8ClampedArray(TILE_PIXELS * 4);
     raw[0] = 128;
     raw[3] = 255;
     const encoded = await encodeLosslessWebp(TILE_SIZE_PX, TILE_SIZE_PX, raw);
 
-    const results = await Promise.all([nodeTileDecoder(encoded), nodeTileDecoder(encoded), nodeTileDecoder(encoded)]);
+    const results = await Promise.all([freshDecoder(encoded), freshDecoder(encoded), freshDecoder(encoded)]);
     for (const res of results) {
       expect(res).toBeInstanceOf(Int16Array);
       expect(res?.[0]).toBe(0);

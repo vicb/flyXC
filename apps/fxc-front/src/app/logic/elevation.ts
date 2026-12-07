@@ -33,7 +33,7 @@ async function loadWasmFallbackDecoder(): Promise<TileDecoder> {
 
 function getElevationService(): ElevationService {
   elevationService ??= new ElevationService({
-    cacheCapacity: 10,
+    cacheCapacity: 50,
     zoom: 9,
     decoder: createBrowserTileDecoder(loadWasmFallbackDecoder),
   });

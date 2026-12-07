@@ -15,19 +15,22 @@ describe('createBrowserTileDecoder', () => {
 
   function setupNativeMocks(width: number, height: number, r = 131, g = 232, b = 0) {
     const close = vi.fn();
-    const createImageBitmapMock = vi.fn().mockResolvedValue({ width, height, close });
+    const bitmapPixels = new Uint8ClampedArray(TILE_PIXELS * 4);
+    for (let i = 0; i < bitmapPixels.length; i += 4) {
+      bitmapPixels[i] = r;
+      bitmapPixels[i + 1] = g;
+      bitmapPixels[i + 2] = b;
+      bitmapPixels[i + 3] = 255;
+    }
+    const bitmap = { width, height, close, _pixels: bitmapPixels };
+    const createImageBitmapMock = vi.fn().mockResolvedValue(bitmap);
     globalThis.createImageBitmap = createImageBitmapMock as unknown as typeof createImageBitmap;
 
-    const rgba = new Uint8ClampedArray(TILE_PIXELS * 4);
-    for (let i = 0; i < rgba.length; i += 4) {
-      rgba[i] = r;
-      rgba[i + 1] = g;
-      rgba[i + 2] = b;
-      rgba[i + 3] = 255;
-    }
-
-    const drawImage = vi.fn();
-    const getImageData = vi.fn(() => ({ data: rgba }));
+    const canvasRgba = new Uint8ClampedArray(TILE_PIXELS * 4);
+    const drawImage = vi.fn((img: typeof bitmap) => {
+      canvasRgba.set(img._pixels);
+    });
+    const getImageData = vi.fn(() => ({ data: canvasRgba }));
     const mockCtx = { globalCompositeOperation: 'source-over', drawImage, getImageData };
     const getContext = vi.fn(() => mockCtx);
 
@@ -35,7 +38,7 @@ describe('createBrowserTileDecoder', () => {
       return { getContext };
     }) as unknown as typeof OffscreenCanvas;
 
-    return { close, createImageBitmapMock, getContext, mockCtx, getImageData, drawImage };
+    return { bitmap, close, createImageBitmapMock, getContext, mockCtx, getImageData, drawImage };
   }
 
   beforeEach(() => {
@@ -43,7 +46,7 @@ describe('createBrowserTileDecoder', () => {
   });
 
   it('decodes natively using createImageBitmap with colorSpaceConversion=none and does not call fallback', async () => {
-    const { close, createImageBitmapMock, getContext, mockCtx } = setupNativeMocks(
+    const { bitmap, close, createImageBitmapMock, drawImage, getContext, mockCtx } = setupNativeMocks(
       TILE_SIZE_PX,
       TILE_SIZE_PX,
       131,
@@ -64,6 +67,7 @@ describe('createBrowserTileDecoder', () => {
     });
     expect(getContext).toHaveBeenCalledWith('2d', { willReadFrequently: true });
     expect(mockCtx.globalCompositeOperation).toBe('copy');
+    expect(drawImage).toHaveBeenCalledWith(bitmap, 0, 0);
     expect(close).toHaveBeenCalledTimes(1);
     expect(loadFallback).not.toHaveBeenCalled();
   });
