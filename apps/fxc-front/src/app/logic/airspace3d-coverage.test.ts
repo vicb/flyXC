@@ -94,6 +94,12 @@ describe('createGroundSampler', () => {
     expect(sample(1, 45)).toBe(0);
     expect(sample(2, 45)).toBe(0);
     expect(sample(3, 45)).toBe(0);
+
+    const scaledSample = createGroundSampler(
+      { noDataValue: -9999, spatialReference: { isWGS84: true, isWebMercator: false }, elevationAt } as any,
+      2,
+    );
+    expect(scaledSample(6, 45)).toBe(425);
   });
 
   it('projects coordinates for WebMercator samplers and falls back to queryElevation for others', () => {

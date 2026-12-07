@@ -452,7 +452,7 @@ export function computeTargetGridM(
 
 /**
  * Builds the 2D wall rings and cap triangulations for an airspace polygon so later
- * exaggeration and terrain updates can re-extrude synchronously without re-triangulating.
+ * terrain updates can re-extrude synchronously without re-triangulating.
  */
 export function buildAirspaceFootprint(
   polygon: AirspacePolygonLike,

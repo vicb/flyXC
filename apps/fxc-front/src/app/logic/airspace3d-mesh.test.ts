@@ -25,8 +25,8 @@ function buildAirspaceMesh({
   sampleGroundZ: GroundSampler;
 }) {
   const footprint = buildAirspaceFootprint(polygon, airspace);
-  const data = footprint ? extrudeAirspaceFootprint(footprint, airspace, multiplier, sampleGroundZ) : null;
-  return data ? mergeMeshData([data]) : null;
+  const data = footprint ? extrudeAirspaceFootprint(footprint, airspace, sampleGroundZ) : null;
+  return data ? mergeMeshData([data], multiplier) : null;
 }
 
 function flattenRings(rings: number[][][]): FlatRings {
@@ -168,8 +168,8 @@ describe('buildAirspaceMesh', () => {
       topRefGnd: false,
     });
 
-    // West half terrain is 300m (< 1000m), east half mountain ridge is 1500m (> 1000m).
-    const sampleGroundZ = vi.fn((lon: number) => (lon < 6.02 ? 300 : 1500));
+    // West half terrain is 200m (< 1000m), east half mountain ridge is 1000m (== topM).
+    const sampleGroundZ = vi.fn((lon: number) => (lon < 6.02 ? 200 : 1000));
 
     const mesh = buildAirspaceMesh({
       polygon,
@@ -197,10 +197,10 @@ describe('buildAirspaceMesh', () => {
     }
 
     // topM * 1.5 = 1500.
-    // West: ground=300 < 1500 -> bottom sinks by 250*1.5=375 -> -75, top is 1500.
+    // West: ground=200 < 1000 -> bottom sinks by 250 -> -50 * 1.5 = -75, top is 1500.
     expect(westZs).toContain(-75);
     expect(westZs).toContain(1500);
-    // East: ground=1500 == topZConst -> topZ clamps to nominalFloor (1500) and does not sink below ground.
+    // East: ground=1000 == topM -> topZ clamps to nominalFloor (1500) and does not sink below ground.
     expect(eastZs).toContain(1500);
     expect(eastZs.some((z) => z < 1400)).toBe(false);
   });
@@ -269,15 +269,20 @@ describe('buildAirspaceMesh', () => {
     const footprint = buildAirspaceFootprint(polygon, airspace);
     expect(footprint).not.toBeNull();
 
-    const data1 = extrudeAirspaceFootprint(footprint!, airspace, 1, () => 400);
+    const data1 = extrudeAirspaceFootprint(footprint!, airspace, () => 400);
     expect(data1).not.toBeNull();
     assertValidMeshIndices(data1!.positions, data1!.faces);
     expect(getZs(data1!.positions).every((z) => z === 600 || z === 1100)).toBe(true);
 
-    const data2 = extrudeAirspaceFootprint(footprint!, airspace, 2, () => 500);
+    // Scaling via mergeMeshData scales Z without mutating the cached 1x positions.
+    const scaled = mergeMeshData([data1!], 2);
+    expect(getZs(scaled!.vertexAttributes.position!).every((z) => z === 1200 || z === 2200)).toBe(true);
+    expect(getZs(data1!.positions).every((z) => z === 600 || z === 1100)).toBe(true);
+
+    const data2 = extrudeAirspaceFootprint(footprint!, airspace, () => 500);
     expect(data2).not.toBeNull();
     assertValidMeshIndices(data2!.positions, data2!.faces);
-    expect(getZs(data2!.positions).every((z) => z === 900 || z === 1900)).toBe(true);
+    expect(getZs(data2!.positions).every((z) => z === 700 || z === 1200)).toBe(true);
   });
 
   it('subdivides concave and holed GND polygons cleanly with typed arrays and preserves holes', () => {
@@ -434,7 +439,7 @@ describe('buildAirspaceMesh', () => {
       ]),
       lod: 1,
     };
-    const mesh = extrudeAirspaceFootprint(footprint, airspace, 1, sampleGroundZ);
+    const mesh = extrudeAirspaceFootprint(footprint, airspace, sampleGroundZ);
     expect(mesh).not.toBeNull();
     const zs = getZs(mesh!.positions);
     // No Z coordinate should exceed topM (3810)
@@ -457,7 +462,7 @@ describe('buildAirspaceMesh', () => {
 
     // Sample with varying ground elevation (1000m at min, 3000m at max)
     const sampleGroundZ = (_lon: number, lat: number) => 1000 + (lat - 45.9) * 20000;
-    const mesh = extrudeAirspaceFootprint(footprint!, airspace, 1, sampleGroundZ);
+    const mesh = extrudeAirspaceFootprint(footprint!, airspace, sampleGroundZ);
     expect(mesh).not.toBeNull();
     const zs = getZs(mesh!.positions);
     const maxZ = Math.max(...zs);
@@ -477,7 +482,7 @@ describe('buildAirspaceMesh', () => {
     const footprint = buildAirspaceFootprint(polygon, airspace);
     expect(footprint).not.toBeNull();
 
-    const meshData = extrudeAirspaceFootprint(footprint!, airspace, 1, () => 0);
+    const meshData = extrudeAirspaceFootprint(footprint!, airspace, () => 0);
     expect(meshData?.topContourPaths).toBeDefined();
     expect(meshData!.topContourPaths!.coords).toBeInstanceOf(Float64Array);
     expect(meshData!.topContourPaths!.ends).toBeInstanceOf(Uint32Array);
@@ -516,7 +521,7 @@ describe('buildAirspaceMesh', () => {
       topM: 1000,
       topRefGnd: false,
     });
-    const gndMeshData = extrudeAirspaceFootprint(footprint!, gndAirspace, 1, () => 200);
+    const gndMeshData = extrudeAirspaceFootprint(footprint!, gndAirspace, () => 200);
     expect(gndMeshData?.groundContourPaths?.coords).toBeInstanceOf(Float64Array);
     expect(gndMeshData?.groundContourPaths?.ends).toBeInstanceOf(Uint32Array);
     const gndTopPaths = mergeContourPaths([gndMeshData!]);
@@ -531,7 +536,7 @@ describe('buildAirspaceMesh', () => {
     expect(mergeContourPaths([gndMeshData!, gndMeshData!], 'groundContourPaths')).toHaveLength(2);
 
     // When terrain exceeds an MSL ceiling on a GND airspace everywhere, emit only the ceiling contour
-    const buriedMeshData = extrudeAirspaceFootprint(footprint!, gndAirspace, 1, () => 1200);
+    const buriedMeshData = extrudeAirspaceFootprint(footprint!, gndAirspace, () => 1200);
     expect(mergeContourPaths([buriedMeshData!])).toHaveLength(1);
     expect(buriedMeshData?.groundContourPaths).toBeUndefined();
 
@@ -544,7 +549,7 @@ describe('buildAirspaceMesh', () => {
       topM: 1524,
       topRefGnd: false,
     });
-    const partialMeshData = extrudeAirspaceFootprint(footprint!, partialAirspace, 1, (lon, lat) =>
+    const partialMeshData = extrudeAirspaceFootprint(footprint!, partialAirspace, (lon, lat) =>
       lon > 6.025 && lat > 45.025 ? 2100 : 400,
     );
     expect(mergeContourPaths([partialMeshData!])).toHaveLength(1);
@@ -557,7 +562,7 @@ describe('buildAirspaceMesh', () => {
     }
 
     // skipContours omits topContourPaths, floorContourPaths, and groundContourPaths
-    const skippedMeshData = extrudeAirspaceFootprint(footprint!, gndAirspace, 1, () => 200, { skipContours: true });
+    const skippedMeshData = extrudeAirspaceFootprint(footprint!, gndAirspace, () => 200, { skipContours: true });
     expect(skippedMeshData?.topContourPaths).toBeUndefined();
     expect(skippedMeshData?.floorContourPaths).toBeUndefined();
     expect(skippedMeshData?.groundContourPaths).toBeUndefined();
@@ -616,7 +621,7 @@ describe('buildAirspaceMesh', () => {
         return d < 0.004 ? 1700 - (d / 0.004) * 700 : 1000;
       };
 
-      const meshData = extrudeAirspaceFootprint(footprint!, airspace, 1, sampleRidge)!;
+      const meshData = extrudeAirspaceFootprint(footprint!, airspace, sampleRidge)!;
       expect(meshData).not.toBeNull();
       assertValidMeshIndices(meshData.positions, meshData.faces);
 
@@ -717,8 +722,8 @@ describe('buildAirspaceMesh', () => {
       const footprint = buildAirspaceFootprint(polygon, airspace)!;
       expect(footprint).not.toBeNull();
 
-      const fullMesh = extrudeAirspaceFootprint(footprint, airspace, 1, () => 200)!;
-      const culledMesh = extrudeAirspaceFootprint(footprint, airspace, 1, () => 200, {
+      const fullMesh = extrudeAirspaceFootprint(footprint, airspace, () => 200)!;
+      const culledMesh = extrudeAirspaceFootprint(footprint, airspace, () => 200, {
         cullBounds: { xmin: 5, xmax: 6, ymin: 45, ymax: 46 },
       })!;
 
@@ -738,7 +743,7 @@ describe('buildAirspaceMesh', () => {
       }
 
       // Completely disjoint cullBounds outside polygon extent produces null cleanly
-      const outside = extrudeAirspaceFootprint(footprint, airspace, 1, () => 200, {
+      const outside = extrudeAirspaceFootprint(footprint, airspace, () => 200, {
         cullBounds: { xmin: 20, xmax: 22, ymin: 20, ymax: 22 },
       });
       expect(outside).toBeNull();
@@ -756,7 +761,7 @@ describe('buildAirspaceMesh', () => {
 
       const footprint = buildAirspaceFootprint(polygon, airspace)!;
       const flatCull = { xmin: 4.5, xmax: 5.5, ymin: 44.5, ymax: 45.5 };
-      const flatMesh = extrudeAirspaceFootprint(footprint, airspace, 1, () => 200, { cullBounds: flatCull })!;
+      const flatMesh = extrudeAirspaceFootprint(footprint, airspace, () => 200, { cullBounds: flatCull })!;
       expect(flatMesh).not.toBeNull();
       // Spanning FL600 roof (topM = 18288) must still be emitted even though outer corners are at 0 and 10
       expect(getZs(flatMesh.positions)).toContain(18288);
@@ -766,7 +771,7 @@ describe('buildAirspaceMesh', () => {
         const d = Math.abs(lat - 45.0);
         return d < 0.01 ? 1500 - (d / 0.01) * 1300 : 200;
       };
-      const ridgeMesh = extrudeAirspaceFootprint(footprint, airspace, 1, sampleRidge, { cullBounds: flatCull })!;
+      const ridgeMesh = extrudeAirspaceFootprint(footprint, airspace, sampleRidge, { cullBounds: flatCull })!;
       assertValidMeshIndices(ridgeMesh.positions, ridgeMesh.faces);
       expect(ridgeMesh.faces.length).toBeGreaterThan(flatMesh.faces.length);
       expect(Math.max(...getZs(ridgeMesh.positions).filter((z) => z < 10000))).toBeGreaterThan(1000);
@@ -931,7 +936,7 @@ describe('buildAirspaceMesh', () => {
       const baseVerts = footprint.wallRings.ends[0] / 2;
 
       // 1. Flat terrain: zero boundary splits
-      const flatMesh = extrudeAirspaceFootprint(footprint, airspace, 1, () => 500)!;
+      const flatMesh = extrudeAirspaceFootprint(footprint, airspace, () => 500)!;
       expect(mergeContourPaths([flatMesh])[0]).toHaveLength(baseVerts);
 
       // 2. Boundary ridge AND boundary valley crossing the perimeter
@@ -944,7 +949,7 @@ describe('buildAirspaceMesh', () => {
         }
         return 1000;
       };
-      const mesh = extrudeAirspaceFootprint(footprint, airspace, 1, sampleRidgeAndValley)!;
+      const mesh = extrudeAirspaceFootprint(footprint, airspace, sampleRidgeAndValley)!;
       assertValidMeshIndices(mesh.positions, mesh.faces);
       const [topPath] = mergeContourPaths([mesh]);
       const [floorPath] = mergeContourPaths([mesh], 'floorContourPaths');
@@ -976,7 +981,7 @@ describe('buildAirspaceMesh', () => {
       const wideFp = buildAirspaceFootprint(widePoly, wideAirspace)!;
       const sampleRidge = (_lon: number, lat: number) =>
         Math.abs(lat - 45.0) < 0.005 ? 1600 - (Math.abs(lat - 45.0) / 0.005) * 600 : 1000;
-      const culledMesh = extrudeAirspaceFootprint(wideFp, wideAirspace, 1, sampleRidge, {
+      const culledMesh = extrudeAirspaceFootprint(wideFp, wideAirspace, sampleRidge, {
         cullBounds: { xmin: 4.9, xmax: 5.2, ymin: 44.9, ymax: 45.1 },
       })!;
       expect(culledMesh).not.toBeNull();
@@ -1010,7 +1015,7 @@ describe('buildAirspaceMesh', () => {
 
       const smallRidge = (_lon: number, lat: number) =>
         Math.abs(lat - 45.005) < 0.002 ? 1500 - (Math.abs(lat - 45.005) / 0.002) * 500 : 1000;
-      const smallMesh = extrudeAirspaceFootprint(smallFp, smallAirspace, 1, smallRidge)!;
+      const smallMesh = extrudeAirspaceFootprint(smallFp, smallAirspace, smallRidge)!;
       assertValidMeshIndices(smallMesh.positions, smallMesh.faces);
       const smallPaths = mergeContourPaths([smallMesh]);
       expect(smallPaths).toHaveLength(2);
@@ -1039,7 +1044,7 @@ describe('buildAirspaceMesh', () => {
 
       // Valley along edge (0, 1) (lon = 6.0, midpoint lat = 45.001) must split when canonicalized
       const cwValley = (lon: number, lat: number) => (lon < 6.0005 && Math.abs(lat - 45.001) < 0.0005 ? 400 : 1000);
-      const cwMesh = extrudeAirspaceFootprint(cwFp, smallAirspace, 1, cwValley)!;
+      const cwMesh = extrudeAirspaceFootprint(cwFp, smallAirspace, cwValley)!;
       assertValidMeshIndices(cwMesh.positions, cwMesh.faces);
       const cwPaths = mergeContourPaths([cwMesh]);
       expect(cwPaths[0].length).toBeGreaterThan(5);

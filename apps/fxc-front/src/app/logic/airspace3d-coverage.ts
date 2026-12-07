@@ -31,12 +31,13 @@ export function isValidElevation(z: unknown, noData?: number | null): z is numbe
 }
 
 /**
- * Creates a fast synchronous ground elevation sampler returning exaggerated elevation in meters.
+ * Creates a fast synchronous ground elevation sampler returning unexaggerated (1x) elevation in meters.
  */
-export function createGroundSampler(sampler?: ElevationSampler): GroundSampler {
+export function createGroundSampler(sampler?: ElevationSampler, multiplier = 1): GroundSampler {
   if (!sampler) {
     return () => 0;
   }
+  const invMultiplier = 1 / (multiplier || 1);
   const noData = sampler.noDataValue;
   const sr = sampler.spatialReference;
   const isWGS84 = sr?.isWGS84;
@@ -57,7 +58,7 @@ export function createGroundSampler(sampler?: ElevationSampler): GroundSampler {
       z = sampler.queryElevation(queryPoint)?.z;
     }
 
-    return isValidElevation(z, noData) ? z : 0;
+    return isValidElevation(z, noData) ? z * invMultiplier : 0;
   };
 }
 
