@@ -1,10 +1,9 @@
-// Retrieves altitude information from AWS Terrarium DEM tiles.
+// Retrieves altitude information from Mapterhorn Terrarium DEM tiles.
 //
 // Docs:
-// - https://registry.opendata.aws/terrain-tiles/
+// - https://mapterhorn.com/
+// - https://mapterhorn.com/data-access/
 // - https://github.com/tilezen/joerd/blob/master/docs/formats.md
-// - https://observablehq.com/@benjaminortizulloa/mapzen-dem
-// - https://www.mapzen.com/blog/terrain-tile-service/
 
 import type { LRU } from 'tiny-lru';
 import { lru } from 'tiny-lru';
@@ -77,10 +76,13 @@ export function nextGroundAltitudeError(gndAlt?: number): number {
 }
 
 // Expected tile size in pixels.
-export const TILE_SIZE_PX = 256;
+export const TILE_SIZE_PX = 512;
 
-// Tile memory size in bytes (256 * 256 * 4 = 262,144 bytes).
-export const BYTES_PER_TILE = TILE_SIZE_PX * TILE_SIZE_PX * 4;
+// Total pixels per tile (512 * 512 = 262,144).
+export const TILE_PIXELS = TILE_SIZE_PX * TILE_SIZE_PX;
+
+// Cached tile memory size in bytes (512 * 512 * 2 = 524,288 bytes using Int16Array).
+export const BYTES_PER_TILE = TILE_PIXELS * Int16Array.BYTES_PER_ELEMENT;
 
 // Default concurrency for tile downloads.
 export const DOWNLOAD_CONCURRENCY_DEFAULT = 5;
@@ -89,10 +91,15 @@ export const DOWNLOAD_CONCURRENCY_DEFAULT = 5;
 export const TIMEOUT_SEC_DEFAULT = 10;
 
 /**
- * Function that decodes a raw tile image buffer into RGBA pixel data (256x256x4 bytes).
+ * Decoded elevation tile storing integer ground altitudes in meters (512x512 Int16Array).
+ */
+export type ElevationTile = Int16Array;
+
+/**
+ * Function that decodes a raw tile image buffer into a 512x512 Int16Array of elevations in meters.
  * Returns null if decoding fails.
  */
-export type TileDecoder = (buffer: ArrayBufferLike) => Uint8ClampedArray | Promise<Uint8ClampedArray | null> | null;
+export type TileDecoder = (buffer: ArrayBuffer) => ElevationTile | Promise<ElevationTile | null> | null;
 
 /**
  * Precomputed Mercator projection constants for a specific zoom level.
@@ -150,7 +157,7 @@ export interface AltitudeResult {
 export type ElevationOptions = {
   /** Zoom level for altitude tiles. */
   zoom: number;
-  /** Function to decode raw tile image buffers into 256x256 RGBA pixel data. */
+  /** Function to decode raw tile image buffers into 512x512 Int16Array elevation data. */
   decoder: TileDecoder;
   /** Default concurrency for tile downloads (defaults to DOWNLOAD_CONCURRENCY_DEFAULT). */
   concurrency?: number;
@@ -184,11 +191,11 @@ export interface ElevationCacheStats {
 }
 
 /**
- * Service for downloading, caching, and sampling elevations from AWS Terrarium DEM tiles.
+ * Service for downloading, caching, and sampling elevations from Mapterhorn Terrarium DEM tiles.
  */
 export class ElevationService {
-  private readonly cache: LRU<Uint8ClampedArray>;
-  private readonly inFlightDownloads = new Map<string, Promise<Uint8ClampedArray | null>>();
+  private readonly cache: LRU<ElevationTile>;
+  private readonly inFlightDownloads = new Map<string, Promise<ElevationTile | null>>();
   private readonly concurrency: number;
   private readonly timeoutSec: number;
   private readonly zoomConstants: ZoomConstants;
@@ -208,7 +215,7 @@ export class ElevationService {
     } else {
       throw new Error('Either cacheCapacity or cacheSizeMb must be provided');
     }
-    this.cache = lru<Uint8ClampedArray>(capacity);
+    this.cache = lru<ElevationTile>(capacity);
     this.concurrency = options.concurrency ?? DOWNLOAD_CONCURRENCY_DEFAULT;
     this.timeoutSec = options.timeoutSec ?? TIMEOUT_SEC_DEFAULT;
     this.zoomConstants = createZoomConstants(options.zoom);
@@ -221,9 +228,9 @@ export class ElevationService {
    * NOTE: This is intended only for tests (e.g., inspecting cache capacity,
    * verifying instance isolation, or injecting mock tile buffers without network calls).
    *
-   * @returns The LRU cache instance holding decoded RGBA pixel buffers.
+   * @returns The LRU cache instance holding decoded Int16Array elevation tiles.
    */
-  getCache(): LRU<Uint8ClampedArray> {
+  getCache(): LRU<ElevationTile> {
     return this.cache;
   }
 
@@ -259,26 +266,25 @@ export class ElevationService {
   }
 
   /**
-   * Downloads a single tile from AWS S3, decodes PNG via pluggable decoder, and caches the RGBA buffer.
+   * Downloads a single tile from Mapterhorn, decodes WebP via pluggable decoder, and caches the Int16Array buffer.
    * In-flight requests are deduplicated.
    *
    * @param url - The tile URL to download.
-   * @returns Object containing the decoded RGBA buffer (or null on failure) and error flag.
+   * @returns `true` if the tile was decoded and cached, `false` on error.
    */
-  private async fetchTile(url: string): Promise<{ rgba: Uint8ClampedArray | null; hasError: boolean }> {
+  private async fetchTile(url: string): Promise<boolean> {
     const cached = this.cache.get(url);
     if (cached !== undefined) {
-      return { rgba: cached, hasError: cached == null };
+      return cached != null;
     }
 
     const existingDownload = this.inFlightDownloads.get(url);
     if (existingDownload) {
-      const rgba = await existingDownload;
-      return { rgba, hasError: rgba == null };
+      return (await existingDownload) != null;
     }
 
     const downloadPromise = (async () => {
-      let rgba: Uint8ClampedArray | null = null;
+      let tile: ElevationTile | null = null;
       try {
         const response = await fetchResponse(url, {
           retry: 3,
@@ -288,23 +294,22 @@ export class ElevationService {
         if (response.ok) {
           const buffer = await response.arrayBuffer();
           const decoded = await this.decoder(buffer);
-          if (decoded != null && decoded.length === BYTES_PER_TILE) {
-            rgba = decoded;
+          if (decoded != null && decoded.length === TILE_PIXELS) {
+            tile = decoded;
           }
         }
       } catch {
         // Error fetching or decoding tile.
       }
-      if (rgba != null) {
-        this.cache.set(url, rgba);
+      if (tile != null) {
+        this.cache.set(url, tile);
       }
-      return rgba;
+      return tile;
     })();
 
     this.inFlightDownloads.set(url, downloadPromise);
     try {
-      const rgba = await downloadPromise;
-      return { rgba, hasError: rgba == null };
+      return (await downloadPromise) != null;
     } finally {
       this.inFlightDownloads.delete(url);
     }
@@ -351,8 +356,7 @@ export class ElevationService {
         concurrency,
         urlsToFetch,
         async (url) => {
-          const result = await this.fetchTile(url);
-          if (result.hasError) {
+          if (!(await this.fetchTile(url))) {
             hasErrors = true;
           }
         },
@@ -369,26 +373,26 @@ export class ElevationService {
 
     let lastTileX = -1;
     let lastTileY = -1;
-    let lastRgba: Uint8ClampedArray | null = null;
+    let lastTile: ElevationTile | null = null;
 
     for (let i = 0; i < len; i++) {
       this.projectLatLonFast(lat[i], lon[i], coords);
       const tileX = coords[0];
       const tileY = coords[1];
 
-      let rgba: Uint8ClampedArray | null;
+      let tile: ElevationTile | null;
       if (tileX === lastTileX && tileY === lastTileY) {
-        rgba = lastRgba;
+        tile = lastTile;
       } else {
         lastTileX = tileX;
         lastTileY = tileY;
         const url = getElevationTileUrl(tileX, tileY, this.zoomConstants.zoom);
-        rgba = this.cache.get(url) ?? null;
-        lastRgba = rgba;
+        tile = this.cache.get(url) ?? null;
+        lastTile = tile;
       }
 
-      if (rgba != null) {
-        altitudes[i] = getAltitudeFromRgba(rgba, coords[2], coords[3]);
+      if (tile != null) {
+        altitudes[i] = getAltitudeFromTile(tile, coords[2], coords[3]);
       } else {
         altitudes[i] = NO_GROUND_ALTITUDE;
         hasErrors = true;
@@ -458,15 +462,15 @@ export class ElevationService {
 }
 
 /**
- * Returns the URL of a Terrarium PNG image from the AWS Open Data dataset.
+ * Returns the URL of a Terrarium WebP tile from Mapterhorn.
  *
  * @param x - Tile X coordinate in Web Mercator projection.
  * @param y - Tile Y coordinate in Web Mercator projection.
  * @param zoom - Zoom level of the tile.
- * @returns Absolute URL to the Terrarium tile PNG on AWS S3.
+ * @returns Absolute URL to the Terrarium WebP tile on Mapterhorn.
  */
 export function getElevationTileUrl(x: number, y: number, zoom: number): string {
-  return `https://elevation-tiles-prod.s3.amazonaws.com/terrarium/${zoom}/${x}/${y}.png`;
+  return `https://tiles.mapterhorn.com/${zoom}/${x}/${y}.webp`;
 }
 
 /**
@@ -557,18 +561,41 @@ export function getUrlList(track: TrackCoordinates, constants: ZoomConstants, ma
   return getElevationUrlList(track.lat, track.lon, constants, maxNumUrls);
 }
 
+const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+
 /**
- * Samples elevation in meters from decoded Terrarium RGBA buffer at in-tile pixel coordinates.
+ * Converts a decoded 512x512 Terrarium RGBA buffer into an Int16Array of integer elevations in meters.
+ * Drops the unused alpha channel and clamps the theoretical +32768 boundary to 32767.
  *
- * @param rgba - Decoded 256x256 RGBA pixel buffer (Uint8ClampedArray).
- * @param pxX - Pixel X offset within the tile (0–255).
- * @param pxY - Pixel Y offset within the tile (0–255).
- * @returns Elevation in meters rounded to the nearest integer.
+ * @param rgba - Decoded 512x512 RGBA pixel buffer (262,144 * 4 bytes).
+ * @returns Int16Array of 262,144 elevations in meters.
  */
-export function getAltitudeFromRgba(rgba: Uint8ClampedArray, pxX: number, pxY: number): number {
-  const offset = ((pxY << 8) | pxX) << 2;
-  const red = rgba[offset];
-  const green = rgba[offset + 1];
-  const blue = rgba[offset + 2];
-  return (red << 8) + green + (blue >> 7) - 32768;
+export function rgbaToElevationTile(rgba: Uint8Array | Uint8ClampedArray): ElevationTile {
+  const elevations = new Int16Array(TILE_PIXELS);
+  if (IS_LITTLE_ENDIAN && (rgba.byteOffset & 3) === 0) {
+    const pixels = new Uint32Array(rgba.buffer, rgba.byteOffset, TILE_PIXELS);
+    for (let i = 0; i < TILE_PIXELS; i++) {
+      const p = pixels[i];
+      const alt = ((p & 0xff) << 8) + ((p >>> 8) & 0xff) + ((p >>> 23) & 1) - 32768;
+      elevations[i] = alt > 32767 ? 32767 : alt;
+    }
+  } else {
+    for (let i = 0, j = 0; j < TILE_PIXELS; i += 4, j++) {
+      const alt = (rgba[i] << 8) + rgba[i + 1] + (rgba[i + 2] >> 7) - 32768;
+      elevations[j] = alt > 32767 ? 32767 : alt;
+    }
+  }
+  return elevations;
+}
+
+/**
+ * Samples elevation in meters from a decoded 512x512 Int16Array elevation tile at in-tile pixel coordinates.
+ *
+ * @param tile - Decoded 512x512 Int16Array elevation tile.
+ * @param pxX - Pixel X offset within the tile (0–511).
+ * @param pxY - Pixel Y offset within the tile (0–511).
+ * @returns Elevation in meters.
+ */
+export function getAltitudeFromTile(tile: ElevationTile, pxX: number, pxY: number): number {
+  return tile[(pxY << 9) | pxX];
 }

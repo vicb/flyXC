@@ -29,7 +29,7 @@ export default [
         {
           ignoredFiles: ['{projectRoot}/vite.config.ts', 'vite.config.ts'],
           ignoredDependencies: [
-            '@cwasm/lodepng',
+            '@jsquash/webp',
             '@dotenvx/dotenvx',
             '@google-cloud/pubsub',
             'jsonc-eslint-parser',

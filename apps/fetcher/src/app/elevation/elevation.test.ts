@@ -18,7 +18,7 @@ describe('patchTracksElevation', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockElevationService = new ElevationService({ cacheCapacity: 10, zoom: 10, decoder: nodeTileDecoder });
+    mockElevationService = new ElevationService({ cacheCapacity: 10, zoom: 9, decoder: nodeTileDecoder });
   });
 
   it('should return immediately when tracks list is empty', async () => {
@@ -32,7 +32,7 @@ describe('patchTracksElevation', () => {
       size: 0,
       max: 10,
       sizeMb: 0,
-      maxMb: 3,
+      maxMb: 5,
     });
     expect(fetchSpy).not.toHaveBeenCalled();
   });

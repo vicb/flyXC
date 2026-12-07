@@ -30,7 +30,7 @@ export const ELEVATION_BATCH_SIZE = 50;
 // Timeout in milliseconds for fetching elevations across all tracks.
 export const ELEVATION_FETCH_TIMEOUT_MS = 10_000;
 
-const defaultElevationService = new ElevationService({ cacheSizeMb: 50, zoom: 10, decoder: nodeTileDecoder });
+const defaultElevationService = new ElevationService({ cacheSizeMb: 50, zoom: 9, decoder: nodeTileDecoder });
 
 export interface TrackElevationPatch {
   track: protos.LiveTrack;
