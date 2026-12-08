@@ -507,7 +507,9 @@ export class ViewItems extends connect(store)(LitElement) {
   }
 
   render(): TemplateResult {
-    const href = `${this.view3d ? '/' : '/3d'}${location.search}`;
+    const basemap = new URLSearchParams(location.search).get('basemap');
+    const map2d = basemap === 'ign' || basemap === 'opentopomap' ? '/topo' : '/';
+    const href = `${this.view3d ? map2d : '/3d'}${location.search}`;
     const icon = this.view3d ? 'la-map' : 'la-globe';
     return html`<ion-item button href=${href} @click=${this.handleSwitch} lines="none" .detail=${false}>
         <i class=${`las la-2x ${icon}`}></i>

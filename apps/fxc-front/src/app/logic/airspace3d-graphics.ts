@@ -8,6 +8,7 @@ import FillSymbol3DLayer from '@arcgis/core/symbols/FillSymbol3DLayer';
 import LineSymbol3D from '@arcgis/core/symbols/LineSymbol3D';
 import LineSymbol3DLayer from '@arcgis/core/symbols/LineSymbol3DLayer';
 import MeshSymbol3D from '@arcgis/core/symbols/MeshSymbol3D';
+import type MapView from '@arcgis/core/views/MapView';
 import type { ArcgisScene } from '@arcgis/map-components/components/arcgis-scene';
 import {
   AirspaceColorCategory,
@@ -94,15 +95,15 @@ export function createAirspaceLineSymbol(
 }
 
 /**
- * Opens the ArcGIS SceneView airspace info popup at `latLon` (and optional `clickZ`).
+ * Opens the airspace info popup at `latLon` (and optional `clickZ`).
  */
 export async function openAirspacePopup(
-  scene: ArcgisScene,
+  view: ArcgisScene | MapView,
   latLon: LatLon,
   html: string,
   clickZ?: number,
 ): Promise<void> {
-  await scene.openPopup({
+  await view.openPopup({
     location: new Point({
       latitude: latLon.lat,
       longitude: latLon.lon,

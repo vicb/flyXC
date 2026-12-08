@@ -1,5 +1,6 @@
 import VectorTileLayer from '@arcgis/core/layers/VectorTileLayer';
 import type Map from '@arcgis/core/Map';
+import type MapView from '@arcgis/core/views/MapView';
 import type { ArcgisScene } from '@arcgis/map-components/components/arcgis-scene';
 import {
   type AirspaceFilter,
@@ -111,7 +112,7 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
     this.requestUpdate();
   }
 
-  public async handleClick(latLon: LatLon, scene: ArcgisScene) {
+  public async handleClick(latLon: LatLon, view: ArcgisScene | MapView) {
     if (!this.showAirspace || !this.enabled) {
       return;
     }
@@ -122,7 +123,7 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
       date: getEffectiveAirspaceDate(this.hasTrack, this.timeSec),
     });
     if (airspaces.length > 0) {
-      await openAirspacePopup(scene, latLon, getAirspaceListHtml(airspaces, this.altitudeUnit));
+      await openAirspacePopup(view, latLon, getAirspaceListHtml(airspaces, this.altitudeUnit));
     }
   }
 

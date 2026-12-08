@@ -20,6 +20,7 @@ import { when } from 'lit/directives/when.js';
 import { connect } from 'pwa-helpers';
 import { registerSW } from 'virtual:pwa-register';
 
+import { hasGoogleMapsKey } from './app/apikey';
 import type { ChartTrack } from './app/components/chart-types';
 import { ChartYAxis } from './app/components/chart-types';
 import type { PWAInstallComponent } from './app/components/pwa-install';
@@ -36,6 +37,7 @@ import {
 } from './app/logic/history';
 import * as msg from './app/logic/messages';
 import { handleServiceWorkerReload } from './app/logic/pwa-lifecycle';
+import { topographicMapPath } from './app/logic/topographic-map';
 import { downloadTracksByGroupIds, downloadTracksByUrls, uploadTracks } from './app/logic/track';
 import type * as units from './app/logic/units';
 import * as airspaces from './app/redux/airspace-slice';
@@ -111,6 +113,7 @@ export class FlyXc extends connect(store)(LitElement) {
         <ion-router .useHash=${false}>
           <ion-route component="maps-element">
             <ion-route url="/" component="map-element" .beforeEnter=${this.before2d}></ion-route>
+            <ion-route url="/topo" component="topographic-map-element" .beforeEnter=${this.beforeTopo}></ion-route>
             <ion-route url="/3d" component="map3d-element" .beforeEnter=${this.before3d}></ion-route>
           </ion-route>
           <ion-route
@@ -190,7 +193,16 @@ export class FlyXc extends connect(store)(LitElement) {
       params.delete(ParamNames.view3d);
       return { redirect: `/3d?${params.toString()}` };
     }
+    if (import.meta.env.DEV && !hasGoogleMapsKey()) {
+      return { redirect: topographicMapPath(params.get('basemap') === 'ign' ? 'ign' : 'opentopomap') };
+    }
     await import('./app/components/2d/map-element');
+    store.dispatch(app.setView3d(false));
+    return true;
+  }
+
+  private async beforeTopo(): Promise<NavigationHookResult> {
+    await import('./app/components/2d/topographic-map-element');
     store.dispatch(app.setView3d(false));
     return true;
   }

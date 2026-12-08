@@ -11,6 +11,7 @@ import { connect } from 'pwa-helpers';
 
 import { getApiKeyAndHost } from '../../apikey';
 import * as msg from '../../logic/messages';
+import { topographicMapPath } from '../../logic/topographic-map';
 import { selectTimeSec, setApiLoading, setTimeSec } from '../../redux/app-slice';
 import { selectCountry, selectIsFromFfvl, selectIsFullscreen, selectIsSmallScreen } from '../../redux/browser-slice';
 import {
@@ -207,6 +208,13 @@ export class MapElement extends connect(store)(LitElement) {
       };
 
       this.map = new google.maps.Map(this.mapElement!, options);
+      this.map.addListener('maptypeid_changed', () => {
+        const mapType = this.map?.getMapTypeId();
+        if (mapType === TopoOtm.mapTypeId || mapType === TopoFrance.mapTypeId) {
+          const path = topographicMapPath(mapType === TopoFrance.mapTypeId ? 'ign' : 'opentopomap');
+          void document.querySelector('ion-router')?.push(path);
+        }
+      });
 
       const controls = document.createElement('controls-element') as ControlsElement;
       controls.map = this.map;
