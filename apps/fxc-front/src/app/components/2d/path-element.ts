@@ -1,10 +1,10 @@
 import '../ui/waypoint-modal';
 
-import type { LatLon, RuntimeTrack } from '@flyxc/common';
+import type { LatLon, RuntimeTrack, WaypointOptions } from '@flyxc/common';
 import { CircuitType } from '@flyxc/optimizer/src/lib/api';
 import type { ScoringResult } from '@flyxc/optimizer/src/lib/optimizer';
 import { modalController, toastController } from '@ionic/core/components';
-import { getPreciseDistance } from 'geolib';
+import { getDistance, getPreciseDistance } from 'geolib';
 import type { PropertyValues } from 'lit';
 import { LitElement } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
@@ -17,19 +17,16 @@ import { getCurrentUrl, pushCurrentState } from '../../logic/history';
 import { drawRoute } from '../../logic/messages';
 import type { LeagueCode } from '../../logic/score/league/leagues';
 import { Scorer } from '../../logic/score/scorer';
+import { namedWaypoints, type WaypointNameLookups } from '../../logic/waypoint-names';
 import * as plannerSlice from '../../redux/planner-slice';
 import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
 import { selectCurrentTrack } from '../../redux/track-slice';
+import { ROUTE_STROKE_COLORS } from '../../styles/planner';
+import { editWaypoint } from '../ui/waypoint-editor';
 import type { PlannerElement } from './planner-element';
-
-// Route color by circuit type.
-const ROUTE_STROKE_COLORS = {
-  [CircuitType.OpenDistance]: '#ff6600',
-  [CircuitType.OutAndReturn]: '#ff9933',
-  [CircuitType.FlatTriangle]: '#ffcc00',
-  [CircuitType.FaiTriangle]: '#ffff00',
-};
+import { WaypointLabels } from './waypoint-labels';
+import { getWaypointRadiusBearing, updateWaypointRadius, WaypointRadiusHandles } from './waypoint-radius-handles';
 
 // Circuit abbreviation by circuit type.
 const CIRCUIT_SHORT_NAME = {
@@ -52,9 +49,22 @@ export class PathElement extends connect(store)(LitElement) {
   private encodedRoute = '';
   @state()
   private isFreeDrawing = false;
+  @state()
+  private waypointOptions: (WaypointOptions | null)[] = [];
+  @state()
+  private waypointNameLookups: WaypointNameLookups = {};
 
   private currentTrack?: RuntimeTrack;
   private line?: google.maps.Polyline;
+  private labelOverlay?: google.maps.OverlayView;
+  private readonly radiusCircles = new Map<number, google.maps.Circle>();
+  private readonly radiusHandles = new WaypointRadiusHandles(
+    () => {
+      this.updateRadiusCircles();
+      this.labelOverlay?.draw();
+    },
+    (index, radiusM) => this.saveWaypointRadius(index, radiusM),
+  );
   private optimizedLine?: google.maps.Polyline;
   // Set to true to block updating the state.
   // i.e. when the line is being created from the state.
@@ -66,6 +76,8 @@ export class PathElement extends connect(store)(LitElement) {
   private plannerElement?: PlannerElement;
   private scorer?: Scorer;
   private toastScoring?: HTMLIonToastElement;
+  private renameClick?: ReturnType<typeof setTimeout>;
+  private editingWaypoint = false;
 
   stateChanged(state: RootState): void {
     this.currentTrack = selectCurrentTrack(state);
@@ -73,6 +85,8 @@ export class PathElement extends connect(store)(LitElement) {
     this.enabled = plannerSlice.selectEnabled(state);
     this.encodedRoute = plannerSlice.selectRoute(state);
     this.isFreeDrawing = plannerSlice.selectIsFreeDrawing(state);
+    this.waypointOptions = state.planner.waypointOptions;
+    this.waypointNameLookups = state.planner.waypointNameLookups;
   }
 
   shouldUpdate(changedProperties: PropertyValues): boolean {
@@ -80,6 +94,7 @@ export class PathElement extends connect(store)(LitElement) {
       if (this.enabled) {
         this.createPlannerElement(this.map);
         this.line = this.createLine();
+        this.labelOverlay = this.createLabelOverlay();
         this.updateLineFromState();
         if (this.encodedRoute.length > 0) {
           const bounds = new google.maps.LatLngBounds();
@@ -97,6 +112,12 @@ export class PathElement extends connect(store)(LitElement) {
     }
     if ((changedProperties.has('encodedRoute') || changedProperties.has('isFreeDrawing')) && this.enabled) {
       this.updateLineFromState();
+    }
+    if (changedProperties.has('waypointOptions') && this.enabled) {
+      this.labelOverlay?.draw();
+      this.updateRadiusCircles();
+    } else if (changedProperties.has('waypointNameLookups') && this.enabled) {
+      this.labelOverlay?.draw();
     }
     return super.shouldUpdate(changedProperties);
   }
@@ -124,7 +145,103 @@ export class PathElement extends connect(store)(LitElement) {
       });
     }
     this.doNotSyncState = false;
+    this.labelOverlay?.draw();
+    this.updateRadiusCircles();
     this.optimize();
+  }
+
+  private createLabelOverlay(): google.maps.OverlayView {
+    const overlay = new google.maps.OverlayView();
+    const labels = new WaypointLabels((index) => void this.editWaypoint(index));
+    const { element } = labels;
+    element.append(this.radiusHandles.element);
+    google.maps.OverlayView.preventMapHitsAndGesturesFrom(element);
+    overlay.onAdd = () => {
+      overlay.getPanes()?.overlayMouseTarget.append(element);
+    };
+    overlay.draw = () => {
+      const projection = overlay.getProjection();
+      const path = this.isFreeDrawing ? undefined : this.line?.getPath();
+      const points = path ? this.getPathPoints() : [];
+      const bounds = this.map.getBounds();
+      labels.update(namedWaypoints(points, this.waypointOptions, this.waypointNameLookups), (index) =>
+        projection && path && index < path.getLength() ? projection.fromLatLngToDivPixel(path.getAt(index)) : null,
+      );
+      this.radiusHandles.update(path?.getLength() ?? 0, this.waypointOptions, (index, radiusM) => {
+        if (!projection || !path) {
+          return null;
+        }
+        const waypoint = path.getAt(index);
+        const center = projection.fromLatLngToDivPixel(waypoint);
+        const offset = (heading: number) => google.maps.geometry.spherical.computeOffset(waypoint, radiusM, heading);
+        const bearing = getWaypointRadiusBearing(points[index], points[index - 1], points[index + 1]);
+        const offsets = (bearing === undefined ? [90, 270, 0, 180] : [bearing]).map(offset);
+        const edge = projection.fromLatLngToDivPixel(offsets.find((point) => bounds?.contains(point)) ?? offsets[0]);
+        if (!center) {
+          return null;
+        }
+        const screenRadius = edge ? Math.hypot(edge.x - center.x, edge.y - center.y) : 0;
+        // Sample more densely for large circles so the hit area follows the rendered edge.
+        const samples = Math.min(256, Math.max(32, Math.ceil(Math.PI * Math.sqrt(screenRadius / 2))));
+        const outline = Array.from({ length: samples }, (_, i) =>
+          projection.fromLatLngToDivPixel(offset((360 * i) / samples)),
+        );
+        outline.push(outline[0]);
+        return {
+          center,
+          edge,
+          outline,
+          worldWidth: projection.getWorldWidth(),
+          radiusAt: ({ x, y }) => {
+            const point = projection.fromDivPixelToLatLng(new google.maps.Point(x, y));
+            return point ? getDistance(waypoint.toJSON(), point.toJSON()) : undefined;
+          },
+        };
+      });
+    };
+    overlay.onRemove = () => element.remove();
+    overlay.setMap(this.map);
+    return overlay;
+  }
+
+  private updateRadiusCircles(): void {
+    const path = this.isFreeDrawing ? undefined : this.line?.getPath();
+    const count = path?.getLength() ?? 0;
+    for (const [index, circle] of this.radiusCircles) {
+      if (index >= count) {
+        circle.setMap(null);
+        this.radiusCircles.delete(index);
+      }
+    }
+    path?.forEach((point, index) => {
+      let circle = this.radiusCircles.get(index);
+      if (!circle) {
+        circle = new google.maps.Circle({
+          map: this.map,
+          clickable: false,
+          strokeColor: '#0649d4',
+          strokeWeight: 1.5,
+          fillColor: '#0649d4',
+          fillOpacity: 0.12,
+        });
+        this.radiusCircles.set(index, circle);
+      }
+      circle.setCenter(point);
+      circle.setRadius(this.radiusHandles.getRadius(index, this.waypointOptions[index]));
+    });
+  }
+
+  private saveWaypointRadius(index: number, radiusM: number): void {
+    const path = this.line?.getPath();
+    if (!this.enabled || this.isFreeDrawing || !path || index >= path.getLength()) {
+      return;
+    }
+    const options = updateWaypointRadius(store.getState().planner.waypointOptions, index, radiusM);
+    if (options) {
+      pushCurrentState();
+      store.dispatch(plannerSlice.setRoute(google.maps.geometry.encoding.encodePath(path), options));
+      this.updateRadiusCircles();
+    }
   }
 
   private setDefaultPath() {
@@ -160,8 +277,15 @@ export class PathElement extends connect(store)(LitElement) {
 
     const path = line.getPath();
     google.maps.event.addListener(path, 'set_at', () => this.handlePathUpdates());
-    google.maps.event.addListener(path, 'remove_at', () => this.handlePathUpdates());
-    google.maps.event.addListener(path, 'insert_at', () => this.handlePathUpdates());
+    google.maps.event.addListener(path, 'remove_at', (index: number) => this.handleVertexChange(index, false));
+    google.maps.event.addListener(path, 'insert_at', (index: number) => this.handleVertexChange(index, true));
+    google.maps.event.addListener(line, 'click', ({ vertex }: google.maps.PolyMouseEvent) => {
+      if (vertex !== undefined) {
+        clearTimeout(this.renameClick);
+        // A double-click still removes a vertex.
+        this.renameClick = setTimeout(() => void this.editWaypoint(vertex), 300);
+      }
+    });
     google.maps.event.addListener(line, 'rightclick', (event: google.maps.PolyMouseEvent): void => {
       if (event.vertex !== undefined) {
         const path = line.getPath();
@@ -171,6 +295,7 @@ export class PathElement extends connect(store)(LitElement) {
       }
     });
     google.maps.event.addListener(line, 'dblclick', (event: google.maps.PolyMouseEvent): void => {
+      clearTimeout(this.renameClick);
       if (event.vertex !== undefined) {
         const path = line.getPath();
         if (path.getLength() > 2) {
@@ -200,6 +325,47 @@ export class PathElement extends connect(store)(LitElement) {
       : [];
   }
 
+  private async editWaypoint(index: number): Promise<void> {
+    const path = this.line?.getPath();
+    if (this.editingWaypoint || this.isFreeDrawing || !path || index >= path.getLength()) {
+      return;
+    }
+    const { route, waypointOptions } = store.getState().planner;
+    const encoded = google.maps.geometry.encoding.encodePath(path);
+    const canEdit = () => {
+      const state = store.getState().planner;
+      return (
+        state.enabled &&
+        !state.isFreeDrawing &&
+        state.route === route &&
+        state.waypointOptions === waypointOptions &&
+        this.line?.getPath() === path &&
+        google.maps.geometry.encoding.encodePath(path) === encoded
+      );
+    };
+    this.editingWaypoint = true;
+    try {
+      const points = this.getPathPoints();
+      const options = await editWaypoint(points, index, waypointOptions, (radiusM) => {
+        if (canEdit()) {
+          this.radiusHandles.setPreview(index, radiusM);
+        }
+      });
+      if (options !== undefined && canEdit()) {
+        const updated = this.getPathPoints().map((_, i) => (i === index ? options : (waypointOptions[i] ?? null)));
+        pushCurrentState();
+        store.dispatch(plannerSlice.setRoute(encoded, updated));
+      }
+    } finally {
+      this.editingWaypoint = false;
+      this.radiusHandles.setPreview(index);
+    }
+  }
+
+  private getWaypoints() {
+    return namedWaypoints(this.getPathPoints(), this.waypointOptions, this.waypointNameLookups);
+  }
+
   // Optimize the route.
   private optimize(): void {
     const { line } = this;
@@ -227,6 +393,7 @@ export class PathElement extends connect(store)(LitElement) {
 
     this.optimizedLine.setOptions({
       map: this.map,
+      clickable: false,
       path: result.path.map(({ lat, lon }) => ({ lat, lng: lon })),
       strokeColor: ROUTE_STROKE_COLORS[result.circuitType],
       strokeOpacity: 0.8,
@@ -287,7 +454,7 @@ export class PathElement extends connect(store)(LitElement) {
   }
 
   private async openDownloadModal(): Promise<void> {
-    const points = await addAltitude(this.getPathPoints());
+    const points = await addAltitude(this.getWaypoints());
     const modal = await modalController.create({
       component: 'waypoint-modal',
       componentProps: { points },
@@ -295,14 +462,31 @@ export class PathElement extends connect(store)(LitElement) {
     await modal.present();
   }
 
-  private handlePathUpdates(): void {
+  private handleVertexChange(index: number, inserted: boolean): void {
+    if (this.doNotSyncState) {
+      this.handlePathUpdates();
+      return;
+    }
+    const options = [...store.getState().planner.waypointOptions];
+    if (inserted) {
+      options.splice(index, 0, null);
+    } else {
+      options.splice(index, 1);
+    }
+    this.handlePathUpdates(options);
+  }
+
+  private handlePathUpdates(options = store.getState().planner.waypointOptions): void {
+    clearTimeout(this.renameClick);
     if (!this.line) {
       return;
     }
     const path = this.line.getPath();
     if (!this.doNotSyncState) {
       pushCurrentState();
-      store.dispatch(plannerSlice.setRoute(google.maps.geometry.encoding.encodePath(path)));
+      store.dispatch(plannerSlice.setRoute(google.maps.geometry.encoding.encodePath(path), options));
+      this.labelOverlay?.draw();
+      this.updateRadiusCircles();
     }
     let distanceM = 0;
     const latlonPath = path.getArray().map((latLng: google.maps.LatLng) => ({ lat: latLng.lat(), lon: latLng.lng() }));
@@ -330,7 +514,7 @@ export class PathElement extends connect(store)(LitElement) {
         }
       });
       el.addEventListener('share', async () => {
-        const [points] = await Promise.all([addAltitude(this.getPathPoints()), import('../ui/share-modal')]);
+        const [points] = await Promise.all([addAltitude(this.getWaypoints()), import('../ui/share-modal')]);
         const modal = await modalController.create({
           component: 'share-modal',
           componentProps: {
@@ -406,12 +590,17 @@ export class PathElement extends connect(store)(LitElement) {
 
   // Cleanup resources when the planner control gets closed.
   private destroy(): void {
+    clearTimeout(this.renameClick);
+    this.labelOverlay?.setMap(null);
+    this.labelOverlay = undefined;
+    this.radiusHandles.update(0, [], () => null);
     this.onPointAdded?.remove();
     this.onPointAdded = undefined;
     this.onBoundsChanged?.remove();
     this.onBoundsChanged = undefined;
     this.line?.setMap(null);
     this.line = undefined;
+    this.updateRadiusCircles();
     this.optimizedLine?.setMap(null);
     this.optimizedLine = undefined;
     this.closingSector?.setMap(null);

@@ -13,6 +13,7 @@ import * as arcgis from './arcgis-slice';
 import * as browser from './browser-slice';
 import { setupStorageSyncListener } from './listeners/storage-sync';
 import { setupUrlSyncListener } from './listeners/url-sync';
+import { setupWaypointNameListener } from './listeners/waypoint-names';
 import * as liveTrack from './live-track-slice';
 import * as location from './location-slice';
 import * as planner from './planner-slice';
@@ -60,6 +61,7 @@ const devTools: DevToolsEnhancerOptions | boolean = import.meta.env.PROD
 // Register listener middleware listeners
 setupStorageSyncListener(startAppListening);
 setupUrlSyncListener(startAppListening);
+setupWaypointNameListener(startAppListening);
 
 export const store = configureStore({
   reducer: rootReducer,
@@ -67,6 +69,10 @@ export const store = configureStore({
     getDefaultMiddleware({ serializableCheck: false, immutableCheck: false }).prepend(listenerMiddleware.middleware),
   devTools,
 });
+
+if (store.getState().planner.enabled) {
+  store.dispatch(planner.requestWaypointNames());
+}
 
 // Initialize browser event listeners (fullscreen, visibility, screen wake lock).
 browser.initBrowserEvents(store);

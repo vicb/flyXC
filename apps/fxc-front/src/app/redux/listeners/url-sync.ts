@@ -49,11 +49,22 @@ export function setupUrlSyncListener(startListening: AppStartListening): void {
   startListening({
     actionCreator: setRoute,
     effect: (action) => {
-      const route = action.payload;
+      const { route, waypointOptions } = action.payload;
       if (route.length === 0) {
         deleteUrlParam(ParamNames.route);
       } else {
         setUrlParamValue(ParamNames.route, route);
+      }
+      const values = [
+        [ParamNames.waypointNames, waypointOptions.map((options) => options?.name ?? null)],
+        [ParamNames.waypointRadii, waypointOptions.map((options) => options?.radiusM ?? null)],
+      ] as const;
+      for (const [param, entries] of values) {
+        if (route && entries.some(Boolean)) {
+          setUrlParamValue(param, JSON.stringify(entries));
+        } else {
+          deleteUrlParam(param);
+        }
       }
     },
   });

@@ -49,6 +49,215 @@ chart-element.has-tracks {
   white-space: pre;
 }
 
+.waypoint-labels,
+.waypoint-radius-handles {
+  position: absolute;
+  pointer-events: none;
+}
+
+.waypoint-radius-handles {
+  inset: 0;
+}
+
+.waypoint-radius-outlines {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+  touch-action: none;
+}
+
+.waypoint-radius-outline {
+  fill: none;
+  stroke: transparent;
+  stroke-linejoin: round;
+  pointer-events: stroke;
+  touch-action: none;
+  cursor: grab;
+}
+
+.waypoint-radius-outline[data-resizing] {
+  cursor: grabbing;
+}
+
+.waypoint-radius-handle {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+}
+
+.waypoint-radius-handle::before {
+  content: '';
+  position: absolute;
+  inset: 0 4px;
+  transform: rotate(var(--radius-grip-angle, 0rad)) scale(0.5);
+  border: 1.5px solid #0649d4;
+  border-radius: 6px;
+  background:
+    linear-gradient(#0649d4, #0649d4) calc(50% - 2px) center / 1.5px 8px no-repeat,
+    linear-gradient(#0649d4, #0649d4) calc(50% + 2px) center / 1.5px 8px no-repeat #fff;
+  box-shadow: 0 1px 3px #0005;
+}
+
+.waypoint-radius-handle[data-resizing] {
+  z-index: 1;
+  cursor: grabbing;
+}
+
+.waypoint-radius-handle:is(:hover, :focus-visible, [data-resizing])::after {
+  content: attr(data-radius);
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: #172338;
+  color: #fff;
+  font:
+    600 12px/1.3 system-ui,
+    sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.topographic-waypoint-labels {
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+}
+
+.waypoint-label {
+  position: absolute;
+  transform: translate(-50%, calc(-100% - 9px));
+  max-inline-size: min(240px, 60vw);
+  padding: 3px 7px;
+  border: 1px solid #687386;
+  border-radius: 4px;
+  background: #fff;
+  box-shadow: 0 1px 3px #0004;
+  color: #172338;
+  font:
+    600 13px/1.3 system-ui,
+    sans-serif;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.waypoint-label:hover,
+.waypoint-label:focus-visible {
+  border-color: #0649d4;
+  color: #0649d4;
+  z-index: 1;
+}
+
+.waypoint-editor {
+  box-sizing: border-box;
+  width: min(320px, calc(100vw - 32px));
+  padding: 20px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--ion-background-color, #fff);
+  color: var(--ion-text-color, #172338);
+  box-shadow: 0 8px 32px #0004;
+}
+
+.waypoint-editor::backdrop {
+  background: #0006;
+}
+
+.waypoint-editor h2 {
+  margin: 0 0 16px;
+  font-size: 20px;
+}
+
+.waypoint-editor label {
+  display: block;
+  margin: 12px 0 4px;
+  font-weight: 600;
+}
+
+.waypoint-editor input,
+.waypoint-editor select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid #687386;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+#waypoint-editor-suggestions {
+  margin-top: 6px;
+}
+
+.waypoint-editor-radius,
+.waypoint-editor-presets,
+.waypoint-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.waypoint-editor-presets {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.waypoint-editor-presets button {
+  padding: 4px 7px;
+  border: 1px solid #687386;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.waypoint-editor-presets button:hover {
+  border-color: #0649d4;
+  color: #0649d4;
+}
+
+.waypoint-editor-actions {
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+
+.waypoint-editor-actions button {
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.waypoint-editor-actions button[type='submit'] {
+  background: #0649d4;
+  color: #fff;
+}
+
 @font-face {
   font-family: 'Line Awesome Free';
   font-style: normal;

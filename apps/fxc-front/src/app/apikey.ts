@@ -32,6 +32,11 @@ export function getApiKeyAndHost(api: API_NAME, urlOrHostname = ''): { key: stri
   return findKeyAndHost(keys, window.location.href);
 }
 
+export function isConfiguredApiKey(key: string): boolean {
+  const value = key.trim();
+  return value.length > 0 && ![MISSING_KEY, 'no-api-key', 'fallback', 'key1', 'key2'].includes(value);
+}
+
 function findKeyAndHost(keys: { [k: string]: string }, urlOrHostname: string): { key: string; host: string } {
   const hostname = getHostName(urlOrHostname) ?? urlOrHostname;
   for (const [host, key] of Object.entries(keys)) {

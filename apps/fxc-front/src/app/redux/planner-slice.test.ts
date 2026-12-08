@@ -1,8 +1,37 @@
 import { describe, expect, it } from 'vitest';
 
-import { DEFAULT_SPEED_KMH, parseSpeedParam, reducer, setSpeedKmh } from './planner-slice';
+import {
+  DEFAULT_SPEED_KMH,
+  parseSpeedParam,
+  readWaypointOptions,
+  reducer,
+  setRoute,
+  setSpeedKmh,
+} from './planner-slice';
 
 describe('planner-slice', () => {
+  it('stores custom waypoint settings with their route and clears them when the route is replaced', () => {
+    const route = reducer(undefined, setRoute('route', [null, { name: 'South Ridge', radiusM: 750 }]));
+    expect(route.waypointOptions).toEqual([null, { name: 'South Ridge', radiusM: 750 }]);
+    expect(reducer(route, setRoute('new route')).waypointOptions).toEqual([]);
+  });
+
+  it('reads name-only route links and restores custom radii by waypoint index', () => {
+    const url = new URL(location.href);
+    try {
+      const link = new URL(url);
+      link.searchParams.set('names', JSON.stringify(['Start', null, 'Finish']));
+      history.replaceState(null, '', link);
+      expect(readWaypointOptions()).toEqual([{ name: 'Start' }, null, { name: 'Finish' }]);
+
+      link.searchParams.set('radii', JSON.stringify([400, 750, -1]));
+      history.replaceState(null, '', link);
+      expect(readWaypointOptions()).toEqual([{ name: 'Start' }, { radiusM: 750 }, { name: 'Finish' }]);
+    } finally {
+      history.replaceState(null, '', url);
+    }
+  });
+
   describe('parseSpeedParam', () => {
     it('should default to 20 when passed 0 or negative', () => {
       expect(parseSpeedParam('0')).toBe(DEFAULT_SPEED_KMH);
@@ -36,6 +65,8 @@ describe('planner-slice', () => {
       league: 'xc' as const,
       enabled: false,
       route: '',
+      waypointOptions: [],
+      waypointNameLookups: {},
       isFreeDrawing: false,
     };
 

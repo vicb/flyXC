@@ -16,6 +16,16 @@ export type LatLonAlt = {
 
 export type LatLon = Omit<LatLonAlt, 'alt'>;
 
+export const DEFAULT_WAYPOINT_RADIUS_M = 400;
+export const MAX_WAYPOINT_RADIUS_M = 20_000_000;
+
+export type WaypointOptions = { name?: string; radiusM?: number };
+export type Waypoint = LatLonAlt & WaypointOptions;
+
+export function isValidWaypointRadius(radiusM: unknown): radiusM is number {
+  return typeof radiusM === 'number' && Number.isInteger(radiusM) && radiusM > 0 && radiusM <= MAX_WAYPOINT_RADIUS_M;
+}
+
 // A track used by the runtime.
 export type RuntimeTrack = {
   // Composed as `${groupId}-${groupIndex}`.

@@ -1,4 +1,4 @@
-import type { LatLonAlt } from '@flyxc/common';
+import type { Waypoint } from '@flyxc/common';
 import { modalController } from '@ionic/core/components';
 import type { TemplateResult } from 'lit';
 import { html, LitElement } from 'lit';
@@ -17,7 +17,7 @@ const WAYPOINT_FORMATS: { [id: string]: string } = {
 @customElement('waypoint-modal')
 export class WaypointModal extends LitElement {
   @property({ attribute: false })
-  points: LatLonAlt[] = [];
+  points: Waypoint[] = [];
 
   @query('#wpt-form')
   private form?: HTMLFormElement;
@@ -45,14 +45,18 @@ export class WaypointModal extends LitElement {
           </ion-select>
         </ion-item>
 
-        <ion-item lines="full">
-          <ion-input
-            value=${this.namePrefix}
-            @ionChange=${this.handlePrefix}
-            label="Waypoint prefix"
-            label-placement="floating"
-          ></ion-input>
-        </ion-item>
+        ${
+          this.points.some(({ name }) => !name?.trim())
+            ? html`<ion-item lines="full">
+                <ion-input
+                  value=${this.namePrefix}
+                  @ionChange=${this.handlePrefix}
+                  label="Waypoint prefix"
+                  label-placement="floating"
+                ></ion-input>
+              </ion-item>`
+            : null
+        }
       </ion-content>
       <ion-footer>
         <ion-toolbar color="light">

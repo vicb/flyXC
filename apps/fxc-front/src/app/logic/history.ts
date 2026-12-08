@@ -5,6 +5,8 @@ export enum ParamNames {
   groupId = 'id',
   // Encoded route.
   route = 'p',
+  waypointNames = 'names',
+  waypointRadii = 'radii',
   league = 'l',
   speed = 's',
   view3d = '3d',

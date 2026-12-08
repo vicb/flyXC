@@ -44,7 +44,7 @@ function getElevationService(): ElevationService {
  * Adds the ground elevation (in meters) to the list of points using Mapterhorn Terrarium WebP tiles.
  * Falls back to 0 for points whose elevation cannot be retrieved.
  */
-export async function addAltitude(points: LatLon[]): Promise<LatLonAlt[]> {
+export async function addAltitude<T extends LatLon>(points: T[]): Promise<(T & Pick<LatLonAlt, 'alt'>)[]> {
   if (points.length === 0) {
     return [];
   }

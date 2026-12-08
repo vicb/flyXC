@@ -12,6 +12,7 @@ interface ImportMetaEnv {
   VITE_GMAPS_API_KEY: string;
   VITE_IGNFR_API_KEY: string;
   VITE_ARCGIS_API_KEY: string;
+  VITE_OVERPASS_API_URL?: string;
 }
 
 interface ImportMeta {

@@ -1,7 +1,7 @@
 import type { ScoringResult } from '@flyxc/optimizer/src/lib/optimizer';
 import type { CSSResult, TemplateResult } from 'lit';
 import { css, html, LitElement } from 'lit';
-import { customElement, state } from 'lit/decorators.js';
+import { customElement, property, state } from 'lit/decorators.js';
 import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 import { when } from 'lit/directives/when.js';
 import { connect } from 'pwa-helpers';
@@ -26,6 +26,11 @@ const ICON_EXPAND =
 
 @customElement('planner-element')
 export class PlannerElement extends connect(store)(LitElement) {
+  @property({ attribute: false })
+  showAddWaypoint = false;
+  @property({ attribute: false })
+  isAddingWaypoint = false;
+
   @state()
   private score?: ScoringResult;
   @state()
@@ -49,6 +54,7 @@ export class PlannerElement extends connect(store)(LitElement) {
   private readonly shareHandler = () => this.dispatchEvent(new CustomEvent('share'));
   private readonly downloadHandler = () => this.dispatchEvent(new CustomEvent('download'));
   private readonly resetHandler = () => this.dispatchEvent(new CustomEvent('reset'));
+  private readonly addWaypointHandler = () => this.dispatchEvent(new CustomEvent('add-waypoint'));
   private readonly drawHandler = () => this.dispatchEvent(new CustomEvent('draw-route'));
   private readonly scoreHandler = () => this.dispatchEvent(new CustomEvent('score-track'));
 
@@ -86,10 +92,24 @@ export class PlannerElement extends connect(store)(LitElement) {
         min-height: 2em;
       }
 
-      .control > div {
+      .control > div,
+      .control > button {
         border: solid 1px #717b87;
         border-top: 0;
         padding: 4px;
+      }
+
+      .control > button {
+        display: block;
+        width: 100%;
+        background: white;
+        font: inherit;
+        cursor: pointer;
+      }
+
+      .control > button:disabled {
+        opacity: 0.5;
+        cursor: default;
       }
 
       .control > :first-child {
@@ -201,6 +221,19 @@ export class PlannerElement extends connect(store)(LitElement) {
           () => html` <div class="collapsible hoverable" @click=${this.scoreHandler}>
             <span><i class="las la-trophy"></i>Score track</span>
           </div>`,
+        )}
+        ${when(
+          this.showAddWaypoint,
+          () =>
+            html`<button
+              type="button"
+              class=${this.isAddingWaypoint ? 'active' : 'hoverable'}
+              ?disabled=${this.isFreeDrawing}
+              @click=${this.addWaypointHandler}
+            >
+              <i class="las la-map-marker-alt" aria-hidden="true"></i>
+              ${this.isAddingWaypoint ? 'Click map to add' : 'Add waypoint'}
+            </button>`,
         )}
         <div
           @click=${this.drawHandler}

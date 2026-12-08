@@ -1,12 +1,12 @@
-import type { LatLonAlt } from '@flyxc/common';
-import { round } from '@flyxc/common';
+import type { Waypoint } from '@flyxc/common';
+import { DEFAULT_WAYPOINT_RADIUS_M, encodeXCTrackTask, getWaypointName, isValidWaypointRadius } from '@flyxc/common';
 import { BaseBuilder, buildGPX } from 'gpx-builder';
 import printf from 'printf';
 import builder from 'xmlbuilder';
 
 export function encode(
   format: string,
-  points: LatLonAlt[],
+  points: Waypoint[],
   prefix: string,
 ): { mime?: string; file?: string; filename?: string; error?: string } {
   switch (format) {
@@ -23,45 +23,29 @@ export function encode(
     case 'cup':
       return encodeCUP(points, prefix);
     case 'xctsk':
-      return encodeXCTSK(points, prefix);
+      return encodeXCTrackTask(points, prefix);
 
     default:
       return { error: 'Unsupported format' };
   }
 }
 
-function encodeXCTSK(
-  points: LatLonAlt[],
-  prefix: string,
-): { mime?: string; file?: string; filename?: string; error?: string } {
-  const turnpoints = points.map((p: any, i: number) => ({
-    radius: 400,
-    waypoint: {
-      name: prefix + String(i + 1).padStart(3, '0'),
-      lat: round(p.lat, 6),
-      lon: round(p.lon, 6),
-      altSmoothed: p.alt,
-    },
-  }));
+function waypointName(point: Waypoint, index: number, prefix: string): string {
+  return getWaypointName(point, prefix + String(index + 1).padStart(3, '0'));
+}
 
-  // https://xctrack.org/Competition_Interfaces.html
-  const file = {
-    taskType: 'CLASSIC',
-    version: 1,
-    turnpoints,
-  };
-
-  return { file: JSON.stringify(file), mime: 'application/xctsk', filename: 'route.xctsk' };
+function quoteCsv(value: string): string {
+  return `"${value.replaceAll('"', '""')}"`;
 }
 
 function encodeGPXWaypoints(
-  points: LatLonAlt[],
+  points: Waypoint[],
   prefix: string,
 ): { mime?: string; file?: string; filename?: string; error?: string } {
   const Point = BaseBuilder.MODELS.Point;
   const waypoints = points.map((p: any, i: number) => {
     const attributes: { [k: string]: string } = {
-      name: prefix + String(i + 1).padStart(3, '0'),
+      name: waypointName(p, i, prefix),
     };
     attributes.ele = p.alt.toString();
     return new Point(p.lat.toFixed(6), p.lon.toFixed(6), attributes);
@@ -72,7 +56,7 @@ function encodeGPXWaypoints(
 }
 
 export function encodeGPXRoute(
-  points: LatLonAlt[],
+  points: Waypoint[],
   prefix: string,
 ): { mime?: string; file?: string; filename?: string; error?: string } {
   const Point = BaseBuilder.MODELS.Point;
@@ -80,7 +64,7 @@ export function encodeGPXRoute(
 
   const rtept = points.map((p: any, i: number) => {
     const attributes: { [k: string]: string } = {
-      name: prefix + String(i + 1).padStart(3, '0'),
+      name: waypointName(p, i, prefix),
     };
     attributes.ele = p.alt.toString();
     return new Point(p.lat.toFixed(6), p.lon.toFixed(6), attributes);
@@ -92,7 +76,7 @@ export function encodeGPXRoute(
 }
 
 function encodeKML(
-  points: LatLonAlt[],
+  points: Waypoint[],
   prefix: string,
 ): { mime?: string; file?: string; filename?: string; error?: string } {
   const coordinates = points.map((p) => `${p.lon.toFixed(6)},${p.lat.toFixed(6)},${p.alt}`);
@@ -111,7 +95,7 @@ function encodeKML(
   coordinates.forEach((c, i) => {
     folder
       .ele('Placemark')
-      .ele('name', {}, `${prefix}${String(i + 1).padStart(3, '0')}`)
+      .ele('name', {}, waypointName(points[i], i, prefix))
       .up()
       .ele('Point')
       .ele('coordinates', {}, c);
@@ -122,7 +106,7 @@ function encodeKML(
 }
 
 function encodeTSK(
-  points: LatLonAlt[],
+  points: Waypoint[],
   prefix: string,
 ): { mime?: string; file?: string; filename?: string; error?: string } {
   // See https://github.com/XCSoar/XCSoar/issues/542
@@ -134,13 +118,14 @@ function encodeTSK(
     } else if (i == points.length - 1) {
       type = 'Finish';
     }
-    const waypoint = task
-      .ele('Point', { type })
-      .ele('Waypoint', { comment: '', name: prefix + String(i + 1).padStart(3, '0') });
+    const waypoint = task.ele('Point', { type }).ele('Waypoint', { comment: '', name: waypointName(p, i, prefix) });
     waypoint
       .ele('Location', { latitude: p.lat.toFixed(6), longitude: p.lon.toFixed(6) })
       .up()
-      .ele('ObservationZone', { type: 'Cylinder', radius: 400 })
+      .ele('ObservationZone', {
+        type: 'Cylinder',
+        radius: isValidWaypointRadius(p.radiusM) ? p.radiusM : DEFAULT_WAYPOINT_RADIUS_M,
+      })
       .att('altitude', p.alt);
   });
   task.end({ pretty: true });
@@ -149,7 +134,7 @@ function encodeTSK(
 }
 
 function encodeWPT(
-  points: LatLonAlt[],
+  points: Waypoint[],
   prefix: string,
 ): { mime?: string; file?: string; filename?: string; error?: string } {
   const file =
@@ -158,9 +143,10 @@ function encodeWPT(
       .map((p, i) => {
         const { d: latD, m: latM, s: latS, h: latH } = dmsh(p.lat, 'NS');
         const { d: lonD, m: lonM, s: lonS, h: lonH } = dmsh(p.lon, 'EW');
+        const name = waypointName(p, i, prefix);
         return printf(
           '%-6s    %c %02d %02d %05.2f    %c %03d %02d %05.2f  %4d  ',
-          prefix + String(i + 1).padStart(3, '0'),
+          p.name?.trim() ? name.replace(/\s+/g, '_') : name,
           latH,
           latD,
           latM,
@@ -179,7 +165,7 @@ function encodeWPT(
 
 // http://download.naviter.com/docs/CUP-file-format-description.pdf
 function encodeCUP(
-  points: LatLonAlt[],
+  points: Waypoint[],
   prefix: string,
 ): { mime?: string; file?: string; filename?: string; error?: string } {
   let file = 'name,code,country,lat,lon,elev,style,rwdir,rwlen,freq,desc\r\n';
@@ -187,9 +173,9 @@ function encodeCUP(
     .map((p, i) => {
       const { d: latD, m: latM, h: latH } = dmh(p.lat, 'NS');
       const { d: lonD, m: lonM, h: lonH } = dmh(p.lon, 'EW');
-      const name = prefix + String(i + 1).padStart(3, '0');
+      const name = quoteCsv(waypointName(p, i, prefix));
       return printf(
-        '"%s","%s",,%02d%06.3f%s,%03d%06.3f%s,%dm,1,,,,""',
+        '%s,%s,,%02d%06.3f%s,%03d%06.3f%s,%dm,1,,,,""',
         name,
         name,
         latD,
@@ -203,7 +189,7 @@ function encodeCUP(
     })
     .join('\r\n');
   file += '\r\n-----Related Tasks-----\r\n"flyXC Task","???",';
-  file += points.map((p, i) => `"${prefix + String(i + 1).padStart(3, '0')}"`).join(',');
+  file += points.map((p, i) => quoteCsv(waypointName(p, i, prefix))).join(',');
   file += ',"???"\r\n';
 
   return { mime: 'application/x-cup', file, filename: 'waypoints.cup' };

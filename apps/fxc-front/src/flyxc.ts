@@ -229,7 +229,7 @@ export class FlyXc extends connect(store)(LitElement) {
     store.dispatch(app.setView3d(getCurrentUrl().pathname == '/3d'));
 
     // Update the route and speed.
-    store.dispatch(planner.setRoute(getUrlParamValues(ParamNames.route)[0] ?? ''));
+    store.dispatch(planner.setRoute(getUrlParamValues(ParamNames.route)[0] ?? '', planner.readWaypointOptions()));
     store.dispatch(planner.setSpeedKmh(planner.parseSpeedParam(getUrlParamValues(ParamNames.speed)[0])));
   }
 

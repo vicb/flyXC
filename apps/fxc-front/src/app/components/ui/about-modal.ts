@@ -87,6 +87,12 @@ export class AboutModal extends LitElement {
               Elevation data is provided by <a href="https://mapterhorn.com/attribution/" target="_blank">Mapterhorn</a>
             </li>
             <li><a href="https://js.arcgis.com/" target="_blank">JS Arcgis API</a> powers the 3D map</li>
+            <li>
+              Nearby waypoint names use data ©
+              <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener"
+                >OpenStreetMap contributors</a
+              >
+            </li>
             <li><a href="https://ionicframework.com/" target="_blank">Ionic</a> powers the UI</li>
             <li>Icons are from <a href="https://icons8.com/" target="_blank">Line Awesome</a></li>
             <li>and many more open source libraries, projects, and artwork</li>

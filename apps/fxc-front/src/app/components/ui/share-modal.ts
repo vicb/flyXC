@@ -1,5 +1,5 @@
-import type { LatLonAlt } from '@flyxc/common';
-import { encodeFloats, encodeSignedIntegers } from '@flyxc/common';
+import type { Waypoint } from '@flyxc/common';
+import { encodeXCTrackTask, encodeXCTrackTaskQr } from '@flyxc/common';
 import type { SegmentCustomEvent } from '@ionic/core';
 import { modalController, toastController } from '@ionic/core/components';
 import type { TemplateResult } from 'lit';
@@ -12,15 +12,18 @@ export class ShareModal extends LitElement {
   @property({ attribute: false })
   link = '';
   @property({ attribute: false })
-  points: LatLonAlt[] = [];
+  points: Waypoint[] = [];
 
   @state()
   private type: 'task' | 'link' = 'task';
 
   render(): TemplateResult {
+    const task = encodeXCTrackTask(this.points);
+    const file = new File([task.file], task.filename, { type: task.mime });
+    const canShareFile = typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] }) === true;
     let qrDataUrl: string | undefined;
     try {
-      const svg = renderSVG(this.type == 'link' ? this.link : this.createXCTrackRoute());
+      const svg = renderSVG(this.type === 'link' ? this.link : encodeXCTrackTaskQr(this.points));
       qrDataUrl = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
     } catch (e) {
       console.warn('Failed to render QR code', e);
@@ -38,8 +41,11 @@ export class ShareModal extends LitElement {
           <ion-label slot="end"><i class="la la-copy la-2x"></i></ion-label>
         </ion-item>
 
-        <ion-item button target="_blank" href=${this.createXcTrackLink()} lines="full">
-          <i class="las la-external-link-alt la-2x"></i>Open with XcTrack
+        <ion-item button @click=${() => void this.openXCTrackTask(file, canShareFile)} lines="full">
+          <i class="las la-external-link-alt la-2x" aria-hidden="true"></i>
+          <ion-label>
+            Open with XCTrack ${canShareFile ? null : html`<p>Open the downloaded task file in XCTrack.</p>`}
+          </ion-label>
         </ion-item>
 
         <ion-item lines="none">
@@ -53,9 +59,11 @@ export class ShareModal extends LitElement {
           </ion-segment>
         </ion-item>
         <ion-item lines="full">
-          ${qrDataUrl
-            ? html`<img width="200" height="200" src=${qrDataUrl} style="margin: 0 auto" />`
-            : html`<ion-text color="medium" style="margin: 0 auto">Too many waypoints for a QR code</ion-text>`}
+          ${
+            qrDataUrl
+              ? html`<img width="200" height="200" src=${qrDataUrl} style="margin: 0 auto" />`
+              : html`<ion-text color="medium" style="margin: 0 auto">Too many waypoints for a QR code</ion-text>`
+          }
         </ion-item>
       </ion-content>
       <ion-footer>
@@ -72,22 +80,27 @@ export class ShareModal extends LitElement {
     this.type = e.detail.value as any;
   }
 
-  // Create a link to open XCTrack on mobile
-  private createXcTrackLink(): string {
-    const route = this.points.map((p) => `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`).join(':');
-    const params = new URLSearchParams();
-    params.set('route', route);
-    return `http://xctrack.org/xcplanner?${params}`;
-  }
+  private async openXCTrackTask(file: File, canShareFile: boolean): Promise<void> {
+    if (canShareFile) {
+      try {
+        await navigator.share({ files: [file] });
+        return;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          return;
+        }
+      }
+    }
 
-  // Creates a XCTrack task QR code.
-  // See https://xctrack.org/Competition_Interfaces.html#task-definition-format-2---for-qr-codes
-  private createXCTrackRoute(): string {
-    const turnpoints = this.points.map((tp, i) => ({
-      n: `WPT ${i + 1}`,
-      z: encodeFloats([tp.lon, tp.lat], 1e5) + encodeSignedIntegers([tp.alt, 400]),
-    }));
-    return `XCTSK:${JSON.stringify({ taskType: 'CLASSIC', version: 2, t: turnpoints })}`;
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = file.name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    // Keep the URL available until the browser has started the download.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   protected createRenderRoot(): HTMLElement {
