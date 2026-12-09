@@ -28,11 +28,12 @@ const assetFileNames = (assetInfo: any) => {
 };
 
 export default defineConfig(({ mode }) => {
-  // Load and decrypt development variables (API keys, URLs) into process.env so Vite can expose VITE_* to the client.
+  // Load local overrides first because Vite gives process.env priority over its env files.
   if (mode === 'development') {
     dotenvx.config({
-      path: join(import.meta.dirname, '.env.development'),
+      path: [join(import.meta.dirname, '.env.development.local'), join(import.meta.dirname, '.env.development')],
       envKeysFile: join(import.meta.dirname, '../../.env.keys'),
+      ignore: ['MISSING_ENV_FILE'],
     });
   }
 
