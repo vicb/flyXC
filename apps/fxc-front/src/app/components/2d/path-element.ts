@@ -22,6 +22,7 @@ import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
 import { selectCurrentTrack } from '../../redux/track-slice';
 import type { PlannerElement } from './planner-element';
+import { WaypointExtension } from './waypoint-extension';
 
 // Route color by circuit type.
 const ROUTE_STROKE_COLORS = {
@@ -55,6 +56,7 @@ export class PathElement extends connect(store)(LitElement) {
 
   private currentTrack?: RuntimeTrack;
   private line?: google.maps.Polyline;
+  private waypointExtensionOverlay?: google.maps.OverlayView;
   private optimizedLine?: google.maps.Polyline;
   // Set to true to block updating the state.
   // i.e. when the line is being created from the state.
@@ -80,6 +82,7 @@ export class PathElement extends connect(store)(LitElement) {
       if (this.enabled) {
         this.createPlannerElement(this.map);
         this.line = this.createLine();
+        this.waypointExtensionOverlay = this.createWaypointExtensionOverlay();
         this.updateLineFromState();
         if (this.encodedRoute.length > 0) {
           const bounds = new google.maps.LatLngBounds();
@@ -124,7 +127,37 @@ export class PathElement extends connect(store)(LitElement) {
       });
     }
     this.doNotSyncState = false;
+    this.waypointExtensionOverlay?.draw();
     this.optimize();
+  }
+
+  private createWaypointExtensionOverlay(): google.maps.OverlayView {
+    const overlay = new google.maps.OverlayView();
+    const extension = new WaypointExtension(
+      ({ lat, lon }) => this.appendToPath(new google.maps.LatLng(lat, lon)),
+      ({ x, y }) => {
+        const { left, top } = this.map.getDiv().getBoundingClientRect();
+        const point = overlay.getProjection()?.fromContainerPixelToLatLng(new google.maps.Point(x - left, y - top));
+        return point ? { lat: point.lat(), lon: point.lng() } : undefined;
+      },
+    );
+    google.maps.OverlayView.preventMapHitsAndGesturesFrom(extension.element);
+    overlay.onAdd = () => {
+      overlay.getPanes()?.overlayMouseTarget.append(extension.element);
+    };
+    overlay.draw = () => {
+      const points = this.isFreeDrawing ? [] : this.getPathPoints();
+      const projection = overlay.getProjection();
+      const bounds = this.map.getBounds();
+      extension.update(points.at(-2), points.at(-1), ({ lat, lon }) => {
+        const point = { lat, lng: lon };
+        const position = projection?.fromLatLngToDivPixel(point);
+        return position && { x: position.x, y: position.y, inView: bounds?.contains(point) ?? false };
+      });
+    };
+    overlay.onRemove = () => extension.element.remove();
+    overlay.setMap(this.map);
+    return overlay;
   }
 
   private setDefaultPath() {
@@ -303,6 +336,7 @@ export class PathElement extends connect(store)(LitElement) {
     if (!this.doNotSyncState) {
       pushCurrentState();
       store.dispatch(plannerSlice.setRoute(google.maps.geometry.encoding.encodePath(path)));
+      this.waypointExtensionOverlay?.draw();
     }
     let distanceM = 0;
     const latlonPath = path.getArray().map((latLng: google.maps.LatLng) => ({ lat: latLng.lat(), lon: latLng.lng() }));
@@ -410,6 +444,8 @@ export class PathElement extends connect(store)(LitElement) {
     this.onPointAdded = undefined;
     this.onBoundsChanged?.remove();
     this.onBoundsChanged = undefined;
+    this.waypointExtensionOverlay?.setMap(null);
+    this.waypointExtensionOverlay = undefined;
     this.line?.setMap(null);
     this.line = undefined;
     this.optimizedLine?.setMap(null);
