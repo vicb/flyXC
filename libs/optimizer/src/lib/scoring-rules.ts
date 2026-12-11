@@ -2,23 +2,25 @@ import { Ruleset } from 'rustigc-wasm';
 
 import { CircuitType, type ScoringRuleName } from './api';
 
-export interface ShapeOpenPolyline {
-  type: 'open_polyline';
+/** `max_side` value meaning that the longest leg has no maximum. */
+const NO_MAX_SIDE = 1000;
+
+export interface ShapePolyline {
+  type: 'polyline';
+  /** Number of points, ends included. */
   points: number;
 }
 
-export interface ShapeClosedCircuit {
-  type: 'closed_circuit';
+export interface ShapeCircuit {
+  type: 'circuit';
   turnpoints: number;
-}
-
-export interface ShapeBalancedCircuit {
-  type: 'balanced_circuit';
-  turnpoints: number;
+  /** Shortest leg, per mille of the total (280 is the FAI rule, 0 is no minimum). */
   min_side: number;
+  /** Longest leg, per mille of the total (1000 is no maximum). */
+  max_side: number;
 }
 
-export type ShapeSpec = ShapeOpenPolyline | ShapeClosedCircuit | ShapeBalancedCircuit;
+export type ShapeSpec = ShapePolyline | ShapeCircuit;
 
 export interface ClosingDistance {
   type: 'distance';
@@ -63,19 +65,22 @@ export interface RulesetDefinition {
   rules: RuleDefinition[];
 }
 
+/** UK XC League circuits must close within 800 m, the gap is deducted from the distance. */
+const UK_CLOSING: ClosingDistance = { type: 'distance', distance_m: 800, penalized: true };
+
 export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'None'>, RulesetDefinition>> = {
   CzechLocal: {
     name: 'CzechLocal',
     rules: [
-      { shape: { type: 'open_polyline', points: 5 }, variants: [{ name: CircuitType.OpenDistance, multiplier: 1 }] },
+      { shape: { type: 'polyline', points: 5 }, variants: [{ name: CircuitType.OpenDistance, multiplier: 1 }] },
       {
-        shape: { type: 'closed_circuit', turnpoints: 3 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 0, max_side: NO_MAX_SIDE },
         variants: [
           { name: CircuitType.FlatTriangle, multiplier: 1.8, closing: { type: 'ratio', ratio: 0.05, penalized: true } },
         ],
       },
       {
-        shape: { type: 'balanced_circuit', turnpoints: 3, min_side: 280 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 280, max_side: NO_MAX_SIDE },
         variants: [
           { name: CircuitType.FaiTriangle, multiplier: 2.2, closing: { type: 'ratio', ratio: 0.05, penalized: true } },
         ],
@@ -85,15 +90,15 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
   CzechEurope: {
     name: 'CzechEurope',
     rules: [
-      { shape: { type: 'open_polyline', points: 5 }, variants: [{ name: CircuitType.OpenDistance, multiplier: 1 }] },
+      { shape: { type: 'polyline', points: 5 }, variants: [{ name: CircuitType.OpenDistance, multiplier: 1 }] },
       {
-        shape: { type: 'closed_circuit', turnpoints: 3 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 0, max_side: NO_MAX_SIDE },
         variants: [
           { name: CircuitType.FlatTriangle, multiplier: 1.2, closing: { type: 'ratio', ratio: 0.05, penalized: true } },
         ],
       },
       {
-        shape: { type: 'balanced_circuit', turnpoints: 3, min_side: 280 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 280, max_side: NO_MAX_SIDE },
         variants: [
           { name: CircuitType.FaiTriangle, multiplier: 1.4, closing: { type: 'ratio', ratio: 0.05, penalized: true } },
         ],
@@ -103,15 +108,15 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
   CzechOutsideEurope: {
     name: 'CzechOutsideEurope',
     rules: [
-      { shape: { type: 'open_polyline', points: 5 }, variants: [{ name: CircuitType.OpenDistance, multiplier: 0.8 }] },
+      { shape: { type: 'polyline', points: 5 }, variants: [{ name: CircuitType.OpenDistance, multiplier: 0.8 }] },
       {
-        shape: { type: 'closed_circuit', turnpoints: 3 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 0, max_side: NO_MAX_SIDE },
         variants: [
           { name: CircuitType.FlatTriangle, multiplier: 1.2, closing: { type: 'ratio', ratio: 0.05, penalized: true } },
         ],
       },
       {
-        shape: { type: 'balanced_circuit', turnpoints: 3, min_side: 280 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 280, max_side: NO_MAX_SIDE },
         variants: [
           { name: CircuitType.FaiTriangle, multiplier: 1.4, closing: { type: 'ratio', ratio: 0.05, penalized: true } },
         ],
@@ -121,9 +126,9 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
   FFVL: {
     name: 'FFVL',
     rules: [
-      { shape: { type: 'open_polyline', points: 5 }, variants: [{ name: CircuitType.OpenDistance, multiplier: 1 }] },
+      { shape: { type: 'polyline', points: 5 }, variants: [{ name: CircuitType.OpenDistance, multiplier: 1 }] },
       {
-        shape: { type: 'closed_circuit', turnpoints: 3 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 0, max_side: NO_MAX_SIDE },
         variants: [
           {
             name: CircuitType.FlatTriangle,
@@ -134,7 +139,7 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
         ],
       },
       {
-        shape: { type: 'balanced_circuit', turnpoints: 3, min_side: 280 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 280, max_side: NO_MAX_SIDE },
         variants: [
           {
             name: CircuitType.FaiTriangle,
@@ -149,15 +154,15 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
   Leonardo: {
     name: 'Leonardo',
     rules: [
-      { shape: { type: 'open_polyline', points: 5 }, variants: [{ name: CircuitType.OpenDistance, multiplier: 1.5 }] },
+      { shape: { type: 'polyline', points: 5 }, variants: [{ name: CircuitType.OpenDistance, multiplier: 1.5 }] },
       {
-        shape: { type: 'closed_circuit', turnpoints: 3 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 0, max_side: NO_MAX_SIDE },
         variants: [
           { name: CircuitType.FlatTriangle, multiplier: 1.75, closing: { type: 'ratio', ratio: 0.2, penalized: true } },
         ],
       },
       {
-        shape: { type: 'balanced_circuit', turnpoints: 3, min_side: 280 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 280, max_side: NO_MAX_SIDE },
         variants: [
           { name: CircuitType.FaiTriangle, multiplier: 2.0, closing: { type: 'ratio', ratio: 0.2, penalized: true } },
         ],
@@ -167,16 +172,16 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
   Norway: {
     name: 'Norway',
     rules: [
-      { shape: { type: 'open_polyline', points: 5 }, variants: [{ name: CircuitType.OpenDistance, multiplier: 1 }] },
+      { shape: { type: 'polyline', points: 5 }, variants: [{ name: CircuitType.OpenDistance, multiplier: 1 }] },
       {
-        shape: { type: 'closed_circuit', turnpoints: 3 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 0, max_side: NO_MAX_SIDE },
         variants: [
           { name: CircuitType.FlatTriangle, multiplier: 1.6, closing: { type: 'ratio', ratio: 0.05, penalized: true } },
           { name: CircuitType.FlatTriangle, multiplier: 1.4, closing: { type: 'ratio', ratio: 0.2, penalized: true } },
         ],
       },
       {
-        shape: { type: 'balanced_circuit', turnpoints: 3, min_side: 280 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 280, max_side: NO_MAX_SIDE },
         variants: [
           { name: CircuitType.FaiTriangle, multiplier: 1.8, closing: { type: 'ratio', ratio: 0.05, penalized: true } },
           { name: CircuitType.FaiTriangle, multiplier: 1.6, closing: { type: 'ratio', ratio: 0.2, penalized: true } },
@@ -184,80 +189,82 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
       },
     ],
   },
+  // UK XC League, see https://xcleague.com/xc/info/rulesflights.html
+  // Overseas maps to UKInternational.
   UKClub: {
     name: 'UKClub',
     rules: [
       {
-        shape: { type: 'open_polyline', points: 5 },
+        shape: { type: 'polyline', points: 5 },
         variants: [
           { name: CircuitType.OpenDistance, multiplier: 1, constraints: [{ type: 'min_distance', meters: 5000 }] },
         ],
       },
       {
-        shape: { type: 'closed_circuit', turnpoints: 2 },
+        shape: { type: 'circuit', turnpoints: 2, min_side: 0, max_side: NO_MAX_SIDE },
         variants: [
           {
             name: CircuitType.OutAndReturn,
-            multiplier: 1.7,
-            closing: { type: 'distance', distance_m: 800, penalized: false },
+            multiplier: 2.0,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 35000 }],
           },
           {
             name: CircuitType.OutAndReturn,
-            multiplier: 1.3,
-            closing: { type: 'distance', distance_m: 800, penalized: false },
+            multiplier: 1.5,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 15000 }],
           },
           {
             name: CircuitType.OutAndReturn,
             multiplier: 1.2,
-            closing: { type: 'distance', distance_m: 800, penalized: false },
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 5000 }],
           },
         ],
       },
       {
-        shape: { type: 'closed_circuit', turnpoints: 3 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 150, max_side: 450 },
         variants: [
           {
             name: CircuitType.FlatTriangle,
-            multiplier: 1.7,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            multiplier: 2.0,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 35000 }],
           },
           {
             name: CircuitType.FlatTriangle,
-            multiplier: 1.3,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            multiplier: 1.5,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 15000 }],
           },
           {
             name: CircuitType.FlatTriangle,
             multiplier: 1.2,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 5000 }],
           },
         ],
       },
       {
-        shape: { type: 'balanced_circuit', turnpoints: 3, min_side: 280 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 280, max_side: NO_MAX_SIDE },
         variants: [
+          {
+            name: CircuitType.FaiTriangle,
+            multiplier: 2.3,
+            closing: UK_CLOSING,
+            constraints: [{ type: 'min_distance', meters: 25000 }],
+          },
           {
             name: CircuitType.FaiTriangle,
             multiplier: 2.0,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
-            constraints: [{ type: 'min_distance', meters: 35000 }],
-          },
-          {
-            name: CircuitType.FaiTriangle,
-            multiplier: 1.7,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 15000 }],
           },
           {
             name: CircuitType.FaiTriangle,
             multiplier: 1.5,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 5000 }],
           },
         ],
@@ -268,40 +275,40 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
     name: 'UKInternational',
     rules: [
       {
-        shape: { type: 'open_polyline', points: 5 },
+        shape: { type: 'polyline', points: 5 },
         variants: [
           { name: CircuitType.OpenDistance, multiplier: 1, constraints: [{ type: 'min_distance', meters: 10000 }] },
         ],
       },
       {
-        shape: { type: 'closed_circuit', turnpoints: 2 },
+        shape: { type: 'circuit', turnpoints: 2, min_side: 0, max_side: NO_MAX_SIDE },
         variants: [
           {
             name: CircuitType.OutAndReturn,
             multiplier: 1.2,
-            closing: { type: 'distance', distance_m: 800, penalized: false },
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 35000 }],
           },
         ],
       },
       {
-        shape: { type: 'closed_circuit', turnpoints: 3 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 150, max_side: 450 },
         variants: [
           {
             name: CircuitType.FlatTriangle,
             multiplier: 1.2,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 35000 }],
           },
         ],
       },
       {
-        shape: { type: 'balanced_circuit', turnpoints: 3, min_side: 280 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 280, max_side: NO_MAX_SIDE },
         variants: [
           {
             name: CircuitType.FaiTriangle,
             multiplier: 1.5,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 25000 }],
           },
         ],
@@ -312,58 +319,58 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
     name: 'UKNational',
     rules: [
       {
-        shape: { type: 'open_polyline', points: 5 },
+        shape: { type: 'polyline', points: 5 },
         variants: [
           { name: CircuitType.OpenDistance, multiplier: 1, constraints: [{ type: 'min_distance', meters: 10000 }] },
         ],
       },
       {
-        shape: { type: 'closed_circuit', turnpoints: 2 },
+        shape: { type: 'circuit', turnpoints: 2, min_side: 0, max_side: NO_MAX_SIDE },
         variants: [
           {
             name: CircuitType.OutAndReturn,
-            multiplier: 1.7,
-            closing: { type: 'distance', distance_m: 800, penalized: false },
+            multiplier: 2.0,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 35000 }],
           },
           {
             name: CircuitType.OutAndReturn,
-            multiplier: 1.3,
-            closing: { type: 'distance', distance_m: 800, penalized: false },
+            multiplier: 1.5,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 15000 }],
           },
         ],
       },
       {
-        shape: { type: 'closed_circuit', turnpoints: 3 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 150, max_side: 450 },
         variants: [
           {
             name: CircuitType.FlatTriangle,
-            multiplier: 1.7,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            multiplier: 2.0,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 35000 }],
           },
           {
             name: CircuitType.FlatTriangle,
-            multiplier: 1.3,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            multiplier: 1.5,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 15000 }],
           },
         ],
       },
       {
-        shape: { type: 'balanced_circuit', turnpoints: 3, min_side: 280 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 280, max_side: NO_MAX_SIDE },
         variants: [
           {
             name: CircuitType.FaiTriangle,
-            multiplier: 2.0,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            multiplier: 2.3,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 25000 }],
           },
           {
             name: CircuitType.FaiTriangle,
-            multiplier: 1.7,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            multiplier: 2.0,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 15000 }],
           },
         ],
@@ -373,16 +380,16 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
   XContest: {
     name: 'XContest',
     rules: [
-      { shape: { type: 'open_polyline', points: 5 }, variants: [{ name: CircuitType.OpenDistance, multiplier: 1 }] },
+      { shape: { type: 'polyline', points: 5 }, variants: [{ name: CircuitType.OpenDistance, multiplier: 1 }] },
       {
-        shape: { type: 'closed_circuit', turnpoints: 3 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 0, max_side: NO_MAX_SIDE },
         variants: [
           { name: CircuitType.FlatTriangle, multiplier: 1.4, closing: { type: 'ratio', ratio: 0.05, penalized: true } },
           { name: CircuitType.FlatTriangle, multiplier: 1.2, closing: { type: 'ratio', ratio: 0.2, penalized: true } },
         ],
       },
       {
-        shape: { type: 'balanced_circuit', turnpoints: 3, min_side: 280 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 280, max_side: NO_MAX_SIDE },
         variants: [
           { name: CircuitType.FaiTriangle, multiplier: 1.6, closing: { type: 'ratio', ratio: 0.05, penalized: true } },
           { name: CircuitType.FaiTriangle, multiplier: 1.4, closing: { type: 'ratio', ratio: 0.2, penalized: true } },
@@ -393,9 +400,9 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
   XContestPPG: {
     name: 'XContestPPG',
     rules: [
-      { shape: { type: 'open_polyline', points: 5 }, variants: [{ name: CircuitType.OpenDistance, multiplier: 1 }] },
+      { shape: { type: 'polyline', points: 5 }, variants: [{ name: CircuitType.OpenDistance, multiplier: 1 }] },
       {
-        shape: { type: 'closed_circuit', turnpoints: 3 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 0, max_side: NO_MAX_SIDE },
         variants: [
           {
             name: CircuitType.FlatTriangle,
@@ -405,7 +412,7 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
         ],
       },
       {
-        shape: { type: 'balanced_circuit', turnpoints: 3, min_side: 280 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 280, max_side: NO_MAX_SIDE },
         variants: [
           {
             name: CircuitType.FaiTriangle,
@@ -419,15 +426,15 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
   WorldXC: {
     name: 'WorldXC',
     rules: [
-      { shape: { type: 'open_polyline', points: 5 }, variants: [{ name: CircuitType.OpenDistance, multiplier: 1 }] },
+      { shape: { type: 'polyline', points: 5 }, variants: [{ name: CircuitType.OpenDistance, multiplier: 1 }] },
       {
-        shape: { type: 'closed_circuit', turnpoints: 3 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 0, max_side: NO_MAX_SIDE },
         variants: [
           { name: CircuitType.FlatTriangle, multiplier: 1.75, closing: { type: 'ratio', ratio: 0.2, penalized: true } },
         ],
       },
       {
-        shape: { type: 'balanced_circuit', turnpoints: 3, min_side: 280 },
+        shape: { type: 'circuit', turnpoints: 3, min_side: 280, max_side: NO_MAX_SIDE },
         variants: [
           {
             name: CircuitType.FaiTriangle,

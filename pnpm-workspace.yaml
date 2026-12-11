@@ -58,7 +58,7 @@ catalog:
   wrangler: ^4.169.1
   eslint-plugin-unused-imports: ^4.4.1
   clsx: ^2.1.1
-  rustigc-wasm: 0.2.0-rc.3
+  rustigc-wasm: 0.2.0-rc.4
   '@arcgis/map-components': ^5.2.9
   '@esri/arcgis-rest-request': ^5.0.0
   aws4fetch: ^1.0.20

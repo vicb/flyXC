@@ -29,6 +29,16 @@ const bearing = getGreatCircleBearing(P_START, P_EAST);
 const pFaiTop = computeDestinationPoint(P_START, d, bearing + 60);
 const FAI_TRIANGLE: LatLon[] = [P_START, P_EAST, { lat: pFaiTop.latitude, lon: pFaiTop.longitude }, P_START];
 
+// Balanced flat triangle: 20% / 40% / 40% legs (~150 km), within the UK XC League 15%-45% limits
+const pBalancedEast = computeDestinationPoint(P_START, 30_000, 90);
+const pBalancedTop = computeDestinationPoint(P_START, 60_000, 90 - (Math.acos(0.25) * 180) / Math.PI);
+const BALANCED_FLAT_TRIANGLE: LatLon[] = [
+  P_START,
+  { lat: pBalancedEast.latitude, lon: pBalancedEast.longitude },
+  { lat: pBalancedTop.latitude, lon: pBalancedTop.longitude },
+  P_START,
+];
+
 // Out and Return: closed circuit with 2 turnpoints (~78 km each way)
 const OUT_AND_RETURN: LatLon[] = [P_START, P_EAST, P_START];
 
@@ -118,6 +128,24 @@ describe('optimizer', () => {
       expect(result.path.slice(1, -1)).toHaveLength(3);
     });
 
+    it.each(['UKClub', 'UKNational', 'UKInternational'] as const)(
+      'classifies a 20/40/40 triangle as FlatTriangle for %s',
+      (league) => {
+        const expectedKm = totalLegDistanceKm(BALANCED_FLAT_TRIANGLE);
+        const result = scoreTrack(BALANCED_FLAT_TRIANGLE, league);
+        expect(result.circuitType).toBe(CircuitType.FlatTriangle);
+        expect(result.lengthKm).toBeCloseTo(expectedKm, 1);
+      },
+    );
+
+    it.each(['UKClub', 'UKNational', 'UKInternational'] as const)(
+      'does not classify a triangle with a leg below 15%% as FlatTriangle for %s',
+      (league) => {
+        const result = scoreTrack(FLAT_TRIANGLE, league);
+        expect(result.circuitType).not.toBe(CircuitType.FlatTriangle);
+      },
+    );
+
     it('classifies an equilateral triangle as FaiTriangle', () => {
       const expectedKm = totalLegDistanceKm(FAI_TRIANGLE);
       const result = scoreTrack(FAI_TRIANGLE, 'WorldXC');
@@ -154,9 +182,9 @@ describe('optimizer', () => {
       { league: 'FFVL', open: 1.0, flat: 1.2, fai: 1.4 },
       { league: 'Leonardo', open: 1.5, flat: 1.75, fai: 2.0 },
       { league: 'Norway', open: 1.0, flat: 1.6, fai: 1.8 },
-      { league: 'UKClub', open: 1.0, flat: 1.7, fai: 2.0 },
+      { league: 'UKClub', open: 1.0, flat: 2.0, fai: 2.3 },
       { league: 'UKInternational', open: 1.0, flat: 1.2, fai: 1.5 },
-      { league: 'UKNational', open: 1.0, flat: 1.7, fai: 2.0 },
+      { league: 'UKNational', open: 1.0, flat: 2.0, fai: 2.3 },
       { league: 'XContest', open: 1.0, flat: 1.4, fai: 1.6 },
       { league: 'XContestPPG', open: 1.0, flat: 2.0, fai: 4.0 },
       { league: 'WorldXC', open: 1.0, flat: 1.75, fai: 2.0 },
@@ -165,22 +193,73 @@ describe('optimizer', () => {
       expect(openResult.multiplier).toBe(open);
       expect(openResult.score).toBeCloseTo(openResult.lengthKm * open, 1);
 
-      const flatResult = scoreTrack(FLAT_TRIANGLE, league as ScoringRuleName);
+      const flatResult = scoreTrack(BALANCED_FLAT_TRIANGLE, league as ScoringRuleName);
+      expect(flatResult.circuitType).toBe(CircuitType.FlatTriangle);
       expect(flatResult.multiplier).toBe(flat);
       expect(flatResult.score).toBeCloseTo(flatResult.lengthKm * flat, 1);
 
       const faiResult = scoreTrack(FAI_TRIANGLE, league as ScoringRuleName);
+      expect(faiResult.circuitType).toBe(CircuitType.FaiTriangle);
       expect(faiResult.multiplier).toBe(fai);
       expect(faiResult.score).toBeCloseTo(faiResult.lengthKm * fai, 1);
     });
 
     it.each([
-      { league: 'UKClub', multiplier: 1.7 },
-      { league: 'UKNational', multiplier: 1.7 },
+      { league: 'UKClub', multiplier: 2.0 },
+      { league: 'UKNational', multiplier: 2.0 },
     ] as const)('applies out-and-return multiplier for $league', ({ league, multiplier }) => {
       const result = scoreTrack(OUT_AND_RETURN, league as ScoringRuleName);
       expect(result.circuitType).toBe(CircuitType.OutAndReturn);
       expect(result.multiplier).toBe(multiplier);
+    });
+  });
+
+  describe('UK XC League', () => {
+    // ~30 km equilateral triangle
+    const pSmallEast = computeDestinationPoint(P_START, 10_000, 90);
+    const pSmallTop = computeDestinationPoint(P_START, 10_000, 30);
+    const SMALL_FAI_TRIANGLE: LatLon[] = [
+      P_START,
+      { lat: pSmallEast.latitude, lon: pSmallEast.longitude },
+      { lat: pSmallTop.latitude, lon: pSmallTop.longitude },
+      P_START,
+    ];
+
+    /**
+     * Returns the balanced flat triangle with its last point moved south.
+     *
+     * @param gapMeters distance between the start and the last point
+     * @returns the waypoints
+     */
+    function balancedFlatTriangleWithGap(gapMeters: number): LatLon[] {
+      const end = computeDestinationPoint(P_START, gapMeters, 180);
+      return [...BALANCED_FLAT_TRIANGLE.slice(0, -1), { lat: end.latitude, lon: end.longitude }];
+    }
+
+    it.each([
+      { league: 'UKClub', multiplier: 2.3 },
+      { league: 'UKNational', multiplier: 2.3 },
+      { league: 'UKInternational', multiplier: 1.5 },
+    ] as const)('applies the top FAI triangle multiplier from 25 km for $league', ({ league, multiplier }) => {
+      const result = scoreTrack(SMALL_FAI_TRIANGLE, league);
+      expect(result.lengthKm).toBeGreaterThan(25);
+      expect(result.lengthKm).toBeLessThan(35);
+      expect(result.circuitType).toBe(CircuitType.FaiTriangle);
+      expect(result.multiplier).toBe(multiplier);
+    });
+
+    it('deducts the closing gap when it is within 800 m', () => {
+      const waypoints = balancedFlatTriangleWithGap(500);
+      const result = scoreTrack(waypoints, 'UKClub');
+      expect(result.circuitType).toBe(CircuitType.FlatTriangle);
+      expect(result.closing?.radiusKm).toBeCloseTo(0.8, 3);
+      expect(result.closing?.gapKm).toBeCloseTo(0.5, 2);
+      expect(result.lengthKm).toBeCloseTo(totalLegDistanceKm(waypoints) - 0.5, 1);
+    });
+
+    it('does not score a triangle with a closing gap over 800 m', () => {
+      const result = scoreTrack(balancedFlatTriangleWithGap(2000), 'UKClub');
+      expect(result.circuitType).toBe(CircuitType.OpenDistance);
     });
   });
 
