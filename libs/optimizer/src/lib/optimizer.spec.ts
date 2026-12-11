@@ -29,6 +29,16 @@ const bearing = getGreatCircleBearing(P_START, P_EAST);
 const pFaiTop = computeDestinationPoint(P_START, d, bearing + 60);
 const FAI_TRIANGLE: LatLon[] = [P_START, P_EAST, { lat: pFaiTop.latitude, lon: pFaiTop.longitude }, P_START];
 
+// Balanced flat triangle: 20% / 40% / 40% legs (~150 km), within the UK XC League 15%-45% limits
+const pBalancedEast = computeDestinationPoint(P_START, 30_000, 90);
+const pBalancedTop = computeDestinationPoint(P_START, 60_000, 90 - (Math.acos(0.25) * 180) / Math.PI);
+const BALANCED_FLAT_TRIANGLE: LatLon[] = [
+  P_START,
+  { lat: pBalancedEast.latitude, lon: pBalancedEast.longitude },
+  { lat: pBalancedTop.latitude, lon: pBalancedTop.longitude },
+  P_START,
+];
+
 // Out and Return: closed circuit with 2 turnpoints (~78 km each way)
 const OUT_AND_RETURN: LatLon[] = [P_START, P_EAST, P_START];
 
@@ -118,6 +128,24 @@ describe('optimizer', () => {
       expect(result.path.slice(1, -1)).toHaveLength(3);
     });
 
+    it.each(['UKClub', 'UKNational', 'UKInternational'] as const)(
+      'classifies a 20/40/40 triangle as FlatTriangle for %s',
+      (league) => {
+        const expectedKm = totalLegDistanceKm(BALANCED_FLAT_TRIANGLE);
+        const result = scoreTrack(BALANCED_FLAT_TRIANGLE, league);
+        expect(result.circuitType).toBe(CircuitType.FlatTriangle);
+        expect(result.lengthKm).toBeCloseTo(expectedKm, 1);
+      },
+    );
+
+    it.each(['UKClub', 'UKNational', 'UKInternational'] as const)(
+      'does not classify a triangle with a leg below 15%% as FlatTriangle for %s',
+      (league) => {
+        const result = scoreTrack(FLAT_TRIANGLE, league);
+        expect(result.circuitType).not.toBe(CircuitType.FlatTriangle);
+      },
+    );
+
     it('classifies an equilateral triangle as FaiTriangle', () => {
       const expectedKm = totalLegDistanceKm(FAI_TRIANGLE);
       const result = scoreTrack(FAI_TRIANGLE, 'WorldXC');
@@ -165,11 +193,13 @@ describe('optimizer', () => {
       expect(openResult.multiplier).toBe(open);
       expect(openResult.score).toBeCloseTo(openResult.lengthKm * open, 1);
 
-      const flatResult = scoreTrack(FLAT_TRIANGLE, league as ScoringRuleName);
+      const flatResult = scoreTrack(BALANCED_FLAT_TRIANGLE, league as ScoringRuleName);
+      expect(flatResult.circuitType).toBe(CircuitType.FlatTriangle);
       expect(flatResult.multiplier).toBe(flat);
       expect(flatResult.score).toBeCloseTo(flatResult.lengthKm * flat, 1);
 
       const faiResult = scoreTrack(FAI_TRIANGLE, league as ScoringRuleName);
+      expect(faiResult.circuitType).toBe(CircuitType.FaiTriangle);
       expect(faiResult.multiplier).toBe(fai);
       expect(faiResult.score).toBeCloseTo(faiResult.lengthKm * fai, 1);
     });
