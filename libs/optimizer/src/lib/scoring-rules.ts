@@ -65,6 +65,9 @@ export interface RulesetDefinition {
   rules: RuleDefinition[];
 }
 
+/** UK XC League circuits must close within 800 m, the gap is deducted from the distance. */
+const UK_CLOSING: ClosingDistance = { type: 'distance', distance_m: 800, penalized: true };
+
 export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'None'>, RulesetDefinition>> = {
   CzechLocal: {
     name: 'CzechLocal',
@@ -186,6 +189,8 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
       },
     ],
   },
+  // UK XC League, see https://xcleague.com/xc/info/rulesflights.html
+  // Overseas maps to UKInternational.
   UKClub: {
     name: 'UKClub',
     rules: [
@@ -200,20 +205,20 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
         variants: [
           {
             name: CircuitType.OutAndReturn,
-            multiplier: 1.7,
-            closing: { type: 'distance', distance_m: 800, penalized: false },
+            multiplier: 2.0,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 35000 }],
           },
           {
             name: CircuitType.OutAndReturn,
-            multiplier: 1.3,
-            closing: { type: 'distance', distance_m: 800, penalized: false },
+            multiplier: 1.5,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 15000 }],
           },
           {
             name: CircuitType.OutAndReturn,
             multiplier: 1.2,
-            closing: { type: 'distance', distance_m: 800, penalized: false },
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 5000 }],
           },
         ],
@@ -223,20 +228,20 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
         variants: [
           {
             name: CircuitType.FlatTriangle,
-            multiplier: 1.7,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            multiplier: 2.0,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 35000 }],
           },
           {
             name: CircuitType.FlatTriangle,
-            multiplier: 1.3,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            multiplier: 1.5,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 15000 }],
           },
           {
             name: CircuitType.FlatTriangle,
             multiplier: 1.2,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 5000 }],
           },
         ],
@@ -246,20 +251,20 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
         variants: [
           {
             name: CircuitType.FaiTriangle,
-            multiplier: 2.0,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
-            constraints: [{ type: 'min_distance', meters: 35000 }],
+            multiplier: 2.3,
+            closing: UK_CLOSING,
+            constraints: [{ type: 'min_distance', meters: 25000 }],
           },
           {
             name: CircuitType.FaiTriangle,
-            multiplier: 1.7,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            multiplier: 2.0,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 15000 }],
           },
           {
             name: CircuitType.FaiTriangle,
             multiplier: 1.5,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 5000 }],
           },
         ],
@@ -281,7 +286,7 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
           {
             name: CircuitType.OutAndReturn,
             multiplier: 1.2,
-            closing: { type: 'distance', distance_m: 800, penalized: false },
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 35000 }],
           },
         ],
@@ -292,7 +297,7 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
           {
             name: CircuitType.FlatTriangle,
             multiplier: 1.2,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 35000 }],
           },
         ],
@@ -303,7 +308,7 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
           {
             name: CircuitType.FaiTriangle,
             multiplier: 1.5,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 25000 }],
           },
         ],
@@ -324,14 +329,14 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
         variants: [
           {
             name: CircuitType.OutAndReturn,
-            multiplier: 1.7,
-            closing: { type: 'distance', distance_m: 800, penalized: false },
+            multiplier: 2.0,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 35000 }],
           },
           {
             name: CircuitType.OutAndReturn,
-            multiplier: 1.3,
-            closing: { type: 'distance', distance_m: 800, penalized: false },
+            multiplier: 1.5,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 15000 }],
           },
         ],
@@ -341,14 +346,14 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
         variants: [
           {
             name: CircuitType.FlatTriangle,
-            multiplier: 1.7,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            multiplier: 2.0,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 35000 }],
           },
           {
             name: CircuitType.FlatTriangle,
-            multiplier: 1.3,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            multiplier: 1.5,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 15000 }],
           },
         ],
@@ -358,14 +363,14 @@ export const scoringRuleDefinitions: Readonly<Record<Exclude<ScoringRuleName, 'N
         variants: [
           {
             name: CircuitType.FaiTriangle,
-            multiplier: 2.0,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            multiplier: 2.3,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 25000 }],
           },
           {
             name: CircuitType.FaiTriangle,
-            multiplier: 1.7,
-            closing: { type: 'ratio', ratio: 0.2, penalized: true },
+            multiplier: 2.0,
+            closing: UK_CLOSING,
             constraints: [{ type: 'min_distance', meters: 15000 }],
           },
         ],
