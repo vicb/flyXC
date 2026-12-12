@@ -26,7 +26,8 @@ export const FeatureType = {
 export type FeatureType = (typeof FeatureType)[keyof typeof FeatureType];
 
 const DEG_TO_RAD = Math.PI / 180;
-const RAD_TO_DEG = 360 / Math.PI;
+// Inverse Web Mercator: lat = 2 * atan(exp(y)) - 90°, with the factor 2 folded into the radians to degrees conversion.
+const TWO_RAD_TO_DEG = 360 / Math.PI;
 const MAX_SCRATCH_COORDS = 8192;
 const MAX_SCRATCH_ENDS = 1024;
 let scratchCoords: number[] | null = [];
@@ -39,6 +40,30 @@ function releaseScratch(coords: number[], ends: number[]): void {
   if (ends.length <= MAX_SCRATCH_ENDS) {
     scratchEnds = ends;
   }
+}
+
+/**
+ * Converts a tile x coordinate to a longitude.
+ *
+ * @param px - X coordinate in the tile.
+ * @param x0 - X coordinate of the tile origin in the world (`tileX * extent`).
+ * @param degScale - Degrees per tile unit (`360 / (extent * 2 ** zoom)`).
+ * @returns The longitude in degrees.
+ */
+function tileToLon(px: number, x0: number, degScale: number): number {
+  return (px + x0) * degScale - 180;
+}
+
+/**
+ * Converts a tile y coordinate to a latitude (inverse Web Mercator).
+ *
+ * @param py - Y coordinate in the tile.
+ * @param y0 - Y coordinate of the tile origin in the world (`tileY * extent`).
+ * @param degScale - Degrees per tile unit (`360 / (extent * 2 ** zoom)`).
+ * @returns The latitude in degrees.
+ */
+function tileToLat(py: number, y0: number, degScale: number): number {
+  return TWO_RAD_TO_DEG * Math.atan(Math.exp((180 - (py + y0) * degScale) * DEG_TO_RAD)) - 90;
 }
 
 function mapRing<T>(
@@ -332,17 +357,12 @@ export class Feature<P = Record<string, PropValues>> {
       const geoCoords = new Float64Array(numCoords);
       const geoEnds = numRings === 1 ? new Uint32Array([numCoords]) : new Uint32Array(numRings);
 
-      const size = this.extent * (zoom < 31 ? 1 << zoom : 2 ** zoom);
       const x0 = this.extent * x;
       const y0 = this.extent * y;
-      const degScale = 360 / size;
-
+      const degScale = this.degScale(zoom);
       for (let i = 0; i < numCoords; i += 2) {
-        const px = coords[i];
-        const py = coords[i + 1];
-        const y2 = 180 - (py + y0) * degScale;
-        geoCoords[i] = (px + x0) * degScale - 180;
-        geoCoords[i + 1] = RAD_TO_DEG * Math.atan(Math.exp(y2 * DEG_TO_RAD)) - 90;
+        geoCoords[i] = tileToLon(coords[i], x0, degScale);
+        geoCoords[i + 1] = tileToLat(coords[i + 1], y0, degScale);
       }
 
       if (numRings > 1) {
@@ -466,22 +486,27 @@ export class Feature<P = Record<string, PropValues>> {
     if (xMin > xMax) {
       return [Infinity, Infinity, -Infinity, -Infinity];
     }
-    const project = this.createProjector(x, y, zoom);
-    const [minLon, maxLat] = project(xMin, yMin);
-    const [maxLon, minLat] = project(xMax, yMax);
-    return [minLon, minLat, maxLon, maxLat];
+    const x0 = this.extent * x;
+    const y0 = this.extent * y;
+    const degScale = this.degScale(zoom);
+    // The tile y axis points south: yMin is the northernmost latitude.
+    return [
+      tileToLon(xMin, x0, degScale),
+      tileToLat(yMax, y0, degScale),
+      tileToLon(xMax, x0, degScale),
+      tileToLat(yMin, y0, degScale),
+    ];
+  }
+
+  private degScale(zoom: number): number {
+    return 360 / (this.extent * 2 ** zoom);
   }
 
   private createProjector(x: number, y: number, zoom: number): (px: number, py: number) => Position {
-    const size = this.extent * (zoom < 31 ? 1 << zoom : 2 ** zoom);
     const x0 = this.extent * x;
     const y0 = this.extent * y;
-    const degScale = 360 / size;
-
-    return (px: number, py: number): Position => {
-      const y2 = 180 - (py + y0) * degScale;
-      return [(px + x0) * degScale - 180, RAD_TO_DEG * Math.atan(Math.exp(y2 * DEG_TO_RAD)) - 90];
-    };
+    const degScale = this.degScale(zoom);
+    return (px: number, py: number): Position => [tileToLon(px, x0, degScale), tileToLat(py, y0, degScale)];
   }
 
   /**
