@@ -1,4 +1,4 @@
-import type { Point } from './point';
+import type { Point } from './point.js';
 
 /**
  * Converts a flat list of polygon rings into structured polygon hierarchies (exterior rings with interior holes).

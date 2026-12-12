@@ -1,8 +1,8 @@
 import type { BinaryReader, PbLong, PbULong } from '@protobuf-ts/runtime';
 
-import { LayerTag, ValueTag, WIRE_TYPE_MASK } from './constants';
-import { Feature } from './feature';
-import type { LongType, PropValues } from './types';
+import { LayerTag, ValueTag, WIRE_TYPE_MASK } from './constants.js';
+import { Feature } from './feature.js';
+import type { LongType, PropValues } from './types.js';
 
 /**
  * Represents a single layer within a Mapbox Vector Tile.
