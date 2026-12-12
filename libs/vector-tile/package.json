@@ -1,6 +1,6 @@
 {
   "name": "@flyxc/vector-tile",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Parses mapbox vector tiles",
   "author": "Victor Berchet",
   "license": "MIT",
