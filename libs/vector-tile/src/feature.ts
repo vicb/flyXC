@@ -140,7 +140,7 @@ export class Feature<P = Record<string, PropValues>> {
    * @param coords - Receives the interleaved `[x0, y0, x1, y1, ...]` tile coordinates (may be longer than the data).
    * @param ends - Receives the end index in `coords` of each ring / line / point (may be longer than the data).
    * @returns The number of rings / lines / points written to `ends`.
-   * @throws Error if the feature has no geometry or on an unknown command.
+   * @throws Error if the feature has no geometry, on an unknown command or a truncated geometry.
    */
   private readGeometry(coords: number[], ends: number[]): number {
     if (!this.geometryOffset) {
@@ -214,6 +214,11 @@ export class Feature<P = Record<string, PropValues>> {
       } else {
         throw new Error(`unknown command ${cmd}`);
       }
+    }
+
+    // The coordinate loops only check the bounds before reading x: y may have been read past the end.
+    if (reader.pos !== end) {
+      throw new Error('truncated geometry');
     }
 
     if (ringStart >= 0) {
@@ -324,7 +329,7 @@ export class Feature<P = Record<string, PropValues>> {
    * Highly optimized for WebGL buffers and worker serialization with minimal GC allocations.
    *
    * @returns An object with flat `coords` (`[x0, y0, x1, y1, ...]`) and `ends` indices.
-   * @throws Error if the feature has no geometry.
+   * @throws Error if the feature has no geometry or the geometry is malformed.
    */
   loadFlatGeometry(): FlatGeometry {
     const coords = scratchCoords || [];
@@ -352,7 +357,7 @@ export class Feature<P = Record<string, PropValues>> {
    * @param zoom - Zoom level of the tile.
    * @returns An object with interleaved WGS84 `coords` (`Float64Array`) and component `ends` (`Uint32Array`).
    *   The arrays are newly allocated and safe to mutate or transfer.
-   * @throws Error if the feature has no geometry.
+   * @throws Error if the feature has no geometry or the geometry is malformed.
    */
   toFlatGeoGeometry(x: number, y: number, zoom: number): FlatGeoGeometry {
     return this.projectFlat(x, y, zoom, false);
@@ -369,7 +374,7 @@ export class Feature<P = Record<string, PropValues>> {
    * @param zoom - Zoom level of the tile.
    * @param classify - Whether to compute `polygonEnds`.
    * @returns The projected `coords`, the ring `ends` and, when `classify` is set, the `polygonEnds`.
-   * @throws Error if the feature has no geometry.
+   * @throws Error if the feature has no geometry or the geometry is malformed.
    */
   private projectFlat(
     x: number,
@@ -409,7 +414,7 @@ export class Feature<P = Record<string, PropValues>> {
    * Lazily decodes the feature geometry into rings of Points.
    *
    * @returns Array of rings where each ring is an array of `Point` instances.
-   * @throws Error if the feature has no geometry.
+   * @throws Error if the feature has no geometry or the geometry is malformed.
    */
   loadGeometry(): Point[][];
   /**
@@ -418,7 +423,7 @@ export class Feature<P = Record<string, PropValues>> {
    * @typeParam T - Target coordinate representation type.
    * @param transform - Callback mapping `(x, y)` tile coordinates to transformed vertex values.
    * @returns Array of rings where each ring is an array of transformed vertices `T`.
-   * @throws Error if the feature has no geometry.
+   * @throws Error if the feature has no geometry or the geometry is malformed.
    */
   loadGeometry<T>(transform: (x: number, y: number) => T): T[][];
   loadGeometry<T>(transform?: (x: number, y: number) => T): (Point | T)[][] {
@@ -434,7 +439,7 @@ export class Feature<P = Record<string, PropValues>> {
    * Coordinates that are not part of the decoded geometry (`LineTo` before the first `MoveTo`) are ignored.
    *
    * @returns The bounding box `[xMin, yMin, xMax, yMax]`, `[Infinity, Infinity, -Infinity, -Infinity]` for an empty geometry.
-   * @throws Error if the feature has no geometry.
+   * @throws Error if the feature has no geometry or the geometry is malformed.
    */
   bbox(): [number, number, number, number] {
     const bbox = this.cachedBbox();
@@ -491,6 +496,10 @@ export class Feature<P = Record<string, PropValues>> {
       }
     }
 
+    if (reader.pos !== end) {
+      throw new Error('truncated geometry');
+    }
+
     return [xMin, yMin, xMax, yMax];
   }
 
@@ -505,7 +514,7 @@ export class Feature<P = Record<string, PropValues>> {
    * @param zoom - Zoom level of the tile.
    * @returns The bounding box `[minLon, minLat, maxLon, maxLat]`, `[Infinity, Infinity, -Infinity, -Infinity]` for an
    *   empty geometry.
-   * @throws Error if the feature has no geometry.
+   * @throws Error if the feature has no geometry or the geometry is malformed.
    */
   geoBbox(x: number, y: number, zoom: number): [minLon: number, minLat: number, maxLon: number, maxLat: number] {
     const [xMin, yMin, xMax, yMax] = this.cachedBbox();
@@ -544,7 +553,7 @@ export class Feature<P = Record<string, PropValues>> {
    * @param y - Tile row (Y) in the Web Mercator tile pyramid.
    * @param zoom - Zoom level of the tile.
    * @returns A GeoJSON `Feature` with projected WGS84 coordinates `[longitude, latitude]`.
-   * @throws Error if the feature type is unknown or the feature has no geometry.
+   * @throws Error if the feature type is unknown, the feature has no geometry or the geometry is malformed.
    */
   toGeoJSON<Props = P, Geom extends GeoJSONGeometry | null = GeoJSONFeatureGeometry>(
     x: number,
@@ -604,7 +613,7 @@ export class Feature<P = Record<string, PropValues>> {
    * @param y - Tile row (Y) in the Web Mercator tile pyramid.
    * @param zoom - Zoom level of the tile.
    * @returns Array of points in [longitude, latitude] coordinates, or null.
-   * @throws Error if the feature has no geometry.
+   * @throws Error if the feature has no geometry or the geometry is malformed.
    */
   toGeoPoints(x: number, y: number, zoom: number): Position[] | null {
     return this.type === FeatureType.POINT ? (this.buildPoints(this.createProjector(x, y, zoom)) as Position[]) : null;
@@ -618,7 +627,7 @@ export class Feature<P = Record<string, PropValues>> {
    * @param y - Tile row (Y) in the Web Mercator tile pyramid.
    * @param zoom - Zoom level of the tile.
    * @returns Array of line strings in [longitude, latitude] coordinates, or null.
-   * @throws Error if the feature has no geometry.
+   * @throws Error if the feature has no geometry or the geometry is malformed.
    */
   toGeoLines(x: number, y: number, zoom: number): Position[][] | null {
     return this.type === FeatureType.LINESTRING
@@ -634,7 +643,7 @@ export class Feature<P = Record<string, PropValues>> {
    * @param y - Tile row (Y) in the Web Mercator tile pyramid.
    * @param zoom - Zoom level of the tile.
    * @returns Array of polygons in [longitude, latitude] coordinates, or null.
-   * @throws Error if the feature has no geometry.
+   * @throws Error if the feature has no geometry or the geometry is malformed.
    */
   toGeoPolygons(x: number, y: number, zoom: number): Position[][][] | null {
     return this.type === FeatureType.POLYGON
@@ -652,7 +661,7 @@ export class Feature<P = Record<string, PropValues>> {
    * @param y - Tile row (Y) in the Web Mercator tile pyramid.
    * @param zoom - Zoom level of the tile.
    * @returns An object with WGS84 `coords` (`Float64Array`), `ringEnds` (`Uint32Array`), and `polygonEnds` (`Uint32Array`), or null.
-   * @throws Error if the feature has no geometry.
+   * @throws Error if the feature has no geometry or the geometry is malformed.
    */
   toFlatGeoPolygons(x: number, y: number, zoom: number): FlatGeoPolygon | null {
     if (this.type !== FeatureType.POLYGON) {
@@ -666,7 +675,7 @@ export class Feature<P = Record<string, PropValues>> {
    * Returns the geometry as points if `type === FeatureType.POINT`, or `null` otherwise.
    *
    * @returns Array of `Point` instances, or `null` if the feature is not a point.
-   * @throws Error if the feature has no geometry.
+   * @throws Error if the feature has no geometry or the geometry is malformed.
    */
   asPoints(): Point[] | null;
   /**
@@ -675,7 +684,7 @@ export class Feature<P = Record<string, PropValues>> {
    * @typeParam T - Target coordinate representation type.
    * @param transform - Callback mapping `(x, y)` tile coordinates to transformed vertex values.
    * @returns Array of transformed coordinates `T`, or `null` if the feature is not a point.
-   * @throws Error if the feature has no geometry.
+   * @throws Error if the feature has no geometry or the geometry is malformed.
    */
   asPoints<T>(transform: (x: number, y: number) => T): T[] | null;
   asPoints<T>(transform?: (x: number, y: number) => T): (Point | T)[] | null {
@@ -686,7 +695,7 @@ export class Feature<P = Record<string, PropValues>> {
    * Returns the geometry as line strings if `type === FeatureType.LINESTRING`, or `null` otherwise.
    *
    * @returns Array of lines (each an array of `Point` instances), or `null` if the feature is not a linestring.
-   * @throws Error if the feature has no geometry.
+   * @throws Error if the feature has no geometry or the geometry is malformed.
    */
   asLines(): Point[][] | null;
   /**
@@ -695,7 +704,7 @@ export class Feature<P = Record<string, PropValues>> {
    * @typeParam T - Target coordinate representation type.
    * @param transform - Callback mapping `(x, y)` tile coordinates to transformed vertex values.
    * @returns Array of lines (each an array of transformed coordinates `T`), or `null` if the feature is not a linestring.
-   * @throws Error if the feature has no geometry.
+   * @throws Error if the feature has no geometry or the geometry is malformed.
    */
   asLines<T>(transform: (x: number, y: number) => T): T[][] | null;
   asLines<T>(transform?: (x: number, y: number) => T): (Point | T)[][] | null {
@@ -710,7 +719,7 @@ export class Feature<P = Record<string, PropValues>> {
    * - Index 1+: Interior hole rings.
    *
    * @returns Array of polygons, or `null` if the feature is not a polygon.
-   * @throws Error if the feature has no geometry.
+   * @throws Error if the feature has no geometry or the geometry is malformed.
    */
   asPolygons(): Point[][][] | null;
   /**
@@ -719,7 +728,7 @@ export class Feature<P = Record<string, PropValues>> {
    * @typeParam T - Target coordinate representation type.
    * @param transform - Callback mapping `(x, y)` tile coordinates to transformed vertex values.
    * @returns Array of polygons, or `null` if the feature is not a polygon.
-   * @throws Error if the feature has no geometry.
+   * @throws Error if the feature has no geometry or the geometry is malformed.
    */
   asPolygons<T>(transform: (x: number, y: number) => T): T[][][] | null;
   asPolygons<T>(transform?: (x: number, y: number) => T): (Point | T)[][][] | null {

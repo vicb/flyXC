@@ -703,6 +703,21 @@ describe('Feature and FeatureType', () => {
     expect(decoded.bbox()).toEqual([51, 51, 52, 52]);
   });
 
+  it('throws on a geometry truncated in the middle of a coordinate pair', () => {
+    const decode = (featBytes: number[]) =>
+      new VectorTile(
+        new Uint8Array(lenField(3, [...strField(1, 'layer'), ...lenField(2, featBytes)])),
+      ).layers.layer.feature(0);
+    // The geometry [MoveTo(1), dx=1] has no dy: the decoder must not read it from the following id field.
+    const truncated = [...varintField(3, FeatureType.POINT), ...lenField(4, [9, 2]), ...varintField(1, 4)];
+    expect(() => decode(truncated).loadGeometry()).toThrow('truncated geometry');
+    expect(() => decode(truncated).bbox()).toThrow('truncated geometry');
+
+    const valid = [...varintField(3, FeatureType.POINT), ...lenField(4, [9, 2, 4]), ...varintField(1, 4)];
+    expect(decode(valid).loadGeometry()).toEqual([[{ x: 1, y: 2 }]]);
+    expect(decode(valid).bbox()).toEqual([1, 2, 1, 2]);
+  });
+
   it('classifies flat geo polygons from tile coordinates', () => {
     // The projection keeps the vertices but not the straight edges: the winding of a sliver can flip once projected.
     const zigzag = (n: number) => (n >= 0 ? 2 * n : -2 * n - 1);
