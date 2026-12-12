@@ -8,7 +8,6 @@
     "dev": "pnpm nx serve fetcher --configuration=development"
   },
   "dependencies": {
-    "@jsquash/webp": "catalog:default",
     "@dotenvx/dotenvx": "catalog:default",
     "@flyxc/common": "workspace:*",
     "@flyxc/common-node": "workspace:*",

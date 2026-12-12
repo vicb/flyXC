@@ -80,7 +80,6 @@ export default defineConfig(({ mode }) => {
     // SSR mode for Node.js
     ssr: {
       external: [
-        '@jsquash/webp',
         '@google-cloud/datastore',
         '@google-cloud/storage',
         '@google-cloud/pubsub',
@@ -94,12 +93,6 @@ export default defineConfig(({ mode }) => {
       globals: true,
       environment: 'node',
       include: ['src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],
-      server: {
-        deps: {
-          // Externalize @jsquash/webp so Vitest loads it directly
-          external: ['@jsquash/webp'],
-        },
-      },
       coverage: {
         reportsDirectory: '../../coverage/apps/run',
         provider: 'v8',
