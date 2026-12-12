@@ -11,7 +11,7 @@ describe('Point', () => {
 
   it('preserves floating-point coordinates', () => {
     const pt = new Point(123.456, 789.012);
-    expect(pt.x).toBeCloseTo(123.456);
-    expect(pt.y).toBeCloseTo(789.012);
+    expect(pt.x).toBe(123.456);
+    expect(pt.y).toBe(789.012);
   });
 });

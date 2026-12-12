@@ -66,8 +66,11 @@ describe('Feature and FeatureType', () => {
       ],
     ]);
     expect(roadFeat.bbox()).toEqual([1506, 306, 1988, 347]);
-    // Verifies bbox caching returns the exact same reference
-    expect(roadFeat.bbox()).toBe(roadFeat.bbox());
+    // Each call returns a new tuple so that callers can not corrupt the cached value
+    expect(roadFeat.bbox()).not.toBe(roadFeat.bbox());
+    const bbox = roadFeat.bbox();
+    bbox[0] = 0;
+    expect(roadFeat.bbox()).toEqual([1506, 306, 1988, 347]);
   });
 
   it('supports strongly typed properties and generics with toGeoJSON', () => {
@@ -102,6 +105,9 @@ describe('Feature and FeatureType', () => {
     return fixtureTile.layers.geojson.feature(0).toGeoJSON(0, 0, 0);
   }
 
+  // The fixtures encode integer degrees at zoom 0 with a 4096 extent: one tile unit is 360 / 4096 ≈ 0.088°, hence the
+  // 0.1° tolerance. This test checks the geometry types and nesting, the projection is checked exactly by
+  // 'converts features from full vector tile to GeoJSON'.
   it('converts point, line, and polygon fixtures to GeoJSON accurately', () => {
     expect(geoJSONFromFixture('singleton-multi-point').geometry).toApproximateDeepEqual(
       {
@@ -654,6 +660,7 @@ describe('Feature and FeatureType', () => {
     const layerBytes = [...strField(1, 'layer'), ...lenField(2, featBytes)];
     const feature = new VectorTile(new Uint8Array(lenField(3, layerBytes))).layers.layer.feature(0);
     expect(feature.bbox()).toEqual([Infinity, Infinity, -Infinity, -Infinity]);
+    expect(feature.geoBbox(0, 0, 0)).toEqual([Infinity, Infinity, -Infinity, -Infinity]);
   });
 
   it('handles LineTo with no preceding MoveTo gracefully', () => {
@@ -667,5 +674,49 @@ describe('Feature and FeatureType', () => {
     const feature = new VectorTile(new Uint8Array(lenField(3, layerBytes))).layers.layer.feature(0);
     expect(feature.loadGeometry()).toEqual([]);
     expect(feature.loadFlatGeometry()).toEqual({ coords: [], ends: [] });
+  });
+
+  it('ignores LineTo before the first MoveTo in bbox()', () => {
+    const lineTo = (1 << 3) | 2; // count=1, cmd=LineTo(2)
+    const moveTo = (1 << 3) | 1; // count=1, cmd=MoveTo(1)
+    // LineTo(+50, +50) is discarded by the decoder, MoveTo(+1, +1) starts the line at (51, 51).
+    const featBytes = [
+      ...varintField(1, 1),
+      ...varintField(3, FeatureType.LINESTRING),
+      ...lenField(4, [lineTo, 100, 100, moveTo, 2, 2, lineTo, 2, 2]),
+    ];
+    const layerBytes = [...strField(1, 'layer'), ...lenField(2, featBytes)];
+    const tile = new Uint8Array(lenField(3, layerBytes));
+
+    // bbox() before decoding the geometry
+    const feature = new VectorTile(tile).layers.layer.feature(0);
+    expect(feature.bbox()).toEqual([51, 51, 52, 52]);
+
+    // bbox() cached while decoding the geometry
+    const decoded = new VectorTile(tile).layers.layer.feature(0);
+    expect(decoded.loadGeometry()).toEqual([
+      [
+        { x: 51, y: 51 },
+        { x: 52, y: 52 },
+      ],
+    ]);
+    expect(decoded.bbox()).toEqual([51, 51, 52, 52]);
+  });
+
+  it('returns typed arrays that are not shared between calls', () => {
+    const emptyBytes = [...varintField(3, FeatureType.POLYGON), ...lenField(4, [])];
+    const emptyFeat = new VectorTile(
+      new Uint8Array(lenField(3, [...strField(1, 'layer'), ...lenField(2, emptyBytes)])),
+    ).layers.layer.feature(0);
+    const empty1 = emptyFeat.toFlatGeoGeometry(0, 0, 0);
+    const empty2 = emptyFeat.toFlatGeoGeometry(0, 0, 0);
+    expect(empty1.coords).not.toBe(empty2.coords);
+    expect(empty1.ends).not.toBe(empty2.ends);
+
+    const building = tile.layers.building.feature(0);
+    const poly1 = building.toFlatGeoPolygons(8801, 5371, 14)!;
+    const poly2 = building.toFlatGeoPolygons(8801, 5371, 14)!;
+    expect(poly1.polygonEnds).toEqual(new Uint32Array([1]));
+    expect(poly1.polygonEnds).not.toBe(poly2.polygonEnds);
   });
 });

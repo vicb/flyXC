@@ -27,9 +27,6 @@ export type FeatureType = (typeof FeatureType)[keyof typeof FeatureType];
 
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 360 / Math.PI;
-// Pre-allocated empty typed arrays to avoid allocations for empty geometries.
-const EMPTY_FLOAT64 = new Float64Array(0);
-const EMPTY_UINT32 = new Uint32Array(0);
 const MAX_SCRATCH_COORDS = 8192;
 const MAX_SCRATCH_ENDS = 1024;
 let scratchCoords: number[] | null = [];
@@ -316,6 +313,7 @@ export class Feature<P = Record<string, PropValues>> {
    * @param y - Tile row (Y) in the Web Mercator tile pyramid.
    * @param zoom - Zoom level of the tile.
    * @returns An object with interleaved WGS84 `coords` (`Float64Array`) and component `ends` (`Uint32Array`).
+   *   The arrays are newly allocated and safe to mutate or transfer.
    * @throws Error if the feature has no geometry.
    */
   toFlatGeoGeometry(x: number, y: number, zoom: number): FlatGeoGeometry {
@@ -326,8 +324,8 @@ export class Feature<P = Record<string, PropValues>> {
       const numRings = this.readGeometry(coords, ends);
       if (numRings === 0) {
         return {
-          coords: EMPTY_FLOAT64,
-          ends: EMPTY_UINT32,
+          coords: new Float64Array(0),
+          ends: new Uint32Array(0),
         };
       }
       const numCoords = ends[numRings - 1];
@@ -387,15 +385,21 @@ export class Feature<P = Record<string, PropValues>> {
   /**
    * Computes and returns the 2D bounding box of the geometry in tile coordinates as `[xMin, yMin, xMax, yMax]`.
    *
-   * The result is cached after the first computation.
+   * The computation is cached, a new tuple is returned on each call.
+   * Coordinates that are not part of the decoded geometry (`LineTo` before the first `MoveTo`) are ignored.
    *
-   * @returns The bounding box `[xMin, yMin, xMax, yMax]`.
+   * @returns The bounding box `[xMin, yMin, xMax, yMax]`, `[Infinity, Infinity, -Infinity, -Infinity]` for an empty geometry.
    * @throws Error if the feature has no geometry.
    */
   bbox(): [number, number, number, number] {
-    if (this._bbox) {
-      return this._bbox;
+    if (!this._bbox) {
+      this._bbox = this.computeBbox();
     }
+    const [xMin, yMin, xMax, yMax] = this._bbox;
+    return [xMin, yMin, xMax, yMax];
+  }
+
+  private computeBbox(): [number, number, number, number] {
     if (!this.geometryOffset) {
       throw new Error('feature has no geometry');
     }
@@ -411,6 +415,8 @@ export class Feature<P = Record<string, PropValues>> {
     const end = reader.uint32() + reader.pos;
     let x = 0;
     let y = 0;
+    // Matches `readGeometry()`: `LineTo` coordinates are only part of the geometry after a `MoveTo`.
+    let started = false;
 
     while (reader.pos < end) {
       const cmdLen = reader.uint32();
@@ -421,20 +427,25 @@ export class Feature<P = Record<string, PropValues>> {
       }
 
       if (cmd == Command.MoveTo || cmd == Command.LineTo) {
+        if (cmd == Command.MoveTo) {
+          started = true;
+        }
         while (count-- > 0 && reader.pos < end) {
           x += reader.sint32();
           y += reader.sint32();
-          if (x > xMax) xMax = x;
-          if (x < xMin) xMin = x;
-          if (y > yMax) yMax = y;
-          if (y < yMin) yMin = y;
+          if (started) {
+            if (x > xMax) xMax = x;
+            if (x < xMin) xMin = x;
+            if (y > yMax) yMax = y;
+            if (y < yMin) yMin = y;
+          }
         }
       } else if (cmd != Command.ClosePath) {
         throw new Error(`unknown command ${cmd}`);
       }
     }
 
-    return (this._bbox = [xMin, yMin, xMax, yMax]);
+    return [xMin, yMin, xMax, yMax];
   }
 
   /**
@@ -446,10 +457,15 @@ export class Feature<P = Record<string, PropValues>> {
    * @param x - Tile column (X) in the Web Mercator tile pyramid.
    * @param y - Tile row (Y) in the Web Mercator tile pyramid.
    * @param zoom - Zoom level of the tile.
-   * @returns The bounding box `[minLon, minLat, maxLon, maxLat]`.
+   * @returns The bounding box `[minLon, minLat, maxLon, maxLat]`, `[Infinity, Infinity, -Infinity, -Infinity]` for an
+   *   empty geometry.
+   * @throws Error if the feature has no geometry.
    */
   geoBbox(x: number, y: number, zoom: number): [minLon: number, minLat: number, maxLon: number, maxLat: number] {
     const [xMin, yMin, xMax, yMax] = this.bbox();
+    if (xMin > xMax) {
+      return [Infinity, Infinity, -Infinity, -Infinity];
+    }
     const project = this.createProjector(x, y, zoom);
     const [minLon, maxLat] = project(xMin, yMin);
     const [maxLon, minLat] = project(xMax, yMax);

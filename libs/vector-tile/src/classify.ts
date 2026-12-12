@@ -92,27 +92,24 @@ export function signedAreaFlat(coords: ArrayLike<number>, start: number, end: nu
   return sum;
 }
 
-// Pre-allocated singletons to avoid repeated TypedArray allocations for empty and 1-ring polygons (~95% of features).
-const EMPTY_UINT32 = new Uint32Array(0);
-const SINGLE_POLYGON_END = new Uint32Array([1]);
-
 /**
  * Classifies flat polygon rings into exterior boundaries and interior holes,
  * returning the end indices in `ringEnds` for each polygon.
  *
  * Exterior ring winding direction is inferred from the first non-zero-area ring.
+ * A single ring is always returned as one polygon, without computing its area.
  *
  * @param coords - Array-like containing interleaved `[x0, y0, x1, y1, ...]`.
  * @param ringEnds - Array-like containing the end coordinate indices for each ring.
- * @returns Array of end indices in `ringEnds` marking each classified polygon.
+ * @returns A new array of end indices in `ringEnds` marking each classified polygon (safe to mutate or transfer).
  */
 export function classifyRingsFlat(coords: ArrayLike<number>, ringEnds: ArrayLike<number>): Uint32Array {
   const len = ringEnds.length;
   if (len === 0) {
-    return EMPTY_UINT32;
+    return new Uint32Array(0);
   }
   if (len === 1) {
-    return SINGLE_POLYGON_END;
+    return new Uint32Array([1]);
   }
 
   const ends: number[] = [];
