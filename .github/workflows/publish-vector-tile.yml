@@ -84,9 +84,13 @@ jobs:
         if: steps.state.outputs.bootstrapped == 'true' && steps.state.outputs.published == 'false'
         env:
           NPM_CONFIG_PROVENANCE: true
-        run: pnpm nx release publish vector-tile
+        run: pnpm nx release publish --projects=vector-tile
+      # On push, only tag the commit that was just published: a later commit with the same version (manifest edit) must
+      # not be tagged. Use a manual run with the release commit SHA to (re-)tag a published version.
       - name: Tag
-        if: steps.state.outputs.bootstrapped == 'true' && steps.state.outputs.tagged == 'false'
+        if: >-
+          steps.state.outputs.bootstrapped == 'true' && steps.state.outputs.tagged == 'false' &&
+          (steps.state.outputs.published == 'false' || github.event_name == 'workflow_dispatch')
         env:
           VERSION: ${{ steps.pkg.outputs.version }}
         run: |

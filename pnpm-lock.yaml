@@ -770,6 +770,12 @@ importers:
         specifier: catalog:default
         version: 4.0.2
 
+  libs/terrarium-webp:
+    devDependencies:
+      '@jsquash/webp':
+        specifier: catalog:default
+        version: 1.5.0
+
   libs/vaadin-dom:
     dependencies:
       lit:

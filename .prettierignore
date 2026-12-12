@@ -16,3 +16,5 @@
 
 /pnpm-lock.yaml
 .nx/self-healing
+/libs/terrarium-webp/wasm
+/libs/terrarium-webp/src/wasm-inline.ts
