@@ -1,8 +1,8 @@
 import { BinaryReader } from '@protobuf-ts/runtime';
 
-import { TileTag, WIRE_TYPE_MASK } from './constants';
-import { Layer } from './layer';
-import type { LongType, PropValues } from './types';
+import { TileTag, WIRE_TYPE_MASK } from './constants.js';
+import { Layer } from './layer.js';
+import type { LongType, PropValues } from './types.js';
 
 let textDecoder: TextDecoder | undefined;
 

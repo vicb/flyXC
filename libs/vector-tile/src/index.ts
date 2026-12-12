@@ -4,9 +4,9 @@
  * @packageDocumentation
  */
 
-export { classifyRings, classifyRingsFlat, signedArea, signedAreaFlat } from './classify';
-export { Feature, FeatureType } from './feature';
-export { Layer } from './layer';
-export { Point } from './point';
-export { VectorTile } from './tile';
-export type * from './types';
+export { classifyRings, classifyRingsFlat, signedArea, signedAreaFlat } from './classify.js';
+export { Feature, FeatureType } from './feature.js';
+export { Layer } from './layer.js';
+export { Point } from './point.js';
+export { VectorTile } from './tile.js';
+export type * from './types.js';
