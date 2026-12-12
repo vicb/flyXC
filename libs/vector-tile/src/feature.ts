@@ -347,15 +347,12 @@ export class Feature<P = Record<string, PropValues>> {
     scratchCoords = scratchEnds = null;
     try {
       const numRings = this.readGeometry(coords, ends);
-      if (numRings === 0) {
-        return {
-          coords: new Float64Array(0),
-          ends: new Uint32Array(0),
-        };
-      }
-      const numCoords = ends[numRings - 1];
+      const numCoords = numRings ? ends[numRings - 1] : 0;
       const geoCoords = new Float64Array(numCoords);
-      const geoEnds = numRings === 1 ? new Uint32Array([numCoords]) : new Uint32Array(numRings);
+      const geoEnds = new Uint32Array(numRings);
+      for (let r = 0; r < numRings; r++) {
+        geoEnds[r] = ends[r];
+      }
 
       const x0 = this.extent * x;
       const y0 = this.extent * y;
@@ -365,16 +362,7 @@ export class Feature<P = Record<string, PropValues>> {
         geoCoords[i + 1] = tileToLat(coords[i + 1], y0, degScale);
       }
 
-      if (numRings > 1) {
-        for (let r = 0; r < numRings; r++) {
-          geoEnds[r] = ends[r];
-        }
-      }
-
-      return {
-        coords: geoCoords,
-        ends: geoEnds,
-      };
+      return { coords: geoCoords, ends: geoEnds };
     } finally {
       releaseScratch(coords, ends);
     }
