@@ -400,11 +400,12 @@ export class Feature<P = Record<string, PropValues>> {
    * @throws Error if the feature has no geometry.
    */
   bbox(): [number, number, number, number] {
-    if (!this._bbox) {
-      this._bbox = this.computeBbox();
-    }
-    const [xMin, yMin, xMax, yMax] = this._bbox;
-    return [xMin, yMin, xMax, yMax];
+    const bbox = this.cachedBbox();
+    return [bbox[0], bbox[1], bbox[2], bbox[3]];
+  }
+
+  private cachedBbox(): [number, number, number, number] {
+    return (this._bbox ??= this.computeBbox());
   }
 
   private computeBbox(): [number, number, number, number] {
@@ -470,7 +471,7 @@ export class Feature<P = Record<string, PropValues>> {
    * @throws Error if the feature has no geometry.
    */
   geoBbox(x: number, y: number, zoom: number): [minLon: number, minLat: number, maxLon: number, maxLat: number] {
-    const [xMin, yMin, xMax, yMax] = this.bbox();
+    const [xMin, yMin, xMax, yMax] = this.cachedBbox();
     if (xMin > xMax) {
       return [Infinity, Infinity, -Infinity, -Infinity];
     }
