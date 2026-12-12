@@ -100,6 +100,7 @@
         "libs/common-node/**/*",
         "libs/optimizer/**/*",
         "libs/vaadin-dom/**/*",
+        "libs/vector-tile/**/*",
         "libs/windy-sounding/**/*"
       ]
     },
@@ -129,10 +130,28 @@
         "apps/misc/**/*",
         "apps/proxy/**/*",
         "apps/run/**/*",
+        "libs/vector-tile/**/*",
         "libs/windy-sounding/**/*"
       ]
     }
   ],
+  "release": {
+    "projects": ["vector-tile"],
+    "projectsRelationship": "independent",
+    "releaseTag": {
+      "pattern": "{projectName}@{version}"
+    },
+    "version": {
+      "conventionalCommits": true
+    },
+    "changelog": {
+      "projectChangelogs": true
+    },
+    "git": {
+      "commit": true,
+      "tag": false
+    }
+  },
   "analytics": true,
   "affected": {
     "legacy": true

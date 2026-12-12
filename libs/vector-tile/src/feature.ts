@@ -1,10 +1,10 @@
 import type { BinaryReader } from '@protobuf-ts/runtime';
 import type { Feature as GeoJSONFeature, Geometry as GeoJSONGeometry, Position } from 'geojson';
 
+import { classifyRingsFlat, signedAreaFlat } from './classify';
 import { Command, COMMAND_ID_MASK, FeatureTag, WIRE_TYPE_MASK } from './constants';
 import { Point } from './point';
-import { classifyRingsFlat, signedAreaFlat } from './classify';
-import type { FlatGeoGeometry, FlatGeoPolygon, FlatGeometry, GeoJSONFeatureGeometry, PropValues } from './types';
+import type { FlatGeoGeometry, FlatGeometry, FlatGeoPolygon, GeoJSONFeatureGeometry, PropValues } from './types';
 
 /**
  * Mapbox Vector Tile geometry types as defined in the MVT specification.
@@ -484,7 +484,7 @@ export class Feature<P = Record<string, PropValues>> {
     zoom: number,
   ): GeoJSONFeature<Geom, Props> {
     let coordinates: any;
-    let type = '';
+    let type: string;
 
     switch (this.type) {
       case FeatureType.POINT:

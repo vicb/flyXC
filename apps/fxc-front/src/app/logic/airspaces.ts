@@ -16,7 +16,7 @@ import {
   MAX_AIRSPACE_TILE_ZOOM,
   toTypedAirspace,
 } from '@flyxc/common';
-import { classifyRingsFlat, FeatureType, VectorTile } from 'mapbox-vector-tile';
+import { classifyRingsFlat, FeatureType, VectorTile } from '@flyxc/vector-tile';
 
 import { DistanceUnit, formatUnit } from './units';
 

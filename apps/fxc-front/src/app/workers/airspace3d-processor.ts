@@ -18,7 +18,7 @@ import {
   setBoundedCache,
   toTypedAirspace,
 } from '@flyxc/common';
-import { type Feature, FeatureType, VectorTile } from 'mapbox-vector-tile';
+import { type Feature, FeatureType, VectorTile } from '@flyxc/vector-tile';
 
 import {
   type AirspaceFootprint,

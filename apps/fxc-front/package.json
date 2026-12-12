@@ -21,7 +21,7 @@
     "earcut": "catalog:",
     "geolib": "catalog:default",
     "lit": "catalog:default",
-    "mapbox-vector-tile": "catalog:default",
+    "@flyxc/vector-tile": "workspace:*",
     "micro-typed-events": "^1.0.2",
     "pwa-helpers": "^0.9.1",
     "rustigc-wasm": "catalog:",

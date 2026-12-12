@@ -126,9 +126,6 @@ catalogs:
     lit:
       specifier: ^3.3.3
       version: 3.3.3
-    mapbox-vector-tile:
-      specifier: ^1.2.0
-      version: 1.2.0
     pmtiles:
       specifier: ^4.5.0
       version: 4.5.0
@@ -406,6 +403,9 @@ importers:
       '@flyxc/optimizer':
         specifier: workspace:*
         version: link:../../libs/optimizer
+      '@flyxc/vector-tile':
+        specifier: workspace:*
+        version: link:../../libs/vector-tile
       '@googlemaps/js-api-loader':
         specifier: ^2.1.3
         version: 2.1.3
@@ -436,9 +436,6 @@ importers:
       lit:
         specifier: catalog:default
         version: 3.3.3
-      mapbox-vector-tile:
-        specifier: catalog:default
-        version: 1.2.0
       micro-typed-events:
         specifier: ^1.0.2
         version: 1.0.2
@@ -661,6 +658,9 @@ importers:
       '@flyxc/common-node':
         specifier: workspace:*
         version: link:../../libs/common-node
+      '@flyxc/vector-tile':
+        specifier: workspace:*
+        version: link:../../libs/vector-tile
       '@google-cloud/datastore':
         specifier: catalog:default
         version: 11.3.1(supports-color@10.2.2)
@@ -679,9 +679,6 @@ importers:
       google-polyline:
         specifier: ^2.0.0
         version: 2.0.0
-      mapbox-vector-tile:
-        specifier: catalog:default
-        version: 1.2.0
       tiny-lru:
         specifier: catalog:default
         version: 13.1.1
@@ -695,6 +692,9 @@ importers:
       '@date-fns/tz':
         specifier: catalog:default
         version: 1.5.0
+      '@flyxc/vector-tile':
+        specifier: workspace:*
+        version: link:../vector-tile
       '@google-cloud/datastore':
         specifier: catalog:default
         version: 11.3.1(supports-color@8.1.1)
@@ -707,9 +707,6 @@ importers:
       geolib:
         specifier: catalog:default
         version: 4.0.2
-      mapbox-vector-tile:
-        specifier: catalog:default
-        version: 1.2.0
       pmtiles:
         specifier: 'catalog:'
         version: 4.5.0
@@ -794,6 +791,15 @@ importers:
       '@types/validator':
         specifier: catalog:default
         version: 13.15.11
+
+  libs/vector-tile:
+    dependencies:
+      '@protobuf-ts/runtime':
+        specifier: ^2.11.1
+        version: 2.11.1
+      '@types/geojson':
+        specifier: ^7946.0.16
+        version: 7946.0.16
 
   libs/windy-sounding:
     dependencies:
@@ -7087,10 +7093,6 @@ packages:
 
   makeerror@1.0.12:
     resolution: {integrity: sha512-JmqCvUhmt43madlpFzG4BQzG2Z3m6tvQDNKdClZnO3VbIudJYmxsT0FNJMeiB2+JTSlTQTSbU8QdesVmwJcmLg==}
-
-  mapbox-vector-tile@1.2.0:
-    resolution: {integrity: sha512-BKHajvwRo/XGGzWuiohf0DjNmfHr7eiPeg5jJsY6bSWdw0gAJeUa70LF5AnvV0rlBbrroo/yK1tAcXPoph3vtA==}
-    engines: {node: '>=22'}
 
   marked@18.1.3:
     resolution: {integrity: sha512-9ChMH8EVVgjgID49nsL6IWxWk5c6GtAsq/xw7U1ggkjkU5AGuv68oLTVlFRtvcUYZtpbNyjyvGo3YDu0fGapiw==}
@@ -16465,11 +16467,6 @@ snapshots:
   makeerror@1.0.12:
     dependencies:
       tmpl: 1.0.5
-
-  mapbox-vector-tile@1.2.0:
-    dependencies:
-      '@protobuf-ts/runtime': 2.11.1
-      '@types/geojson': 7946.0.16
 
   marked@18.1.3: {}
 

@@ -1,4 +1,6 @@
-# vector-tile
+# @flyxc/vector-tile
+
+> Formerly published as `mapbox-vector-tile`.
 
 This library reads [Mapbox Vector Tiles](https://github.com/mapbox/vector-tile-spec) and allows access to layers and features.
 
@@ -15,14 +17,14 @@ It is based on [`@mapbox/vector-tile`](https://www.npmjs.com/package/@mapbox/vec
 ## Install
 
 ```sh
-pnpm add mapbox-vector-tile
-# or npm i mapbox-vector-tile
+pnpm add @flyxc/vector-tile
+# or npm i @flyxc/vector-tile
 ```
 
 ## Example
 
 ```ts
-import { VectorTile, FeatureType } from 'mapbox-vector-tile';
+import { VectorTile, FeatureType } from '@flyxc/vector-tile';
 
 // data is a Uint8Array containing binary MVT protobuf data
 const tile = new VectorTile(data);
