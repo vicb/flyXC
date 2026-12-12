@@ -99,6 +99,7 @@
         "libs/common/**/*",
         "libs/common-node/**/*",
         "libs/optimizer/**/*",
+        "libs/terrarium-webp/**/*",
         "libs/vaadin-dom/**/*",
         "libs/vector-tile/**/*",
         "libs/windy-sounding/**/*"
@@ -136,7 +137,7 @@
     }
   ],
   "release": {
-    "projects": ["vector-tile"],
+    "projects": ["vector-tile", "terrarium-webp"],
     "projectsRelationship": "independent",
     "releaseTag": {
       "pattern": "{projectName}@{version}"

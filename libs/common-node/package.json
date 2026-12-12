@@ -4,8 +4,8 @@
   "type": "module",
   "sideEffects": false,
   "dependencies": {
-    "@jsquash/webp": "catalog:default",
     "@flyxc/common": "workspace:*",
+    "@flyxc/terrarium-webp": "workspace:*",
     "@google-cloud/datastore": "catalog:default",
     "@google-cloud/pubsub": "catalog:default",
     "@xmldom/xmldom": "catalog:default",
@@ -13,5 +13,8 @@
     "tslib": "catalog:default",
     "vaadin-nodom": "workspace:*",
     "zod": "catalog:default"
+  },
+  "devDependencies": {
+    "@jsquash/webp": "catalog:default"
   }
 }

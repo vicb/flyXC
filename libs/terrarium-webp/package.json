@@ -1,0 +1,74 @@
+{
+  "name": "@flyxc/terrarium-webp",
+  "version": "0.1.0",
+  "description": "Fast WebAssembly decoder for Terrarium elevation tiles (lossless WebP), i.e. Mapterhorn tiles",
+  "author": "Victor Berchet",
+  "license": "MIT",
+  "keywords": [
+    "terrarium",
+    "elevation",
+    "dem",
+    "terrain",
+    "webp",
+    "libwebp",
+    "wasm",
+    "webassembly",
+    "mapterhorn",
+    "tiles"
+  ],
+  "sideEffects": false,
+  "type": "module",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "workerd": "./src/workerd.ts",
+      "node": "./src/node.ts",
+      "default": "./src/index.ts"
+    },
+    "./node": "./src/node.ts",
+    "./webp.wasm": "./wasm/webp.wasm"
+  },
+  "files": [
+    "dist",
+    "wasm",
+    "LICENSE-libwebp"
+  ],
+  "scripts": {},
+  "devDependencies": {
+    "@jsquash/webp": "catalog:default"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vicb/flyXC.git",
+    "directory": "libs/terrarium-webp"
+  },
+  "homepage": "https://github.com/vicb/flyXC/tree/master/libs/terrarium-webp",
+  "publishConfig": {
+    "access": "public",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "workerd": {
+          "types": "./dist/workerd.d.ts",
+          "default": "./dist/workerd.js"
+        },
+        "node": {
+          "types": "./dist/node.d.ts",
+          "default": "./dist/node.js"
+        },
+        "default": {
+          "types": "./dist/index.d.ts",
+          "default": "./dist/index.js"
+        }
+      },
+      "./node": {
+        "types": "./dist/node.d.ts",
+        "default": "./dist/node.js"
+      },
+      "./webp.wasm": "./wasm/webp.wasm"
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

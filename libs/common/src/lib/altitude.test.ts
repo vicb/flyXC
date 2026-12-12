@@ -12,7 +12,6 @@ import {
   nextGroundAltitudeError,
   NO_GROUND_ALTITUDE,
   projectLatLonFast,
-  rgbaToElevationTile,
   shouldFetchGroundAltitude,
   TILE_PIXELS,
   TILE_SIZE_PX,
@@ -153,43 +152,6 @@ describe('Elevation in common', () => {
     });
   });
 
-  describe('Elevation decoding from RGBA to Int16Array tile', () => {
-    it('computes correct altitudes from RGBA channels', () => {
-      const rgba = new Uint8ClampedArray(TILE_PIXELS * 4);
-      // Pixel 0: 0m elevation -> (128 * 256 + 0 + 0 / 256) - 32768 = 0
-      rgba[0] = 128;
-      rgba[1] = 0;
-      rgba[2] = 0;
-      rgba[3] = 255;
-
-      // Pixel 1: Mont Blanc peak 4757m -> R: 146, G: 149, B: 0
-      rgba[4] = 146;
-      rgba[5] = 149;
-      rgba[6] = 0;
-      rgba[7] = 255;
-
-      // Pixel 2: Dead Sea -430m -> R: 126, G: 82, B: 0
-      rgba[8] = 126;
-      rgba[9] = 82;
-      rgba[10] = 0;
-      rgba[11] = 255;
-
-      // Pixel 3: theoretical max R=255, G=255, B=255 (+32768) clamped to Int16 max 32767
-      rgba[12] = 255;
-      rgba[13] = 255;
-      rgba[14] = 255;
-      rgba[15] = 255;
-
-      const tile = rgbaToElevationTile(rgba);
-      expect(tile).toBeInstanceOf(Int16Array);
-      expect(tile.length).toBe(TILE_PIXELS);
-      expect(getAltitudeFromTile(tile, 0, 0)).toBe(0);
-      expect(getAltitudeFromTile(tile, 1, 0)).toBe(4757);
-      expect(getAltitudeFromTile(tile, 2, 0)).toBe(-430);
-      expect(getAltitudeFromTile(tile, 3, 0)).toBe(32767);
-    });
-  });
-
   describe('Tile URL generation and list extraction', () => {
     it('formats correct Mapterhorn Terrarium WebP URL', () => {
       expect(getElevationTileUrl(265, 182, 9)).toBe('https://tiles.mapterhorn.com/9/265/182.webp');
@@ -216,6 +178,18 @@ describe('Elevation in common', () => {
 
       // Using elevationService.getUrlList
       expect(elevationService.getUrlList({ lat: multiLats, lon: multiLons }, 2)).toHaveLength(2);
+    });
+  });
+
+  describe('getAltitudeFromTile', () => {
+    it('indexes 512px rows using (pxY << 9) | pxX', () => {
+      const tile = new Int16Array(TILE_PIXELS);
+      tile[0] = -430;
+      tile[252 * TILE_SIZE_PX + 135] = 2000;
+      tile[TILE_PIXELS - 1] = 4757;
+      expect(getAltitudeFromTile(tile, 0, 0)).toBe(-430);
+      expect(getAltitudeFromTile(tile, 135, 252)).toBe(2000);
+      expect(getAltitudeFromTile(tile, TILE_SIZE_PX - 1, TILE_SIZE_PX - 1)).toBe(4757);
     });
   });
 
@@ -453,50 +427,6 @@ describe('Elevation in common', () => {
       const service = new ElevationService({ cacheCapacity: 10, zoom: 10, decoder: mockDecoder });
       // Access private timeoutSec for verification
       expect((service as any).timeoutSec).toBe(10);
-    });
-  });
-
-  describe('rgbaToElevationTile', () => {
-    it.each([
-      { r: 0, g: 0, b: 0, expected: -32768 },
-      { r: 255, g: 255, b: 255, expected: 32767 },
-      { r: 128, g: 128, b: 128, expected: 129 },
-      { r: 64, g: 128, b: 192, expected: -16255 },
-      { r: 10, g: 20, b: 30, expected: -30188 },
-    ])('computes correct values for standard inputs %#', ({ r, g, b, expected }) => {
-      const pixels = new Uint8ClampedArray(TILE_PIXELS * 4);
-      pixels[0] = r;
-      pixels[1] = g;
-      pixels[2] = b;
-      pixels[3] = 255;
-      expect(getAltitudeFromTile(rgbaToElevationTile(pixels), 0, 0)).toBe(expected);
-    });
-
-    it('correctly handles the rounding boundary for blue (127 vs 128)', () => {
-      const pixels = new Uint8ClampedArray(TILE_PIXELS * 4);
-      pixels[0] = 0;
-      pixels[1] = 0;
-      pixels[2] = 128;
-      pixels[3] = 255;
-      pixels[4] = 0;
-      pixels[5] = 0;
-      pixels[6] = 127;
-      pixels[7] = 255;
-      const tile = rgbaToElevationTile(pixels);
-      expect(getAltitudeFromTile(tile, 0, 0)).toBe(-32767);
-      expect(getAltitudeFromTile(tile, 1, 0)).toBe(-32768);
-    });
-
-    it('indexes 512px rows using (pxY << 9) | pxX', () => {
-      const pixels = new Uint8ClampedArray(TILE_PIXELS * 4);
-      // Pixel at (pxX = 135, pxY = 252) -> 2000m (34768 = 135 * 256 + 208)
-      const offset = (252 * TILE_SIZE_PX + 135) * 4;
-      pixels[offset] = 135;
-      pixels[offset + 1] = 208;
-      pixels[offset + 2] = 0;
-      pixels[offset + 3] = 255;
-      const tile = rgbaToElevationTile(pixels);
-      expect(getAltitudeFromTile(tile, 135, 252)).toBe(2000);
     });
   });
 });

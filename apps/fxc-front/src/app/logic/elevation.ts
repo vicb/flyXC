@@ -1,42 +1,37 @@
 import {
-  createBrowserTileDecoder,
   ElevationService,
   isGroundAltitudeValid,
   type LatLon,
   type LatLonAlt,
-  rgbaToElevationTile,
-  TILE_PIXELS,
   TILE_SIZE_PX,
   type TileDecoder,
 } from '@flyxc/common';
+import type { TerrariumDecoder } from '@flyxc/terrarium-webp';
+
+const TILE_SIZE = { width: TILE_SIZE_PX, height: TILE_SIZE_PX };
 
 let elevationService: ElevationService | undefined;
+let decoderPromise: Promise<TerrariumDecoder> | undefined;
 
-async function loadWasmFallbackDecoder(): Promise<TileDecoder> {
-  const [{ default: decode, init }, { default: wasmUrl }] = await Promise.all([
-    import('@jsquash/webp/decode.js'),
-    import('@jsquash/webp/codec/dec/webp_dec.wasm?url'),
-  ]);
-  await init({ locateFile: () => wasmUrl });
-  return async (buffer: ArrayBuffer) => {
-    try {
-      const img = await decode(buffer);
-      if (img.width === TILE_SIZE_PX && img.height === TILE_SIZE_PX && img.data.length === TILE_PIXELS * 4) {
-        return rgbaToElevationTile(img.data);
-      }
-    } catch {
-      // Decoding failed.
-    }
-    return null;
-  };
-}
+/**
+ * Decodes a tile with the @flyxc/terrarium-webp wasm decoder, loaded on the first call.
+ *
+ * @param buffer - Raw WebP file buffer.
+ * @returns Decoded Int16Array elevation tile or null if decoding fails or the tile is not 512x512.
+ * @throws {Error} When the wasm module can not be loaded (it is loaded again on the next call).
+ */
+const tileDecoder: TileDecoder = async (buffer: ArrayBuffer) => {
+  decoderPromise ??= import('@flyxc/terrarium-webp')
+    .then(({ createDecoder }) => createDecoder())
+    .catch((error) => {
+      decoderPromise = undefined;
+      throw error;
+    });
+  return (await decoderPromise).decodeTerrarium(buffer, TILE_SIZE)?.elevations ?? null;
+};
 
 function getElevationService(): ElevationService {
-  elevationService ??= new ElevationService({
-    cacheCapacity: 50,
-    zoom: 9,
-    decoder: createBrowserTileDecoder(loadWasmFallbackDecoder),
-  });
+  elevationService ??= new ElevationService({ cacheCapacity: 50, zoom: 9, decoder: tileDecoder });
   return elevationService;
 }
 

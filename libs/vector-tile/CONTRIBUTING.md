@@ -11,11 +11,11 @@ Commit messages that touch `libs/vector-tile` drive the version and the changelo
 ```sh
 git switch master && git pull --tags
 git switch -c release/vector-tile
-pnpm nx release vector-tile --skip-publish --dry-run   # preview version + changelog
-pnpm nx release vector-tile --skip-publish             # bump package.json, update CHANGELOG.md, commit
+pnpm nx release --projects=vector-tile --skip-publish --dry-run   # preview version + changelog
+pnpm nx release --projects=vector-tile --skip-publish             # bump package.json, update CHANGELOG.md, commit
 ```
 
-Pass an explicit version (`pnpm nx release 1.4.0 vector-tile --skip-publish`) or a bump (`patch`, `minor`, `major`) as the first argument to override the one inferred from the commits. The version must come before `vector-tile`: `pnpm nx release vector-tile 1.4.0` ignores it.
+`--projects` is required: the workspace releases several packages independently and `nx release` without it releases all of them. Pass an explicit version (`pnpm nx release 1.4.0 --projects=vector-tile --skip-publish`) or a bump (`patch`, `minor`, `major`) as the first argument to override the one inferred from the commits.
 
 `nx release` creates the commit **but not the tag**: the tag is created by CI after the merge, because the commit hash can change when the PR is merged.
 

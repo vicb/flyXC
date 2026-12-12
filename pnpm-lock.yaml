@@ -358,9 +358,6 @@ importers:
       '@google-cloud/storage':
         specifier: catalog:default
         version: 9.0.0(supports-color@10.2.2)
-      '@jsquash/webp':
-        specifier: catalog:default
-        version: 1.5.0
       commander:
         specifier: catalog:default
         version: 15.1.0
@@ -403,6 +400,9 @@ importers:
       '@flyxc/optimizer':
         specifier: workspace:*
         version: link:../../libs/optimizer
+      '@flyxc/terrarium-webp':
+        specifier: workspace:*
+        version: link:../../libs/terrarium-webp
       '@flyxc/vector-tile':
         specifier: workspace:*
         version: link:../../libs/vector-tile
@@ -412,9 +412,6 @@ importers:
       '@ionic/core':
         specifier: 'catalog:'
         version: 9.0.14
-      '@jsquash/webp':
-        specifier: catalog:default
-        version: 1.5.0
       '@reduxjs/toolkit':
         specifier: 'catalog:'
         version: 2.16.0(@types/react@19.3.3)(react-redux@9.3.0(@types/react@19.3.3)(react@19.2.3)(redux@5.0.1))(react@19.2.3)
@@ -667,9 +664,6 @@ importers:
       '@google-cloud/pubsub':
         specifier: catalog:default
         version: 6.4.1(supports-color@10.2.2)
-      '@jsquash/webp':
-        specifier: catalog:default
-        version: 1.5.0
       aws4fetch:
         specifier: 'catalog:'
         version: 1.0.20
@@ -732,15 +726,15 @@ importers:
       '@flyxc/common':
         specifier: workspace:*
         version: link:../common
+      '@flyxc/terrarium-webp':
+        specifier: workspace:*
+        version: link:../terrarium-webp
       '@google-cloud/datastore':
         specifier: catalog:default
         version: 11.3.1(supports-color@8.1.1)
       '@google-cloud/pubsub':
         specifier: catalog:default
         version: 6.4.1(supports-color@8.1.1)
-      '@jsquash/webp':
-        specifier: catalog:default
-        version: 1.5.0
       '@xmldom/xmldom':
         specifier: catalog:default
         version: 0.9.12
@@ -756,6 +750,10 @@ importers:
       zod:
         specifier: catalog:default
         version: 4.6.7
+    devDependencies:
+      '@jsquash/webp':
+        specifier: catalog:default
+        version: 1.5.0
 
   libs/optimizer:
     dependencies:
@@ -769,6 +767,12 @@ importers:
       geolib:
         specifier: catalog:default
         version: 4.0.2
+
+  libs/terrarium-webp:
+    devDependencies:
+      '@jsquash/webp':
+        specifier: catalog:default
+        version: 1.5.0
 
   libs/vaadin-dom:
     dependencies:

@@ -2,7 +2,6 @@ export * from './airspace-overrides';
 export * from './airspaces';
 export * from './altitude';
 export { generateAprsPosition, parseAprsPosition, parseFntStatus } from './aprs';
-export * from './browser-tile-decoder';
 export * from './distance';
 export * from './encode';
 export * from './fetch-timeout';
