@@ -355,6 +355,28 @@ export class Feature<P = Record<string, PropValues>> {
    * @throws Error if the feature has no geometry.
    */
   toFlatGeoGeometry(x: number, y: number, zoom: number): FlatGeoGeometry {
+    return this.projectFlat(x, y, zoom, false);
+  }
+
+  /**
+   * Decodes and projects the geometry into flat WGS84 typed arrays, optionally classifying the polygon rings.
+   *
+   * The rings are classified from the tile coordinates: the projection maps the vertices but not the straight edges,
+   * so the winding of thin rings could flip once projected.
+   *
+   * @param x - Tile column (X) in the Web Mercator tile pyramid.
+   * @param y - Tile row (Y) in the Web Mercator tile pyramid.
+   * @param zoom - Zoom level of the tile.
+   * @param classify - Whether to compute `polygonEnds`.
+   * @returns The projected `coords`, the ring `ends` and, when `classify` is set, the `polygonEnds`.
+   * @throws Error if the feature has no geometry.
+   */
+  private projectFlat(
+    x: number,
+    y: number,
+    zoom: number,
+    classify: boolean,
+  ): FlatGeoGeometry & { polygonEnds?: Uint32Array } {
     const coords = scratchCoords || [];
     const ends = scratchEnds || [];
     scratchCoords = scratchEnds = null;
@@ -375,7 +397,9 @@ export class Feature<P = Record<string, PropValues>> {
         geoCoords[i + 1] = tileToLat(coords[i + 1], y0, degScale);
       }
 
-      return { coords: geoCoords, ends: geoEnds };
+      return classify
+        ? { coords: geoCoords, ends: geoEnds, polygonEnds: classifyRingsFlat(coords, geoEnds) }
+        : { coords: geoCoords, ends: geoEnds };
     } finally {
       releaseScratch(coords, ends);
     }
@@ -622,6 +646,8 @@ export class Feature<P = Record<string, PropValues>> {
    * Projects and returns the geometry as classified WGS84 polygons in contiguous typed arrays,
    * or `null` if `type !== FeatureType.POLYGON`.
    *
+   * The rings are classified from the tile coordinates, like `asPolygons()` and `toGeoPolygons()`.
+   *
    * @param x - Tile column (X) in the Web Mercator tile pyramid.
    * @param y - Tile row (Y) in the Web Mercator tile pyramid.
    * @param zoom - Zoom level of the tile.
@@ -632,12 +658,8 @@ export class Feature<P = Record<string, PropValues>> {
     if (this.type !== FeatureType.POLYGON) {
       return null;
     }
-    const { coords, ends: ringEnds } = this.toFlatGeoGeometry(x, y, zoom);
-    return {
-      coords,
-      ringEnds,
-      polygonEnds: classifyRingsFlat(coords, ringEnds),
-    };
+    const { coords, ends, polygonEnds } = this.projectFlat(x, y, zoom, true);
+    return { coords, ringEnds: ends, polygonEnds: polygonEnds! };
   }
 
   /**

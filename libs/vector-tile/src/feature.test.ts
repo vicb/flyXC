@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { FeatureType } from './feature';
 import { Point } from './point';
-import { lenField, readFixture, strField, varintField } from './test-helper';
+import { lenField, pushVarint, readFixture, strField, varintField } from './test-helper';
 import { VectorTile } from './tile';
 import type { Coord2D, FlatGeoPolygon } from './types';
 
@@ -701,6 +701,35 @@ describe('Feature and FeatureType', () => {
       ],
     ]);
     expect(decoded.bbox()).toEqual([51, 51, 52, 52]);
+  });
+
+  it('classifies flat geo polygons from tile coordinates', () => {
+    // The projection keeps the vertices but not the straight edges: the winding of a sliver can flip once projected.
+    const zigzag = (n: number) => (n >= 0 ? 2 * n : -2 * n - 1);
+    const moveTo = (dx: number, dy: number) => [(1 << 3) | 1, zigzag(dx), zigzag(dy)];
+    const lineTo = (...d: number[]) => [((d.length / 2) << 3) | 2, ...d.map(zigzag)];
+    const closePath = [(1 << 3) | 7];
+    const geometry: number[] = [];
+    for (const v of [
+      // Exterior sliver (0,0) (4096,4095) (2047,2047)
+      ...moveTo(0, 0),
+      ...lineTo(4096, 4095, -2049, -2048),
+      ...closePath,
+      // Exterior (100,200) (110,200) (100,210)
+      ...moveTo(-1947, -1847),
+      ...lineTo(10, 0, -10, 10),
+      ...closePath,
+    ]) {
+      pushVarint(geometry, v);
+    }
+    const featBytes = [...varintField(3, FeatureType.POLYGON), ...lenField(4, geometry)];
+    const feature = new VectorTile(
+      new Uint8Array(lenField(3, [...strField(1, 'layer'), ...lenField(2, featBytes)])),
+    ).layers.layer.feature(0);
+
+    expect(feature.asPolygons()!.length).toBe(2);
+    expect(feature.toGeoPolygons(0, 0, 0)!.length).toBe(2);
+    expect(feature.toFlatGeoPolygons(0, 0, 0)!.polygonEnds).toEqual(new Uint32Array([1, 2]));
   });
 
   it('returns typed arrays that are not shared between calls', () => {
