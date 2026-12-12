@@ -79,13 +79,7 @@ export default defineConfig(({ mode }) => {
 
     // SSR mode for Node.js
     ssr: {
-      external: [
-        '@jsquash/webp',
-        '@google-cloud/datastore',
-        '@google-cloud/storage',
-        '@google-cloud/pubsub',
-        '@google-cloud/compute',
-      ],
+      external: ['@google-cloud/datastore', '@google-cloud/storage', '@google-cloud/pubsub', '@google-cloud/compute'],
     },
 
     // Vitest configuration

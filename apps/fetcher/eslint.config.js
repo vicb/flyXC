@@ -28,13 +28,7 @@ export default [
         'error',
         {
           ignoredFiles: ['{projectRoot}/vite.config.ts', 'vite.config.ts'],
-          ignoredDependencies: [
-            '@jsquash/webp',
-            '@dotenvx/dotenvx',
-            '@google-cloud/pubsub',
-            'jsonc-eslint-parser',
-            'redis',
-          ],
+          ignoredDependencies: ['@dotenvx/dotenvx', '@google-cloud/pubsub', 'jsonc-eslint-parser', 'redis'],
           checkMissingDependencies: true,
           checkObsoleteDependencies: true,
           checkVersionMismatches: true,
