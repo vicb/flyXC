@@ -1,4 +1,4 @@
-import { classifyRingsFlat, type Feature } from 'mapbox-vector-tile';
+import { classifyRingsFlat, type Feature } from '@flyxc/vector-tile';
 
 import { METERS_PER_DEG_LAT } from './distance';
 import type { Point } from './runtime-track';

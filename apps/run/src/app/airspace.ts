@@ -19,8 +19,8 @@ import {
   setPmtilesSourceFactory,
   toTypedAirspace,
 } from '@flyxc/common';
+import { FeatureType, type FlatGeometry, VectorTile } from '@flyxc/vector-tile';
 import { AwsClient } from 'aws4fetch';
-import { FeatureType, type FlatGeometry, VectorTile } from 'mapbox-vector-tile';
 import type { LRU } from 'tiny-lru';
 import { lru } from 'tiny-lru';
 

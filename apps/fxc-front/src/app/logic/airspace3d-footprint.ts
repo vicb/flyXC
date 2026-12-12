@@ -8,9 +8,9 @@ import {
   pointInFlatPolygon,
   pointToSegmentSquared2D,
 } from '@flyxc/common';
+import { classifyRingsFlat } from '@flyxc/vector-tile';
 import { Delaunay } from 'd3-delaunay';
 import earcut from 'earcut';
-import { classifyRingsFlat } from 'mapbox-vector-tile';
 
 export type { FlatRings };
 

@@ -2,7 +2,7 @@ import { open } from 'node:fs/promises';
 import path from 'node:path';
 
 import { TZDate } from '@date-fns/tz';
-import { VectorTile } from 'mapbox-vector-tile';
+import { VectorTile } from '@flyxc/vector-tile';
 
 import {
   AIRSPACE_OVERRIDE_ID_TO_NAME,

@@ -13,7 +13,7 @@
     "aws4fetch": "catalog:",
     "express": "catalog:default",
     "google-polyline": "^2.0.0",
-    "mapbox-vector-tile": "catalog:default",
+    "@flyxc/vector-tile": "workspace:*",
     "tiny-lru": "catalog:default"
   },
   "devDependencies": {

@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
-import { defineConfig } from 'vite';
+
 import dts from 'vite-plugin-dts';
+import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   build: {
@@ -21,8 +22,17 @@ export default defineConfig({
   },
   plugins: [
     dts({
+      entryRoot: 'src',
       include: ['src'],
       exclude: ['src/**/*.{test,spec}.ts', 'src/test-helper.ts', 'src/fixtures/**'],
     }),
   ],
+  test: {
+    globals: true,
+    environment: 'node',
+    include: ['src/**/*.{test,spec}.ts'],
+    coverage: {
+      exclude: ['src/fixtures/**', 'src/test-helper.ts', 'dist/**'],
+    },
+  },
 });

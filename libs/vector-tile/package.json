@@ -1,50 +1,41 @@
 {
-  "name": "mapbox-vector-tile",
+  "name": "@flyxc/vector-tile",
   "version": "1.2.0",
   "description": "Parses mapbox vector tiles",
   "author": "Victor Berchet",
   "license": "MIT",
   "sideEffects": false,
   "type": "module",
-  "module": "./dist/index.js",
-  "types": "./dist/index.d.ts",
+  "types": "./src/index.ts",
   "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
-    }
+    ".": "./src/index.ts"
   },
   "files": [
     "dist"
   ],
-  "engines": {
-    "node": ">=22"
-  },
-  "packageManager": "pnpm@11.28.10",
-  "scripts": {
-    "dev": "vite build --watch",
-    "build": "vite build",
-    "prepack": "npm run build",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "typecheck": "tsc --noEmit",
-    "lint": "eslint .",
-    "format": "prettier --check .",
-    "format:fix": "prettier --write ."
-  },
-  "devDependencies": {
-    "@types/node": "^26.6.6",
-    "@vitest/coverage-v8": "5.1.1",
-    "eslint": "^10.15.0",
-    "prettier": "^3.10.1",
-    "typescript": "^6.0.3",
-    "typescript-eslint": "^8.73.0",
-    "vite": "^8.3.8",
-    "vite-plugin-dts": "^5.1.2",
-    "vitest": "^5.1.1"
-  },
+  "scripts": {},
   "dependencies": {
     "@protobuf-ts/runtime": "^2.11.1",
     "@types/geojson": "^7946.0.16"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vicb/flyXC.git",
+    "directory": "libs/vector-tile"
+  },
+  "homepage": "https://github.com/vicb/flyXC/tree/master/libs/vector-tile",
+  "publishConfig": {
+    "access": "public",
+    "module": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      }
+    }
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

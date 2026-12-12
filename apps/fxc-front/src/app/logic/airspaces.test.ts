@@ -1,6 +1,6 @@
 import * as common from '@flyxc/common';
 import { type AirspaceTyped, Class, Type } from '@flyxc/common';
-import { FeatureType, VectorTile } from 'mapbox-vector-tile';
+import { FeatureType, VectorTile } from '@flyxc/vector-tile';
 import { describe, expect, it, vi } from 'vitest';
 
 import {

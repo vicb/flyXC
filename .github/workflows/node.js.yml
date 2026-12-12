@@ -28,3 +28,24 @@ jobs:
         env:
           NODE_OPTIONS: '--max_old_space_size=4096'
         run: pnpm nx run-many --target=test
+
+  # @flyxc/vector-tile is published to npm with `engines.node: >=22`.
+  vector-tile-node22:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+      - name: Use Node.js (install)
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: '.node-version'
+          cache: 'pnpm'
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Use Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Test vector-tile on Node 22
+        run: pnpm nx run-many --target=test,build --projects=vector-tile --skip-nx-cache

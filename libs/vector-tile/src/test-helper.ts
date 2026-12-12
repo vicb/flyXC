@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+
 import { expect } from 'vitest';
 
 export const FIXTURES_DIR = path.resolve(import.meta.dirname, 'fixtures');
