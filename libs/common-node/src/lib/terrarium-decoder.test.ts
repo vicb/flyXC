@@ -5,7 +5,7 @@ import { ElevationService, getAltitudeFromTile, TILE_PIXELS, TILE_SIZE_PX } from
 import encode, { init as initEncoder } from '@jsquash/webp/encode.js';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { nodeTileDecoder } from './webp-decoder';
+import { nodeTileDecoder } from './terrarium-decoder';
 
 const require = createRequire(import.meta.url);
 
@@ -59,20 +59,15 @@ describe('nodeTileDecoder in common-node', () => {
     expect(await nodeTileDecoder(encoded)).toBeNull();
   });
 
-  it('handles concurrent cold-start decodes safely', async () => {
-    vi.resetModules();
-    const { nodeTileDecoder: freshDecoder } = await import('./webp-decoder');
-
+  it('decodes synchronously', async () => {
     const raw = new Uint8ClampedArray(TILE_PIXELS * 4);
     raw[0] = 128;
     raw[3] = 255;
     const encoded = await encodeLosslessWebp(TILE_SIZE_PX, TILE_SIZE_PX, raw);
 
-    const results = await Promise.all([freshDecoder(encoded), freshDecoder(encoded), freshDecoder(encoded)]);
-    for (const res of results) {
-      expect(res).toBeInstanceOf(Int16Array);
-      expect(res?.[0]).toBe(0);
-    }
+    const decoded = nodeTileDecoder(encoded);
+    expect(decoded).toBeInstanceOf(Int16Array);
+    expect((decoded as Int16Array)[0]).toBe(0);
   });
 
   it('integrates successfully with ElevationService', async () => {
