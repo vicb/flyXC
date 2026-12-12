@@ -1,0 +1,96 @@
+name: Publish terrarium-webp
+
+# Runs when a release commit (version bump of @flyxc/terrarium-webp) lands on master.
+# See libs/terrarium-webp/CONTRIBUTING.md.
+on:
+  push:
+    branches: [master]
+    paths:
+      - libs/terrarium-webp/package.json
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 'Release commit on master to publish and tag (defaults to the head of master)'
+        required: false
+        type: string
+
+permissions:
+  contents: write # push the tag
+  id-token: write # npm trusted publishing + provenance
+
+# Never run two releases at the same time.
+concurrency:
+  group: publish-terrarium-webp
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          fetch-depth: 0
+      - name: Check that the commit is on master
+        run: git merge-base --is-ancestor HEAD origin/master
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+      - name: Use Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: '.node-version'
+          cache: 'pnpm'
+          registry-url: 'https://registry.npmjs.org'
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Read version
+        id: pkg
+        run: echo "version=$(node -p "require('./libs/terrarium-webp/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Check what is already done
+        id: state
+        env:
+          VERSION: ${{ steps.pkg.outputs.version }}
+        run: |
+          # Prints true when the package (version) is on npm, false when not found (E404). Fails on any other error.
+          on_npm() {
+            local out
+            if out=$(npm view "$1" version 2>&1); then
+              echo true
+            elif grep -q E404 <<< "$out"; then
+              echo false
+            else
+              echo "$out" >&2
+              return 1
+            fi
+          }
+          # The first version is published manually: do nothing until the package exists on npm.
+          bootstrapped=$(on_npm "@flyxc/terrarium-webp")
+          echo "bootstrapped=${bootstrapped}" >> "$GITHUB_OUTPUT"
+          if [ "$bootstrapped" = false ]; then
+            echo "::notice::@flyxc/terrarium-webp is not on npm yet, publish the first version manually"
+          fi
+          published=$(on_npm "@flyxc/terrarium-webp@${VERSION}")
+          echo "published=${published}" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/terrarium-webp@${VERSION}" >/dev/null; then
+            echo "tagged=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tagged=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Test and build
+        if: steps.state.outputs.bootstrapped == 'true' && steps.state.outputs.published == 'false'
+        run: pnpm nx run-many --target=lint,typecheck,test,build --projects=terrarium-webp
+      - name: Publish to npm
+        if: steps.state.outputs.bootstrapped == 'true' && steps.state.outputs.published == 'false'
+        env:
+          NPM_CONFIG_PROVENANCE: true
+        run: pnpm nx release publish terrarium-webp
+      - name: Tag
+        if: steps.state.outputs.bootstrapped == 'true' && steps.state.outputs.tagged == 'false'
+        env:
+          VERSION: ${{ steps.pkg.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "terrarium-webp@${VERSION}" -m "terrarium-webp@${VERSION}" HEAD
+          git push origin "refs/tags/terrarium-webp@${VERSION}"

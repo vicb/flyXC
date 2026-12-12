@@ -29,7 +29,7 @@ jobs:
           NODE_OPTIONS: '--max_old_space_size=4096'
         run: pnpm nx run-many --target=test
 
-  # @flyxc/vector-tile is published to npm with `engines.node: >=22`.
+  # @flyxc/vector-tile and @flyxc/terrarium-webp are published to npm with `engines.node: >=22`.
   vector-tile-node22:
     runs-on: ubuntu-latest
     steps:
@@ -47,5 +47,5 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 22
-      - name: Test vector-tile on Node 22
-        run: pnpm nx run-many --target=test,build --projects=vector-tile --skip-nx-cache
+      - name: Test the published libs on Node 22
+        run: pnpm nx run-many --target=test,build --projects=vector-tile,terrarium-webp --skip-nx-cache

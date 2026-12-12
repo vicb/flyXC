@@ -1,0 +1,63 @@
+{
+  "name": "terrarium-webp",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/terrarium-webp/src",
+  "projectType": "library",
+  "tags": [],
+  "namedInputs": {
+    "wasmSources": ["{projectRoot}/src/c/**/*", "{projectRoot}/scripts/**/*", "{projectRoot}/deps.json"]
+  },
+  "targets": {
+    "build": {
+      "executor": "@nx/js:tsc",
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "libs/terrarium-webp/dist",
+        "main": "libs/terrarium-webp/src/index.ts",
+        "rootDir": "libs/terrarium-webp/src",
+        "tsConfig": "libs/terrarium-webp/tsconfig.lib.json",
+        "generatePackageJson": false
+      }
+    },
+    "build-wasm": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "inputs": ["wasmSources"],
+      "outputs": ["{projectRoot}/wasm", "{projectRoot}/src/wasm-inline.ts"],
+      "options": {
+        "cwd": "{projectRoot}",
+        "commands": ["node scripts/fetch-libwebp.ts", "node scripts/build-wasm.ts"],
+        "parallel": false
+      }
+    },
+    "bench": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "{projectRoot}",
+        "command": "node --expose-gc --disable-warning=ExperimentalWarning --import ./bench/register.ts bench/index.ts"
+      }
+    },
+    "bench-fixtures": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "{projectRoot}",
+        "command": "node bench/fetch-fixtures.ts"
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "{projectRoot}",
+        "command": "tsc -p tsconfig.lib.json --noEmit && tsc -p tsconfig.spec.json --noEmit"
+      }
+    },
+    "nx-release-publish": {
+      "dependsOn": ["build"],
+      "options": {
+        "packageRoot": "libs/terrarium-webp"
+      }
+    }
+  }
+}
