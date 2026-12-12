@@ -3,7 +3,8 @@ import type { Point } from './point.js';
 /**
  * Converts a flat list of polygon rings into structured polygon hierarchies (exterior rings with interior holes).
  *
- * Exterior ring winding direction is inferred from the first non-zero-area ring.
+ * Exterior ring winding direction is inferred from the first non-zero-area ring. Zero-area rings are dropped, except
+ * when there is at most one ring: `rings` is then returned as a single polygon without computing its area.
  *
  * @param rings - Array of coordinate rings.
  * @returns Array of polygons, where each polygon is an array of rings (outer ring first, followed by holes).
@@ -47,10 +48,10 @@ export function classifyRings(rings: Point[][]): Point[][][] {
 }
 
 /**
- * Returns the signed area of a 2D polygon ring.
+ * Returns twice the signed area of a 2D polygon ring.
  *
  * @param ring - Array of Points forming a closed ring.
- * @returns The signed area (positive for CW, negative for CCW).
+ * @returns Twice the signed area (positive for CW, negative for CCW in screen coordinates, 0 for less than 3 points).
  */
 export function signedArea(ring: Point[]): number {
   const len = ring.length;
@@ -68,12 +69,12 @@ export function signedArea(ring: Point[]): number {
 }
 
 /**
- * Computes the signed area of a 2D ring stored in a flat coordinate array.
+ * Computes twice the signed area of a 2D ring stored in a flat coordinate array.
  *
  * @param coords - Array-like containing interleaved `[x0, y0, x1, y1, ...]`.
  * @param start - Starting index in `coords`.
  * @param end - Ending index (exclusive) in `coords`.
- * @returns The signed area (positive for CW, negative for CCW in screen coordinates).
+ * @returns Twice the signed area (positive for CW, negative for CCW in screen coordinates, 0 for less than 3 points).
  */
 export function signedAreaFlat(coords: ArrayLike<number>, start: number, end: number): number {
   if (end - start < 6) {
@@ -98,6 +99,7 @@ export function signedAreaFlat(coords: ArrayLike<number>, start: number, end: nu
  *
  * Exterior ring winding direction is inferred from the first non-zero-area ring.
  * A single ring is always returned as one polygon, without computing its area.
+ * Zero-area rings are not dropped: they stay in the range of the polygon they appear in.
  *
  * @param coords - Array-like containing interleaved `[x0, y0, x1, y1, ...]`.
  * @param ringEnds - Array-like containing the end coordinate indices for each ring.
