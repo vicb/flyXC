@@ -39,6 +39,18 @@ describe('classifyRings and signedArea', () => {
     expect(classifyRingsFlat(flatCwOuter, [flatCwOuter.length])).toEqual(new Uint32Array([1]));
   });
 
+  it('returns a new array on each call so that callers can mutate or transfer it', () => {
+    const single = classifyRingsFlat(flatCwOuter, [flatCwOuter.length]);
+    single[0] = 42;
+    expect(classifyRingsFlat(flatCwOuter, [flatCwOuter.length])).toEqual(new Uint32Array([1]));
+
+    // Transferring an already detached buffer throws a DataCloneError.
+    for (let i = 0; i < 2; i++) {
+      const empty = classifyRingsFlat([], []);
+      expect(() => structuredClone(empty.buffer, { transfer: [empty.buffer] })).not.toThrow();
+    }
+  });
+
   it('classifies exterior ring with multiple interior holes', () => {
     const polygons = classifyRings([cwOuter, ccwHole1, ccwHole2]);
     expect(polygons.length).toBe(1);
