@@ -69,7 +69,7 @@ describe('NameElement', () => {
     el.remove();
   });
 
-  it('opens track-modal on click for runtime track', async () => {
+  it('opens track-modal on click for recorded track', async () => {
     const el = new NameElement();
     el.hasTrack = true;
     el.name = 'John Doe';

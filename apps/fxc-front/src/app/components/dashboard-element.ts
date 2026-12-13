@@ -19,8 +19,8 @@ import { controlStyle } from '../styles/control-style';
  * Presentational component displaying the flight dashboard metrics (Alt, AGL, Vz, Vx, time, date).
  *
  * Driven entirely by input properties without direct store connection. Metrics that are
- * undefined (such as Vz and Vx for live tracks) are omitted from display. Clicking the
- * dashboard opens `<pref-modal>` to adjust unit preferences.
+ * undefined (such as AGL when ground elevation is unavailable or Vz/Vx on single-fix tracks)
+ * are omitted from display. Clicking the dashboard opens `<pref-modal>` to adjust unit preferences.
  */
 @customElement('dashboard-element')
 export class DashboardElement extends LitElement {
@@ -56,7 +56,7 @@ export class DashboardElement extends LitElement {
 
   protected render(): TemplateResult {
     // Resolve metrics from either a bundled ActiveDashboardData object or individual properties.
-    const hasTrack = this.data ? this.data.hasTrack : this.hasTrack ?? true;
+    const hasTrack = this.data ? this.data.hasTrack : (this.hasTrack ?? true);
     const currentUnits = this.units;
     const isVisible = Boolean(hasTrack && currentUnits);
     this.hidden = !isVisible;
@@ -66,11 +66,11 @@ export class DashboardElement extends LitElement {
       return html``;
     }
 
-    const alt = this.data ? this.data.alt : this.alt ?? 0;
+    const alt = this.data ? this.data.alt : (this.alt ?? 0);
     const gndAlt = this.data ? this.data.gndAlt : this.gndAlt;
     const vz = this.data ? this.data.vz : this.vz;
     const vx = this.data ? this.data.vx : this.vx;
-    const timeSec = this.data ? this.data.timeSec : this.timeSec ?? 0;
+    const timeSec = this.data ? this.data.timeSec : (this.timeSec ?? 0);
     const date = new Date(timeSec * 1000);
 
     return html`

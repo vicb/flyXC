@@ -10,7 +10,7 @@ import './app/components/loader-element';
 import './app/components/ui/main-menu';
 
 import type { AirspaceFilter, LatLonAlt } from '@flyxc/common';
-import { FREE_FLIGHT_FILTER } from '@flyxc/common';
+import { clamp, FREE_FLIGHT_FILTER } from '@flyxc/common';
 import type { NavigationHookCallback } from '@ionic/core';
 import type { PropertyValues, TemplateResult } from 'lit';
 import { html, LitElement } from 'lit';
@@ -42,9 +42,8 @@ import * as airspaces from './app/redux/airspace-slice';
 import * as app from './app/redux/app-slice';
 import * as liveTrack from './app/redux/live-track-slice';
 import * as planner from './app/redux/planner-slice';
+import { selectActiveTrackId } from './app/redux/selectors/active-track';
 import {
-  selectChartActiveTrackId,
-  selectChartAvailableYAxes,
   selectChartMaxTimeSec,
   selectChartMaxY,
   selectChartMinTimeSec,
@@ -269,9 +268,6 @@ export class MapsElement extends connect(store)(LitElement) {
   private chartYAxis: ChartYAxis = ChartYAxis.Altitude;
 
   @state()
-  private availableYAxes: ChartYAxis[] = [];
-
-  @state()
   private timeSec = 0;
 
   @state()
@@ -292,10 +288,7 @@ export class MapsElement extends connect(store)(LitElement) {
   @state()
   private airspaceFilter: AirspaceFilter = FREE_FLIGHT_FILTER;
 
-  @state()
-  private isLiveTrack = false;
-
-  private lastSelectedLiveId?: string;
+  private lastActiveId?: string;
   private lastSelectedTrackId?: string;
   private chartElementLoaded = false;
 
@@ -307,8 +300,6 @@ export class MapsElement extends connect(store)(LitElement) {
    */
   stateChanged(state: RootState): void {
     const selectedLive = liveTrack.selectActiveLiveTrack(state);
-    const hasLiveTrack = selectedLive != null;
-    this.isLiveTrack = hasLiveTrack;
     this.hasTrack = selectHasChartTrack(state);
     if (this.hasTrack && !this.chartElementLoaded) {
       this.chartElementLoaded = true;
@@ -320,9 +311,8 @@ export class MapsElement extends connect(store)(LitElement) {
     this.showLoader = track.selectFetching(state) || app.selectLoadingApi(state);
 
     this.chartTracks = selectChartTracks(state);
-    this.chartActiveTrackId = selectChartActiveTrackId(state);
-    this.chartYAxis = hasLiveTrack ? ChartYAxis.Altitude : app.selectChartYAxis(state);
-    this.availableYAxes = selectChartAvailableYAxes(state);
+    this.chartActiveTrackId = selectActiveTrackId(state);
+    this.chartYAxis = app.selectChartYAxis(state);
     this.timeSec = app.selectTimeSec(state);
     this.minTimeSec = selectChartMinTimeSec(state);
     this.maxTimeSec = selectChartMaxTimeSec(state);
@@ -331,64 +321,45 @@ export class MapsElement extends connect(store)(LitElement) {
     this.units = unitsSlice.selectUnits(state);
     this.airspaceFilter = airspaces.selectAirspaceFilter(state);
 
-    // If a live track is selected, ensure timeSec is within its range.
-    const currentLiveId = liveTrack.selectCurrentLiveId(state);
-    const liveIdChanged = currentLiveId !== this.lastSelectedLiveId;
-    this.lastSelectedLiveId = currentLiveId;
-
-    if (currentLiveId && selectedLive && selectedLive.timeSec.length > 0) {
-      if (liveIdChanged) {
-        const lastFixTime = selectedLive.timeSec.at(-1);
-        if (
-          lastFixTime != null &&
-          (this.timeSec < this.minTimeSec || this.timeSec > this.maxTimeSec) &&
-          lastFixTime !== this.timeSec
-        ) {
-          store.dispatch(app.setTimeSec(lastFixTime));
-        }
-      } else if (this.timeSec < this.minTimeSec) {
-        store.dispatch(app.setTimeSec(this.minTimeSec));
-      } else if (this.timeSec > this.maxTimeSec) {
-        store.dispatch(app.setTimeSec(this.maxTimeSec));
-      }
-    }
-
-    // Handle runtime tracks selection / switching.
-    const currentTrackId = track.selectCurrentTrackId(state);
+    const activeId = this.chartActiveTrackId;
+    const prevActiveId = this.lastActiveId ?? this.lastSelectedTrackId;
+    const activeIdChanged = activeId !== prevActiveId;
     const prevTrackId = this.lastSelectedTrackId;
-    const trackIdChanged = currentTrackId !== prevTrackId;
+    const currentTrackId = track.selectCurrentTrackId(state);
+    this.lastActiveId = activeId;
     this.lastSelectedTrackId = currentTrackId;
 
-    const trackIds = track.selectTrackIds(state);
-    if (!hasLiveTrack && trackIds.length > 0) {
-      if (trackIdChanged) {
-        const isMultiDay = track.selectIsMultiDay(state);
+    let targetTimeSec = this.timeSec;
+    if (selectedLive && selectedLive.timeSec.length > 0) {
+      if (activeIdChanged) {
+        if (!this.hasTrack || this.timeSec < this.minTimeSec || this.timeSec > this.maxTimeSec) {
+          targetTimeSec = selectedLive.maxTimeSec;
+        }
+      } else if (this.hasTrack) {
+        targetTimeSec = clamp(this.timeSec, this.minTimeSec, this.maxTimeSec);
+      }
+    } else if (this.hasTrack) {
+      if (activeIdChanged) {
         const trackEntities = track.selectTrackEntities(state);
         const prevTrack = prevTrackId ? trackEntities[prevTrackId] : undefined;
         const currentTrack = currentTrackId ? trackEntities[currentTrackId] : undefined;
 
-        if (isMultiDay && prevTrack && currentTrack) {
+        if (track.selectIsMultiDay(state) && prevTrack && currentTrack) {
           // If the caller has already set the timestamp within the selected track's range
           // (e.g. clicking directly on the track fix on the map), do not add the track-start delta.
-          const minTime = currentTrack.minTimeSec ?? currentTrack.timeSec[0];
-          const maxTime = currentTrack.maxTimeSec ?? currentTrack.timeSec.at(-1) ?? minTime;
-          const isTimePreSet = this.timeSec >= minTime && this.timeSec <= maxTime;
-          const delta = isTimePreSet ? 0 : currentTrack.timeSec[0] - prevTrack.timeSec[0];
-          const targetTimeSec = Math.max(this.minTimeSec, Math.min(this.maxTimeSec, this.timeSec + delta));
-          if (targetTimeSec !== this.timeSec) {
-            store.dispatch(app.setTimeSec(targetTimeSec));
-          }
+          const isTimePreSet = this.timeSec >= currentTrack.minTimeSec && this.timeSec <= currentTrack.maxTimeSec;
+          const delta = isTimePreSet ? 0 : currentTrack.minTimeSec - prevTrack.minTimeSec;
+          targetTimeSec = clamp(this.timeSec + delta, this.minTimeSec, this.maxTimeSec);
         } else if (this.timeSec < this.minTimeSec || this.timeSec > this.maxTimeSec) {
-          const targetTimeSec = currentTrack?.timeSec[0] ?? this.minTimeSec;
-          if (targetTimeSec !== this.timeSec) {
-            store.dispatch(app.setTimeSec(targetTimeSec));
-          }
+          targetTimeSec = currentTrack?.minTimeSec ?? this.minTimeSec;
         }
-      } else if (this.timeSec < this.minTimeSec || this.timeSec > this.maxTimeSec) {
-        if (this.minTimeSec !== this.timeSec) {
-          store.dispatch(app.setTimeSec(this.minTimeSec));
-        }
+      } else {
+        targetTimeSec = clamp(this.timeSec, this.minTimeSec, this.maxTimeSec);
       }
+    }
+
+    if (targetTimeSec !== this.timeSec) {
+      store.dispatch(app.setTimeSec(targetTimeSec));
     }
   }
 
@@ -407,7 +378,6 @@ export class MapsElement extends connect(store)(LitElement) {
                 .tracks=${this.chartTracks}
                 .currentTrackId=${this.chartActiveTrackId}
                 .chartYAxis=${this.chartYAxis}
-                .availableYAxes=${this.availableYAxes}
                 .timeSec=${this.timeSec}
                 .minTimeSec=${this.minTimeSec}
                 .maxTimeSec=${this.maxTimeSec}
@@ -415,7 +385,6 @@ export class MapsElement extends connect(store)(LitElement) {
                 .maxY=${this.maxY}
                 .units=${this.units}
                 .airspaceFilter=${this.airspaceFilter}
-                .isLiveTrack=${this.isLiveTrack}
                 @move=${(e: CustomEvent) => store.dispatch(app.setTimeSec(e.detail.timeSec))}
                 @pin=${(e: CustomEvent) => msg.centerMap.emit(this.coordinatesAt(e.detail.timeSec))}
                 @zoom=${(e: CustomEvent) => msg.centerZoomMap.emit(this.coordinatesAt(e.detail.timeSec), e.detail.deltaY)}

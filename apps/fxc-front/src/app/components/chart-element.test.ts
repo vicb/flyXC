@@ -1,7 +1,31 @@
+import { NO_GROUND_ALTITUDE } from '@flyxc/common';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ChartTrack } from './chart-element';
 import { ChartElement, ChartYAxis, pointsToSvgPath } from './chart-element';
+
+/**
+ * Creates a minimal ChartTrack for unit tests while defaulting required Track bounds.
+ */
+function makeChartTrack(partial: Partial<ChartTrack> & Pick<ChartTrack, 'id' | 'timeSec' | 'alt'>): ChartTrack {
+  const len = partial.timeSec.length;
+  return {
+    name: partial.id,
+    isLive: false,
+    lat: Array(len).fill(45),
+    lon: Array(len).fill(6),
+    minLat: 45,
+    maxLat: 45,
+    minLon: 6,
+    maxLon: 6,
+    minAlt: partial.alt.length ? Math.min(...partial.alt) : 0,
+    maxAlt: partial.alt.length ? Math.max(...partial.alt) : 0,
+    minTimeSec: len ? partial.timeSec[0] : 0,
+    maxTimeSec: len ? partial.timeSec[len - 1] : 0,
+    maxDistance: 0,
+    ...partial,
+  };
+}
 
 describe('ChartElement', () => {
   it('instantiates ChartElement', () => {
@@ -11,28 +35,29 @@ describe('ChartElement', () => {
     expect(el.tracks).toEqual([]);
   });
 
-  it('computes minTimeSec and maxTimeSec from tracks if not provided', () => {
+  it('derives minTimeSec and maxTimeSec from track bounds and offsets if not provided', () => {
     const el = new ChartElement();
-    const track: ChartTrack = {
+    const track = makeChartTrack({
       id: 'test',
       color: 'blue',
       timeSec: [100, 200, 300],
       alt: [1000, 1500, 1200],
-    };
+      offsetSeconds: 50,
+    });
     el.tracks = [track];
 
-    expect((el as any).computedMinTimeSec).toBe(100);
-    expect((el as any).computedMaxTimeSec).toBe(300);
+    expect((el as any).computedMinTimeSec).toBe(50);
+    expect((el as any).computedMaxTimeSec).toBe(250);
   });
 
-  it('computes minY and maxY for altitude from tracks if not provided', () => {
+  it('derives minY and maxY for altitude from track bounds if not provided', () => {
     const el = new ChartElement();
-    const track: ChartTrack = {
+    const track = makeChartTrack({
       id: 'test',
       color: 'blue',
       timeSec: [100, 200, 300],
       alt: [1000, 1500, 1200],
-    };
+    });
     el.tracks = [track];
     el.chartYAxis = ChartYAxis.Altitude;
 
@@ -43,12 +68,12 @@ describe('ChartElement', () => {
   it('uses explicit bounds if provided', () => {
     const el = new ChartElement();
     el.tracks = [
-      {
+      makeChartTrack({
         id: 'test',
         color: 'blue',
         timeSec: [100, 200, 300],
         alt: [1000, 1500, 1200],
-      },
+      }),
     ];
     el.minTimeSec = 50;
     el.maxTimeSec = 400;
@@ -61,44 +86,20 @@ describe('ChartElement', () => {
     expect((el as any).computedMaxY).toBe(2000);
   });
 
-  it('samples altitude or speed correctly with getY', () => {
-    const el = new ChartElement();
-    const track: ChartTrack = {
-      id: 'test',
-      color: 'blue',
-      timeSec: [100, 200],
-      alt: [1000, 2000],
-      vx: [10, 20],
-    };
-
-    el.chartYAxis = ChartYAxis.Altitude;
-    expect((el as any).getY(track, 150)).toBe(1500);
-
-    el.chartYAxis = ChartYAxis.Speed;
-    expect((el as any).getY(track, 150)).toBe(15);
-  });
-
-  it('renders SVG and adapts controls based on availableYAxes', async () => {
+  it('renders SVG and Y-axis selector with Altitude, Speed, and Vario options', async () => {
     const el = new ChartElement();
     el.tracks = [
-      {
+      makeChartTrack({
         id: 'test',
         color: 'red',
         timeSec: [100, 200, 300, 400, 500, 600],
         alt: [1000, 1200, 1300, 1400, 1500, 1600],
         gndAlt: [800, 900, 1000, 1100, 1200, 1300],
-      },
+      }),
     ];
-    el.availableYAxes = [ChartYAxis.Altitude];
     document.body.appendChild(el);
     await el.updateComplete;
 
-    // With only Altitude available, select dropdown is not rendered
-    expect(el.shadowRoot?.querySelector('select')).toBeNull();
-
-    // With multiple Y axes available, select dropdown is rendered
-    el.availableYAxes = [ChartYAxis.Altitude, ChartYAxis.Speed, ChartYAxis.Vario];
-    await el.updateComplete;
     const select = el.shadowRoot?.querySelector('select');
     expect(select).not.toBeNull();
     expect(select?.options.length).toBe(3);
@@ -106,19 +107,37 @@ describe('ChartElement', () => {
     document.body.removeChild(el);
   });
 
-  it('does not render live rightmost label for runtime tracks', async () => {
+  it('positions the thumb when the time range changes without a time change', async () => {
+    const el = new ChartElement();
+    el.tracks = [makeChartTrack({ id: 'test', timeSec: [100, 300], alt: [1000, 1200] })];
+    el.timeSec = 200;
+    document.body.appendChild(el);
+    (el as any).width = 400;
+    await el.updateComplete;
+
+    const thumb = el.shadowRoot?.querySelector('#thumb');
+    expect(thumb?.getAttribute('x1')).toBe('200');
+
+    el.maxTimeSec = 500;
+    await el.updateComplete;
+    expect(thumb?.getAttribute('x1')).toBe('100');
+    expect(thumb?.getAttribute('x2')).toBe('100');
+
+    document.body.removeChild(el);
+  });
+
+  it('does not render live rightmost label for recorded tracks', async () => {
     const el = new ChartElement();
     (el as any).width = 800;
     (el as any).height = 200;
     el.tracks = [
-      {
+      makeChartTrack({
         id: 'test',
         color: 'blue',
         timeSec: [1000, 2000, 3000],
         alt: [1000, 1500, 1200],
-      },
+      }),
     ];
-    el.isLiveTrack = false;
     const texts = (el as any).xTexts();
     const rendered = texts.map((t: any) => (t.values ?? []).join('')).join('');
     expect(rendered).not.toContain('now');
@@ -134,15 +153,14 @@ describe('ChartElement', () => {
     const minSec = maxSec - 3 * 3600;
 
     el.tracks = [
-      {
+      makeChartTrack({
         id: 'live-test',
         color: 'green',
         timeSec: [minSec, maxSec],
         alt: [1000, 1500],
         isLive: true,
-      },
+      }),
     ];
-    el.isLiveTrack = true;
 
     const texts = (el as any).xTexts();
     const rendered = texts.map((t: any) => t.values?.join('') ?? '').join('');
@@ -157,14 +175,14 @@ describe('ChartElement', () => {
 
     // 2 fixes: should render both ground and track paths
     el.tracks = [
-      {
+      makeChartTrack({
         id: 'short-live',
         color: 'red',
         timeSec: [1000, 1060],
         alt: [1200, 1500],
         gndAlt: [800, 900],
         isLive: true,
-      },
+      }),
     ];
 
     let renderedPaths = (el as any).paths();
@@ -172,31 +190,56 @@ describe('ChartElement', () => {
 
     // 3 fixes
     el.tracks = [
-      {
+      makeChartTrack({
         id: 'short-live',
         color: 'red',
         timeSec: [1000, 1030, 1060],
         alt: [1200, 1350, 1500],
         gndAlt: [800, 850, 900],
         isLive: true,
-      },
+      }),
     ];
     renderedPaths = (el as any).paths();
     expect(renderedPaths.length).toBeGreaterThanOrEqual(1);
 
     // 4 fixes
     el.tracks = [
-      {
+      makeChartTrack({
         id: 'short-live',
         color: 'red',
         timeSec: [1000, 1020, 1040, 1060],
         alt: [1200, 1300, 1400, 1500],
         gndAlt: [800, 830, 870, 900],
         isLive: true,
-      },
+      }),
     ];
     renderedPaths = (el as any).paths();
     expect(renderedPaths.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('sanitizes NO_GROUND_ALTITUDE when rendering ground path', () => {
+    const el = new ChartElement();
+    (el as any).width = 400;
+    (el as any).height = 100;
+    el.tracks = [
+      makeChartTrack({
+        id: 'live-no-gnd-fix',
+        color: 'red',
+        timeSec: [1000, 1060],
+        alt: [1200, 1500],
+        gndAlt: [800, NO_GROUND_ALTITUDE],
+        minGndAlt: 800,
+        isLive: true,
+      }),
+    ];
+
+    expect((el as any).computedMinY).toBe(800);
+    const renderedPaths = (el as any).paths();
+    expect(renderedPaths.length).toBe(2);
+    // Ground path should end near alt=1500 rather than exploding to 9999
+    const gndPathStr = String(renderedPaths[0].values?.[0] ?? '');
+    expect(gndPathStr).not.toContain('NaN');
+    expect(gndPathStr).not.toContain('-');
   });
 
   it('skips tracks with fewer than 2 fixes', () => {
@@ -206,23 +249,23 @@ describe('ChartElement', () => {
 
     // 1 fix: cannot define a line segment
     el.tracks = [
-      {
+      makeChartTrack({
         id: 'single-point',
         color: 'red',
         timeSec: [1000],
         alt: [1200],
-      },
+      }),
     ];
     expect((el as any).paths()).toHaveLength(0);
 
     // 0 fixes: empty track
     el.tracks = [
-      {
+      makeChartTrack({
         id: 'empty',
         color: 'red',
         timeSec: [],
         alt: [],
-      },
+      }),
     ];
     expect((el as any).paths()).toHaveLength(0);
   });
@@ -232,11 +275,11 @@ describe('ChartElement', () => {
     (el as any).width = 100;
     (el as any).height = 100;
     el.tracks = [
-      {
+      makeChartTrack({
         id: 'short',
         timeSec: [1000, 1000],
         alt: [1000, 1000],
-      },
+      }),
     ];
     el.minTimeSec = 1000;
     el.maxTimeSec = 1000;
@@ -253,11 +296,11 @@ describe('ChartElement', () => {
     const startSec = 1700000000;
     const endSec = startSec + 4 * 3600;
     el.tracks = [
-      {
+      makeChartTrack({
         id: 'flight',
         timeSec: [startSec, endSec],
         alt: [1000, 2000],
-      },
+      }),
     ];
     el.minTimeSec = startSec;
     el.maxTimeSec = endSec;
@@ -281,11 +324,11 @@ describe('ChartElement', () => {
     const startSec = 1700000000;
     const endSec = startSec + 5 * 60;
     el.tracks = [
-      {
+      makeChartTrack({
         id: 'flight',
         timeSec: [startSec, endSec],
         alt: [1000, 2000],
-      },
+      }),
     ];
     el.minTimeSec = startSec;
     el.maxTimeSec = endSec;
@@ -303,11 +346,11 @@ describe('ChartElement', () => {
     const startSec = 1700000000;
     const endSec = startSec + 30 * 60;
     el.tracks = [
-      {
+      makeChartTrack({
         id: 'flight',
         timeSec: [startSec, endSec],
         alt: [1000, 2000],
-      },
+      }),
     ];
     el.minTimeSec = startSec;
     el.maxTimeSec = endSec;

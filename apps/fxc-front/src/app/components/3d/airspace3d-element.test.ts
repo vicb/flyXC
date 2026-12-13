@@ -13,8 +13,8 @@ import type * as airspacesLogic from '../../logic/airspaces';
 import type * as airspaceSlice from '../../redux/airspace-slice';
 import type * as appSlice from '../../redux/app-slice';
 import type * as arcgisSlice from '../../redux/arcgis-slice';
+import type * as dashboardSelectors from '../../redux/selectors/dashboard';
 import { store } from '../../redux/store';
-import type * as trackSlice from '../../redux/track-slice';
 import { Airspace3dElement, getVisibleTileCoverage, MIN_3D_ZOOM } from './airspace3d-element';
 
 function flattenRings(rings: number[][][]): { coords: Float64Array; ends: Uint32Array } {
@@ -158,11 +158,11 @@ vi.mock('../../redux/app-slice', async (importOriginal) => {
   };
 });
 
-vi.mock('../../redux/track-slice', async (importOriginal) => {
-  const actual = await importOriginal<typeof trackSlice>();
+vi.mock('../../redux/selectors/dashboard', async (importOriginal) => {
+  const actual = await importOriginal<typeof dashboardSelectors>();
   return {
     ...actual,
-    selectCurrentTrack: () => hoisted.state.currentTrack,
+    selectHasActiveTrack: () => hoisted.state.currentTrack != null,
   };
 });
 

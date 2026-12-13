@@ -1,4 +1,4 @@
-import type { protos } from '@flyxc/common';
+import type { LiveTrack } from '@flyxc/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 describe('live-track-slice', () => {
@@ -8,17 +8,28 @@ describe('live-track-slice', () => {
 
   it('setLiveData updates tracks and geojson in a single action', async () => {
     const { reducer, setLiveData, selectGeojson, selectLiveTrackTotal } = await import('./live-track-slice');
-    const track = {
-      id: 1,
+    const track: LiveTrack = {
+      id: '1',
       name: 'Pilot 1',
+      isLive: true,
       timeSec: [100],
       lat: [45],
       lon: [6],
       alt: [1000],
       gndAlt: [500],
+      minLat: 45,
+      maxLat: 45,
+      minLon: 6,
+      maxLon: 6,
+      minAlt: 1000,
+      maxAlt: 1000,
+      minGndAlt: 500,
+      minTimeSec: 100,
+      maxTimeSec: 100,
+      maxDistance: 0,
       flags: [1],
       extra: {},
-    } as unknown as protos.LiveTrack;
+    };
     const geojson = { type: 'FeatureCollection', features: [{ type: 'Feature' }] };
 
     const state = reducer(undefined, setLiveData({ tracks: [track], geojson }));

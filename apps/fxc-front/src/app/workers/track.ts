@@ -1,18 +1,14 @@
 // Filter altitude spikes using a physical rate-of-climb & Hampel outlier filter.
 // Compute the heading and camera lookAt position.
 
-import type { RuntimeTrack } from '@flyxc/common';
-import { computeVerticalSpeed } from '@flyxc/common';
+import type { Track } from '@flyxc/common';
 import { getRhumbLineBearing } from 'geolib';
 
 import { filterSpikes } from './spike-filter';
 
-export type Request = Pick<RuntimeTrack, 'alt' | 'id' | 'lat' | 'lon' | 'timeSec'>;
+export type Request = Pick<Track, 'alt' | 'id' | 'lat' | 'lon' | 'timeSec'>;
 
-export type Response = Pick<
-  RuntimeTrack,
-  'alt' | 'heading' | 'lookAtLat' | 'lookAtLon' | 'id' | 'maxAlt' | 'minAlt' | 'maxVz' | 'minVz' | 'vz'
->;
+export type Response = Pick<Track, 'alt' | 'heading' | 'lookAtLat' | 'lookAtLon' | 'id' | 'maxAlt' | 'minAlt'>;
 
 // Compute the heading between each points.
 function computeHeading(lat: number[], lon: number[]): number[] {
@@ -98,9 +94,7 @@ w.addEventListener('message', (message: MessageEvent<Request>) => {
   const { maxAlt, minAlt } = filterSpikes(alt, timeSec);
   const heading = computeHeading(lat, lon);
 
-  const { maxVz, minVz, vz } = computeVerticalSpeed(alt, timeSec);
-
   filterPosition(lat, lon, timeSec);
 
-  w.postMessage({ alt, heading, id, lookAtLat: lat, lookAtLon: lon, maxAlt, minAlt, maxVz, minVz, vz });
+  w.postMessage({ alt, heading, id, lookAtLat: lat, lookAtLon: lon, maxAlt, minAlt });
 });

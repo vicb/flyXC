@@ -1,5 +1,5 @@
 import { DEG_TO_RAD } from './math';
-import type { LatLon, Point } from './runtime-track';
+import type { LatLon, Point } from './track-proto';
 
 /** WGS84 equatorial Earth radius in meters. */
 export const EARTH_RADIUS_M = 6378137;

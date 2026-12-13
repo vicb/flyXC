@@ -1,78 +1,35 @@
-import type { LatLonAlt, protos, RuntimeTrack } from '@flyxc/common';
-import { sampleAt } from '@flyxc/common';
+import type { LatLonAlt, Track, TrackFixes } from '@flyxc/common';
+import { sampleTrackLatLonAlt } from '@flyxc/common';
 import { createSelector } from '@reduxjs/toolkit';
 
-import { getSanitizedLiveGroundAltitude, selectActiveLiveTrack } from '../live-track-slice';
-import { selectCurrentTrack } from '../track-slice';
+import { selectActiveTrackWithoutMetrics } from './active-track';
+
+const toLookAtFixes = (track?: Track): TrackFixes | undefined =>
+  track && track.lookAtLat && track.lookAtLon
+    ? { timeSec: track.timeSec, lat: track.lookAtLat, lon: track.lookAtLon, alt: track.alt }
+    : track;
 
 /**
- * Returns a sampling function that computes the latitude, longitude, and altitude of the active track at a given timestamp.
+ * Returns a sampling function that computes the latitude, longitude, and altitude of the active track
+ * at a given timestamp without triggering telemetry computation.
  *
- * Checks the active live track first, and falls back to the current runtime track.
- *
- * @returns A function `(timeSec, track?) => LatLonAlt | undefined`.
+ * @returns A function `(timeSec) => LatLonAlt | undefined`.
  */
 export const selectTrackLatLonAlt = createSelector(
-  [selectActiveLiveTrack, selectCurrentTrack],
-  (activeLiveTrack, currentTrack) =>
-    (timeSec: number, track?: RuntimeTrack | protos.LiveTrack): LatLonAlt | undefined => {
-      track ??= activeLiveTrack ?? currentTrack;
-      if (track == null) {
-        return;
-      }
-      const lat = sampleAt(track.timeSec, track.lat, timeSec);
-      const lon = sampleAt(track.timeSec, track.lon, timeSec);
-      const alt = sampleAt(track.timeSec, track.alt, timeSec);
-      return { lat, lon, alt };
-    },
+  [selectActiveTrackWithoutMetrics],
+  (activeTrack) =>
+    (timeSec: number): LatLonAlt | undefined =>
+      activeTrack ? sampleTrackLatLonAlt(activeTrack, timeSec) : undefined,
 );
 
 /**
- * Returns a sampling function that computes the ground altitude of the active track at a given timestamp.
+ * Returns a function that computes the 3D camera lookAt coordinates at a given timestamp for the active track
+ * (falling back to {@link sampleTrackLatLonAlt} when filtered `lookAtLat`/`lookAtLon` are absent, such as on live tracks)
+ * without triggering telemetry computation.
  *
- * Supports both live tracks (sanitizing sentinel no-ground values) and runtime tracks.
- *
- * @returns A function `(timeSec, track?) => number | undefined`.
+ * @returns A function `(timeSec) => LatLonAlt | undefined`.
  */
-export const selectTrackGndAlt = createSelector(
-  [selectActiveLiveTrack, selectCurrentTrack],
-  (activeLiveTrack, currentTrack) =>
-    (timeSec: number, track?: RuntimeTrack | protos.LiveTrack): number | undefined => {
-      track ??= activeLiveTrack ?? currentTrack;
-      if (track == null) {
-        return 0;
-      }
-      if ('flags' in track) {
-        const sanitizedGnd = getSanitizedLiveGroundAltitude(track);
-        return sanitizedGnd ? sampleAt(track.timeSec, sanitizedGnd, timeSec) : undefined;
-      }
-      if (!track.gndAlt) {
-        return 0;
-      }
-      return sampleAt(track.timeSec, track.gndAlt, timeSec);
-    },
-);
-
-/**
- * Returns a function that computes the 3D camera lookAt coordinates at the given time in seconds
- * for the current runtime track.
- *
- * @returns A function `(timeSec, track?) => LatLonAlt | undefined`.
- */
-export const selectLookAtLatLonAlt = createSelector(
-  [selectCurrentTrack],
-  (currentTrack) =>
-    (timeSec: number, track?: RuntimeTrack): LatLonAlt | undefined => {
-      track ??= currentTrack;
-      if (track == null) {
-        return;
-      }
-      if (track.lookAtLat == null || track.lookAtLon == null) {
-        return;
-      }
-      const lat = sampleAt(track.timeSec, track.lookAtLat, timeSec);
-      const lon = sampleAt(track.timeSec, track.lookAtLon, timeSec);
-      const alt = sampleAt(track.timeSec, track.alt, timeSec);
-      return { lat, lon, alt };
-    },
-);
+export const selectLookAtLatLonAlt = createSelector([selectActiveTrackWithoutMetrics], (activeTrack) => {
+  const fixes = toLookAtFixes(activeTrack);
+  return (timeSec: number): LatLonAlt | undefined => (fixes ? sampleTrackLatLonAlt(fixes, timeSec) : undefined);
+});

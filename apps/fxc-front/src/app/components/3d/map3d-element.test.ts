@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { setCurrentLiveId, setLiveData } from '../../redux/live-track-slice';
 import * as locationSlice from '../../redux/location-slice';
+import { createMockLiveTrack } from '../../redux/selectors/test-helpers';
 import { store } from '../../redux/store';
 import { Map3dElement } from './map3d-element';
 
@@ -90,5 +92,43 @@ describe('Map3dElement', () => {
 
     expect(dispatchSpy).toHaveBeenCalledWith(locationSlice.setCurrentLocation({ lat: 46.2, lon: 6.5 }));
     expect(dispatchSpy).toHaveBeenCalledWith(locationSlice.setCurrentZoom(12));
+  });
+
+  it('resets previousLookAt on activeTrackId change and syncs camera on live track scrub', () => {
+    const live = createMockLiveTrack(77, [1000, 1100], [1500, 1700]);
+    live.lat = [45.0, 45.5];
+    live.lon = [6.0, 6.5];
+    store.dispatch(setLiveData({ tracks: [live], geojson: { type: 'FeatureCollection', features: [] } }));
+    store.dispatch(setCurrentLiveId('77'));
+
+    (element as any).timeSec = 1000;
+    (element as any).activeTrackId = '77';
+    (element as any).shouldUpdate(new Map([['activeTrackId', undefined]]));
+    expect((element as any).previousLookAt).toEqual({ lat: 45.0, lon: 6.0, alt: 1500 });
+
+    const clonedCamera = {
+      position: { latitude: 44.9, longitude: 5.9, z: 2000 },
+    };
+    const cloneSpy = vi.fn(() => clonedCamera);
+    const mockView = {
+      interacting: false,
+      camera: {
+        clone: cloneSpy,
+      },
+    };
+    (element as any).view = mockView;
+    (element as any).updateCamera = true;
+    (element as any).multiplier = 1;
+    (element as any).timeSec = 1100;
+
+    (element as any).syncCameraToPilot();
+
+    expect(cloneSpy).toHaveBeenCalledTimes(1);
+    expect(mockView.camera).toBe(clonedCamera);
+    expect(clonedCamera.position.latitude).toBeCloseTo(45.4);
+    expect(clonedCamera.position.longitude).toBeCloseTo(6.4);
+    expect(clonedCamera.position.z).toBeCloseTo(2200);
+
+    store.dispatch(setCurrentLiveId(undefined));
   });
 });

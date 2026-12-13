@@ -33,7 +33,7 @@ import VirtualLighting from '@arcgis/core/views/3d/environment/VirtualLighting';
 import type SceneView from '@arcgis/core/views/SceneView';
 import type { ArcgisPopup } from '@arcgis/map-components/components/arcgis-popup';
 import type { ArcgisScene } from '@arcgis/map-components/components/arcgis-scene';
-import { clamp, type LatLon, type LatLonAlt, type RuntimeTrack } from '@flyxc/common';
+import { clamp, type LatLon, type LatLonAlt, type Track } from '@flyxc/common';
 import { alertController } from '@ionic/core/components';
 import type { PropertyValues, TemplateResult } from 'lit';
 import { html, LitElement } from 'lit';
@@ -56,17 +56,12 @@ import {
   setCurrentLocation,
   setCurrentZoom,
 } from '../../redux/location-slice';
+import { selectActiveTrackId } from '../../redux/selectors/active-track';
+import { selectChartMaxTimeSec, selectChartMinTimeSec, selectHasChartTrack } from '../../redux/selectors/chart';
 import { selectLookAtLatLonAlt, selectTrackLatLonAlt } from '../../redux/selectors/position';
 import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
-import {
-  selectAllTracks,
-  selectCurrentTrackId,
-  selectLockOnPilot,
-  selectMaxTimeSec,
-  selectMinTimeSec,
-  setCurrentTrackId,
-} from '../../redux/track-slice';
+import { selectAllTracks, selectCurrentTrackId, selectLockOnPilot, setCurrentTrackId } from '../../redux/track-slice';
 import { type Airspace3dElement, MIN_3D_ZOOM } from './airspace3d-element';
 import type { FlatAirspace3dElement } from './flat-airspace3d-element';
 
@@ -75,9 +70,11 @@ const POPUP_DOCK_OPTIONS = { buttonEnabled: false };
 @customElement('map3d-element')
 export class Map3dElement extends connect(store)(LitElement) {
   @state()
-  private tracks: RuntimeTrack[] = [];
+  private tracks: Track[] = [];
   @state()
   protected currentTrackId?: string;
+  @state()
+  protected activeTrackId?: string;
   @state()
   private multiplier = 1;
   @state()
@@ -134,6 +131,7 @@ export class Map3dElement extends connect(store)(LitElement) {
     this.apiLoaded = !selectLoadingApi(state);
     this.timeSec = selectTimeSec(state);
     this.currentTrackId = selectCurrentTrackId(state);
+    this.activeTrackId = selectActiveTrackId(state);
     this.multiplier = selectAltitudeMultiplier(state);
     this.updateCamera = selectLockOnPilot(state);
     this.sunEnabled = selectUseSunLighting(state);
@@ -151,8 +149,10 @@ export class Map3dElement extends connect(store)(LitElement) {
   }
 
   protected shouldUpdate(changedProps: PropertyValues): boolean {
-    if (changedProps.has('currentTrackId')) {
+    if (changedProps.has('currentTrackId') && this.currentTrackId != null) {
       this.centerOnMarker(16);
+    } else if (changedProps.has('activeTrackId')) {
+      this.previousLookAt = selectLookAtLatLonAlt(store.getState())(this.timeSec);
     } else if (changedProps.has('timeSec')) {
       if (this.updateCamera && this.previousLookAt && this.view && !this.view.interacting) {
         this.cameraRafId ??= requestAnimationFrame(() => {
@@ -185,8 +185,9 @@ export class Map3dElement extends connect(store)(LitElement) {
       }
     }
 
-    // timestamp updates should not cause a re-render
+    // Timestamp and active-track updates should not cause a template re-render.
     changedProps.delete('timeSec');
+    changedProps.delete('activeTrackId');
 
     // Note: `LitElement#shouldUpdate()` is always true
     return changedProps.size === 0 ? false : super.shouldUpdate(changedProps);
@@ -355,7 +356,10 @@ export class Map3dElement extends connect(store)(LitElement) {
       );
       if (trackHit) {
         const graphic = trackHit.graphic;
-        msg.clickSceneView.emit(graphic, scene);
+        const hitPoint = trackHit.mapPoint
+          ? { lat: trackHit.mapPoint.latitude ?? 0, lon: trackHit.mapPoint.longitude ?? 0 }
+          : undefined;
+        msg.clickSceneView.emit(graphic, scene, hitPoint);
         // The trackId is set on tracks and pilots (not on live tracks).
         const trackId = graphic.attributes?.trackId;
         if (trackId != null) {
@@ -389,11 +393,14 @@ export class Map3dElement extends connect(store)(LitElement) {
         // Capture only X scroll (either physical of shift + wheel).
         return;
       }
-      const direction = Math.sign(e.native.deltaX);
       const state = store.getState();
-      const minTimeSec = selectMinTimeSec(state);
-      const maxTimeSec = selectMaxTimeSec(state);
-      const delta = Math.round((direction * (maxTimeSec - minTimeSec)) / 300) + 1;
+      if (!selectHasChartTrack(state)) {
+        return;
+      }
+      const direction = Math.sign(e.native.deltaX);
+      const minTimeSec = selectChartMinTimeSec(state);
+      const maxTimeSec = selectChartMaxTimeSec(state);
+      const delta = direction * Math.max(1, Math.round((maxTimeSec - minTimeSec) / 300));
       const ts = clamp(selectTimeSec(state) + delta, minTimeSec, maxTimeSec);
       store.dispatch(setTimeSec(ts));
       e.stopPropagation();
@@ -558,10 +565,7 @@ export class Map3dElement extends connect(store)(LitElement) {
         ></arcgis-popup>
         <controls3d-element></controls3d-element>
         <div class="top-right-controls">
-          <select
-            id="layers"
-            @change=${(e: any) => this.map?.set('basemap', this.basemaps[e.target.value])}
-          >
+          <select id="layers" @change=${(e: any) => this.map?.set('basemap', this.basemaps[e.target.value])}>
             ${Object.getOwnPropertyNames(this.basemaps).map((name) => html`<option value="${name}">${name}</option>`)}
           </select>
           <arcgis-compass></arcgis-compass>

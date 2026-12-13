@@ -4,250 +4,83 @@ import {
   CLIENT_MIN_CONFIDENT_FIXES,
   differentialDecodeLiveTrack,
   filterLiveTrackOutliers,
-  getFixMessage,
-  isEmergencyFix,
-  isEmergencyTrack,
-  isGroundAltitudeValid,
-  isProtectedFix,
-  isUfo,
+  getLiveTrackId,
   LiveTrackBucket,
   LiveTrackDurationSec,
   LiveTrackPointIntervalSec,
   mergeLiveTracks,
   simplifyLiveTrack,
-  sliceLiveTrack,
-  TRACK_GAP_MIN,
 } from '@flyxc/common';
-import { getRhumbLineBearing } from 'geolib';
-
-export const FixType = {
-  pilot: 1,
-  message: 2,
-  emergency: 3,
-} as const;
-export type FixType = (typeof FixType)[keyof typeof FixType];
-
-export type LivePointProperties = {
-  pilotId: string;
-  index: number;
-  fixType: FixType;
-  isUfo: boolean;
-  alt: number;
-  gndAlt: number | undefined;
-  timeSec: number;
-  name?: string;
-  heading?: number;
-};
-
-export type LiveLineProperties = {
-  id: string;
-  lastTimeSec: number;
-  isUfo: boolean;
-  isEmergency: boolean;
-  last: boolean;
-};
 
 /**
- * Returns the starting index of the last segment in a live track.
+ * Merges incoming differential live track groups into `tracksById` (mutating `tracksById` in place).
  *
- * A track is split into segments when there is a gap greater than `gapMin` minutes.
- * Only the last segment is considered the active track.
+ * Groups are merged in order (oldest bucket first so that newer fixes overlay older ones).
+ * New pilots are added as decoded. Existing pilots are merged with their delta.
+ * Once all the groups have been merged, each merged pilot is post-processed once (i.e. once per pilot for a
+ * multi-bucket full load rather than after each merge):
+ * - outliers are re-filtered when a merged delta carried a new `lastOutlierFixSec` (server-side prune),
+ * - recent fixes are simplified.
+ * A full refresh is an update of an empty map.
  *
- * @param timeSec - Array of point timestamps in seconds.
- * @param gapMin - Maximum gap duration in minutes before starting a new segment (defaults to TRACK_GAP_MIN).
- * @returns The start index of the last segment (0 if no gap exists).
- */
-export function getLastSegmentStartIndex(timeSec: number[], gapMin = TRACK_GAP_MIN): number {
-  const maxGapSec = gapMin * 60;
-  for (let i = timeSec.length - 1; i > 0; i--) {
-    if (timeSec[i] - timeSec[i - 1] > maxGapSec) {
-      return i;
-    }
-  }
-  return 0;
-}
-
-/**
- * Returns the active segment of a live track (the last segment after any gap >= gapMin).
+ * The arrays of tracks already stored in `tracksById` are never mutated in place: updated pilots are replaced by
+ * new objects (in-place filtering/simplification only applies to freshly merged tracks). This allows consumers
+ * to share these arrays zero-copy (see `liveProtoToTrack`) and to detect changes by object identity.
  *
- * Segments before the gap are rendered as dashed lines on the map, while only the
- * last segment is considered the active track shown on the elevation chart and tracked
- * by the moving dot marker.
- *
- * @param track - The full live track protobuf object.
- * @param gapMin - Maximum gap duration in minutes (defaults to TRACK_GAP_MIN).
- * @returns A LiveTrack object representing only the last segment, or the original track if no gap.
- */
-export function getActiveTrackSegment(track: protos.LiveTrack, gapMin = TRACK_GAP_MIN): protos.LiveTrack {
-  if (track.timeSec.length === 0) {
-    return track;
-  }
-  return sliceLiveTrack(track, getLastSegmentStartIndex(track.timeSec, gapMin));
-}
-
-/**
- * Creates GeoJSON features from a live track.
- *
- * - Segments are created when there is a gap larger than gapMin,
- * - Each segment with at least 2 points is returned as a LineString feature (earlier segments marked with `last: false`),
- * - Points are returned for all points of interest (pilot fixes, messages, emergencies).
- *
- * @param track - The live track to convert to GeoJSON.
- * @param gapMin - Gap duration threshold in minutes.
- * @returns An array of GeoJSON feature objects.
- */
-export function trackToFeatures(track: protos.LiveTrack, gapMin: number): any[] {
-  const len = track.timeSec.length;
-  if (len === 0) {
-    return [];
-  }
-
-  const features: any[] = [];
-  const maxGapSec = 60 * gapMin;
-  const pilotId = String(track.id ?? track.idStr);
-  const isEmergency = isEmergencyTrack(track);
-
-  let firstIndex = 0;
-  let line: [number, number, number][] = [];
-
-  const pushSegment = (lastIndex: number, last: boolean) => {
-    if (line.length > 1) {
-      const properties: LiveLineProperties = {
-        id: pilotId,
-        lastTimeSec: track.timeSec[lastIndex],
-        isUfo: isUfo(track.flags[firstIndex]),
-        isEmergency,
-        last,
-      };
-      features.push({
-        type: 'Feature',
-        geometry: {
-          type: 'LineString',
-          coordinates: line,
-        },
-        properties,
-      });
-    }
-  };
-
-  for (let i = 0; i < len; i++) {
-    if (i > 0 && track.timeSec[i] - track.timeSec[i - 1] > maxGapSec) {
-      pushSegment(i - 1, false);
-      firstIndex = i;
-      line = [];
-    }
-    if (i === len - 1 || isProtectedFix(track, i)) {
-      features.push(createPointFeature(track, pilotId, i));
-    }
-    line.push([track.lon[i], track.lat[i], track.alt[i]]);
-  }
-  pushSegment(len - 1, true);
-
-  return features;
-}
-
-/**
- * Creates a GeoJSON Point feature for a specific fix of a live track.
- */
-function createPointFeature(track: protos.LiveTrack, pilotId: string, index: number): any {
-  const len = track.timeSec.length;
-  let fixType: FixType = FixType.pilot;
-  let heading: number | undefined;
-  if (index === len - 1) {
-    heading =
-      len > 1
-        ? Math.round(
-            getRhumbLineBearing(
-              { lat: track.lat[len - 2], lon: track.lon[len - 2] },
-              { lat: track.lat[len - 1], lon: track.lon[len - 1] },
-            ),
-          )
-        : 0;
-  }
-  if (getFixMessage(track, index) != null) {
-    fixType = FixType.message;
-  }
-  if (isEmergencyFix(track.flags[index])) {
-    fixType = FixType.emergency;
-  }
-  const properties: LivePointProperties = {
-    pilotId,
-    index,
-    fixType,
-    isUfo: isUfo(track.flags[index]),
-    alt: track.alt[index],
-    gndAlt: isGroundAltitudeValid(track.gndAlt[index]) ? track.gndAlt[index] : undefined,
-    timeSec: track.timeSec[index],
-    name: track.name,
-  };
-  if (heading !== undefined) {
-    properties.heading = heading;
-  }
-
-  return {
-    type: 'Feature',
-    geometry: {
-      type: 'Point',
-      coordinates: [track.lon[index], track.lat[index], track.alt[index]],
-    },
-    properties,
-  };
-}
-
-/**
- * Handles the live track updates from the server.
- *
- * For full updates (not incremental), the tracks received from the server are returned.
- *
- * For incremental updates, the updates are merged with the current tracks and old fixes are removed.
- * The returned tracks contain the updated tracks and the old tracks that still have fixes.
- *
- * @param tracks The current tracks indexed by ID.
- * @param updates The differential track group updates received from the server.
- * @param isIncremental Whether the updates are incremental or a full refresh.
- * @returns The array of updated live tracks.
+ * @param tracksById - Current protobuf `LiveTrack` map indexed by track ID (updated in place).
+ * @param groups - Differential track groups received from the server, ordered oldest-to-newest.
+ * @returns `tracksById` for convenient chaining.
  */
 export function updateLiveTracks(
-  tracks: { [id: string]: protos.LiveTrack },
-  updates: protos.LiveDifferentialTrackGroup,
-  isIncremental: boolean,
-): protos.LiveTrack[] {
-  // Tracks received from the server (either full or incremental).
-  const updatedTracks: { [id: string]: protos.LiveTrack } = {};
+  tracksById: { [id: string]: protos.LiveTrack },
+  groups: protos.LiveDifferentialTrackGroup[],
+): { [id: string]: protos.LiveTrack } {
+  // IDs of the pilots whose track is a freshly merged object (safe to filter and simplify in place).
+  const mergedIds = new Set<string>();
+  // IDs of the merged pilots for which the server signaled a new outlier prune.
+  const outlierIds = new Set<string>();
 
-  updates.tracks.forEach((diffTrack) => {
-    const id = String(diffTrack.id ?? diffTrack.idStr);
-    updatedTracks[id] = differentialDecodeLiveTrack(diffTrack);
-  });
-
-  if (isIncremental) {
-    // Merge incoming deltas into existing tracks and preserve unchanged tracks.
-    for (const id of Object.keys(tracks)) {
-      let track = tracks[id];
-      if (!track) {
+  for (const updates of groups) {
+    for (const diffTrack of updates.tracks) {
+      const id = getLiveTrackId(diffTrack);
+      const update = differentialDecodeLiveTrack(diffTrack);
+      const existing = tracksById[id];
+      if (!existing) {
+        tracksById[id] = update;
         continue;
       }
-      if (id in updatedTracks) {
-        const update = updatedTracks[id];
-        // Server signaled an outlier prune. Re-filter with lower client thresholds (simplified delta has fewer points)
-        // and acknowledge the marker so subsequent incremental ticks skip filtering.
-        const prevOutlierSec = track.lastOutlierFixSec;
-        const hasNewOutlier = update.lastOutlierFixSec != null && update.lastOutlierFixSec !== prevOutlierSec;
-        track = mergeLiveTracks(track, update);
-        if (hasNewOutlier) {
-          track = filterLiveTrackOutliers(track, {
-            minConfidentFixes: CLIENT_MIN_CONFIDENT_FIXES,
-            confidenceRatio: CLIENT_CONFIDENCE_RATIO,
-          });
-          track.lastOutlierFixSec = update.lastOutlierFixSec;
-        }
-        simplifyLiveTrack(track, LiveTrackPointIntervalSec.Recent);
+
+      if (update.lastOutlierFixSec != null && update.lastOutlierFixSec !== existing.lastOutlierFixSec) {
+        outlierIds.add(id);
       }
-      updatedTracks[id] = track;
+      // The merged track carries the latest server marker (the one from `update` when set).
+      tracksById[id] = mergeLiveTracks(existing, update);
+      mergedIds.add(id);
     }
   }
 
-  return Object.values(updatedTracks);
+  for (const id of mergedIds) {
+    let track = tracksById[id];
+    if (outlierIds.has(id)) {
+      // Server signaled an outlier prune: cached fixes may include outliers that the server has since dropped.
+      // Re-filter with lower client thresholds (simplified deltas have fewer points) and restore the server marker
+      // (the client filter may move it) so that subsequent incremental ticks skip filtering.
+      // Filtering only the active session (see `filterLiveTrackOutliers`) once all the groups are merged is enough:
+      // the fetcher only prunes the active session as fixes arrive, and the buckets are rewritten more often than
+      // the session gap (H12 at least every 30 min vs a 1 h gap, H24/H48 only hold fixes older than 10 h), so the
+      // earlier sessions they contain are already filtered.
+      const serverOutlierFixSec = track.lastOutlierFixSec;
+      track = filterLiveTrackOutliers(track, {
+        minConfidentFixes: CLIENT_MIN_CONFIDENT_FIXES,
+        confidenceRatio: CLIENT_CONFIDENCE_RATIO,
+      });
+      track.lastOutlierFixSec = serverOutlierFixSec;
+      tracksById[id] = track;
+    }
+    simplifyLiveTrack(track, LiveTrackPointIntervalSec.Recent);
+  }
+
+  return tracksById;
 }
 
 /**

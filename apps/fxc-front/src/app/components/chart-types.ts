@@ -1,4 +1,4 @@
-import type { protos } from '@flyxc/common';
+import type { Track } from '@flyxc/common';
 
 /**
  * Metrics that can be displayed on the chart's primary Y-axis.
@@ -12,50 +12,116 @@ export const ChartYAxis = {
   Vario: 2,
 } as const;
 
+/** Y-axis mode type for `<chart-element>`. */
 export type ChartYAxis = (typeof ChartYAxis)[keyof typeof ChartYAxis];
 
 /**
  * Generic track representation rendered by `<chart-element>`.
  *
- * Can represent runtime tracks (e.g. from IGC/GPX files) or live tracking tracks.
+ * Extends the unified {@link Track} with display color and multi-day time offset.
  */
-export interface ChartTrack {
-  /** Unique identifier of the track. */
-  id: string;
-  /** Display name of the pilot or track. */
-  name?: string;
+export type ChartTrack = Track & {
   /** Visual color used to render the track line. */
   color?: string;
-  /** Array of timestamps in epoch seconds. */
-  timeSec: number[];
-  /** Array of altitude points in meters corresponding to timeSec. */
-  alt: number[];
-  /** Optional array of ground elevation points in meters. */
-  gndAlt?: number[];
-  /** Optional array of horizontal speeds. */
-  vx?: number[];
-  /** Optional array of vertical speeds / variometer values. */
-  vz?: number[];
-  /** Optional airspace definitions intersected by the track. */
-  airspaces?: protos.Airspaces;
   /** Time offset in seconds applied when synchronizing multiple tracks. */
   offsetSeconds?: number;
-  /** Minimum altitude across the track. */
-  minAlt?: number;
-  /** Maximum altitude across the track. */
-  maxAlt?: number;
-  /** Minimum horizontal speed across the track. */
-  minVx?: number;
-  /** Maximum horizontal speed across the track. */
-  maxVx?: number;
-  /** Minimum vertical speed across the track. */
-  minVz?: number;
-  /** Maximum vertical speed across the track. */
-  maxVz?: number;
-  /** Start timestamp in epoch seconds. */
-  minTimeSec?: number;
-  /** End timestamp in epoch seconds. */
-  maxTimeSec?: number;
-  /** Whether the track is a live tracking track. */
-  isLive?: boolean;
+};
+
+/**
+ * Returns the minimum Y value across `tracks` for the given chart mode.
+ *
+ * Uses the precomputed track bounds (speed/vario bounds are present once metrics are computed).
+ * The terrain (`minGndAlt`) is only included for a single track in altitude mode, the only case where
+ * `<chart-element>` draws it.
+ *
+ * @param tracks - Tracks displayed on the chart.
+ * @param yAxis - Chart Y-axis mode.
+ * @returns Minimum Y value (`0` when there are no tracks).
+ */
+export function getChartMinY(tracks: readonly Track[], yAxis: ChartYAxis): number {
+  if (tracks.length === 0) {
+    return 0;
+  }
+  const includeGnd = tracks.length === 1;
+  let min = Infinity;
+  for (const t of tracks) {
+    let val: number;
+    switch (yAxis) {
+      case ChartYAxis.Speed:
+        val = t.minVx ?? 0;
+        break;
+      case ChartYAxis.Vario:
+        val = t.minVz ?? 0;
+        break;
+      default:
+        val = includeGnd && t.minGndAlt != null && t.minGndAlt < t.minAlt ? t.minGndAlt : t.minAlt;
+    }
+    if (val < min) min = val;
+  }
+  return min;
+}
+
+/**
+ * Returns the maximum Y value across `tracks` for the given chart mode.
+ *
+ * @param tracks - Tracks displayed on the chart.
+ * @param yAxis - Chart Y-axis mode.
+ * @returns Maximum Y value (`1` when there are no tracks).
+ */
+export function getChartMaxY(tracks: readonly Track[], yAxis: ChartYAxis): number {
+  if (tracks.length === 0) {
+    return 1;
+  }
+  let max = -Infinity;
+  for (const t of tracks) {
+    let val: number;
+    switch (yAxis) {
+      case ChartYAxis.Speed:
+        val = t.maxVx ?? 1;
+        break;
+      case ChartYAxis.Vario:
+        val = t.maxVz ?? 1;
+        break;
+      default:
+        val = t.maxAlt;
+    }
+    if (val > max) max = val;
+  }
+  return max;
+}
+
+/**
+ * Returns the earliest offset-adjusted start time across `tracks`.
+ *
+ * @param tracks - Tracks displayed on the chart.
+ * @returns Minimum timestamp in seconds (`0` when there are no tracks).
+ */
+export function getChartMinTimeSec(tracks: readonly ChartTrack[]): number {
+  if (tracks.length === 0) {
+    return 0;
+  }
+  let min = Infinity;
+  for (const t of tracks) {
+    const start = t.minTimeSec - (t.offsetSeconds ?? 0);
+    if (start < min) min = start;
+  }
+  return min;
+}
+
+/**
+ * Returns the latest offset-adjusted end time across `tracks`.
+ *
+ * @param tracks - Tracks displayed on the chart.
+ * @returns Maximum timestamp in seconds (`1` when there are no tracks).
+ */
+export function getChartMaxTimeSec(tracks: readonly ChartTrack[]): number {
+  if (tracks.length === 0) {
+    return 1;
+  }
+  let max = -Infinity;
+  for (const t of tracks) {
+    const end = t.maxTimeSec - (t.offsetSeconds ?? 0);
+    if (end > max) max = end;
+  }
+  return max;
 }

@@ -8,10 +8,9 @@ import { AspMapType, getAirspaceList, getAirspaceListHtml } from '../../logic/ai
 import { DistanceUnit } from '../../logic/units';
 import * as airspaces from '../../redux/airspace-slice';
 import * as app from '../../redux/app-slice';
-import { selectTrackGndAlt, selectTrackLatLonAlt } from '../../redux/selectors/position';
+import { selectActiveTrackWithoutMetrics } from '../../redux/selectors/active-track';
 import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
-import { selectCurrentTrack } from '../../redux/track-slice';
 import { selectAltitudeUnit } from '../../redux/units-slice';
 
 @customElement('airspace-element')
@@ -28,7 +27,7 @@ export class AirspaceElement extends connect(store)(LitElement) {
   @state()
   private opacity = 70;
   @state()
-  private track?: common.RuntimeTrack;
+  private track?: common.Track;
   @state()
   private timeSec = 0;
   @state()
@@ -43,6 +42,8 @@ export class AirspaceElement extends connect(store)(LitElement) {
   // However clicking the map also results in a timeSec update (for the closest fix).
   // isMapClick is used as a flag to discriminate the source of the timeSec update.
   private isMapClick = false;
+  // Id of the track used for the last along-track airspace query.
+  private trackId?: string;
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -63,7 +64,7 @@ export class AirspaceElement extends connect(store)(LitElement) {
     this.filter = airspaces.selectAirspaceFilter(state);
     this.maxAltitude = airspaces.selectMaxAltitude(state);
     this.opacity = airspaces.selectOpacity(state);
-    this.track = selectCurrentTrack(state);
+    this.track = selectActiveTrackWithoutMetrics(state);
     this.timeSec = app.selectTimeSec(state);
     this.effectiveHour = common.getEffectiveAirspaceHour(Boolean(this.track), this.timeSec);
     this.altitudeUnit = selectAltitudeUnit(state);
@@ -83,10 +84,22 @@ export class AirspaceElement extends connect(store)(LitElement) {
       } else if (changedProperties.has('opacity')) {
         this.overlay?.setOpacity(this.opacity);
       }
-      if (this.track && changedProperties.has('timeSec') && !this.isMapClick) {
-        const point = selectTrackLatLonAlt(store.getState())(this.timeSec) as common.LatLonAlt;
-        const gndAlt = selectTrackGndAlt(store.getState())(this.timeSec);
-        this.showAirspaceInfo(point, { gndAlt, date: new Date(this.timeSec * 1000) });
+      // Refresh when the selected track changes but not on every update of the same track (i.e. a live track is
+      // replaced on every refresh) which would override the result of a map click.
+      // Note: `changedProperties` old values are always `undefined` as the element never renders (`hasUpdated`).
+      const trackChanged = this.track?.id !== this.trackId;
+      this.trackId = this.track?.id;
+      if (this.track && (changedProperties.has('timeSec') || trackChanged) && !this.isMapClick) {
+        // Never use the pilot altitude as terrain. When the ground altitude is unknown, ground referenced floors
+        // use 0 (sea level) and tops are not checked so that the list errs toward listing more airspaces.
+        const fix = common.sampleTrack(this.track, this.timeSec, false);
+        if (fix) {
+          this.showAirspaceInfo(fix, {
+            gndAlt: fix.gndAlt,
+            date: new Date(this.timeSec * 1000),
+            alongTrack: fix.gndAlt != null,
+          });
+        }
       }
     }
     if (changedProperties.has('show')) {
@@ -108,16 +121,16 @@ export class AirspaceElement extends connect(store)(LitElement) {
     this.showAirspaceInfo({ lat: latLng.lat(), lon: latLng.lng(), alt: this.maxAltitude }, { date });
   }
 
-  private async showAirspaceInfo(point: common.LatLonAlt, { gndAlt = 0, date = new Date() } = {}) {
+  private async showAirspaceInfo(point: common.LatLonAlt, { gndAlt = 0, date = new Date(), alongTrack = false } = {}) {
     if (this.show) {
       const airspaces = await getAirspaceList({
         latLon: point,
         zoom: Math.round(this.map.getZoom() ?? 10),
         altitude: point.alt,
         gndAltitude: gndAlt,
-        // Along a track (gndAlt != 0) only keep the airspaces the pilot is in.
-        checkTop: gndAlt !== 0,
-        altitudeMargin: gndAlt !== 0 ? 75 : 0,
+        // Along a track with a known ground altitude, only keep airspaces the pilot is inside.
+        checkTop: alongTrack,
+        altitudeMargin: alongTrack ? 75 : 0,
         filter: this.filter,
         date,
       });

@@ -64,7 +64,7 @@ export const { selectChartYAxis, selectTimeSec, selectView3d, selectLoadingApi, 
   appSlice.selectors;
 
 /**
- * Sets the app time to the current clock time when there are no loaded runtime tracks
+ * Sets the app time to the current clock time when there are no loaded recorded tracks
  * and no live track is currently selected.
  *
  * When tracks are loaded or a live track is selected, the track's own timestamp range is used instead.

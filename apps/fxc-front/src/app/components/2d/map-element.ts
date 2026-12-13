@@ -1,5 +1,5 @@
-import type { LatLon, LatLonAlt, RuntimeTrack } from '@flyxc/common';
-import { findClosestFix, getPixelCoordinates, simplifyPath } from '@flyxc/common';
+import type { LatLon, Track } from '@flyxc/common';
+import { getPixelCoordinates, simplifyPath } from '@flyxc/common';
 import * as gMapLoader from '@googlemaps/js-api-loader';
 import type { PropertyValues, TemplateResult } from 'lit';
 import { html, LitElement, svg } from 'lit';
@@ -11,7 +11,8 @@ import { connect } from 'pwa-helpers';
 
 import { getApiKeyAndHost } from '../../apikey';
 import * as msg from '../../logic/messages';
-import { selectTimeSec, setApiLoading, setTimeSec } from '../../redux/app-slice';
+import { handleMapClick } from '../../logic/track-click';
+import { selectTimeSec, setApiLoading } from '../../redux/app-slice';
 import { selectCountry, selectIsFromFfvl, selectIsFullscreen, selectIsSmallScreen } from '../../redux/browser-slice';
 import {
   selectLocation,
@@ -31,7 +32,6 @@ import {
   selectLoaded,
   selectLockOnPilot,
   selectTracksExtent,
-  setCurrentTrackId,
 } from '../../redux/track-slice';
 import { ControlsElement } from './controls-element';
 import { LineElement } from './line-element';
@@ -105,7 +105,7 @@ export class MapElement extends connect(store)(LitElement) {
   private mapElement?: HTMLElement;
 
   @state()
-  private tracks: RuntimeTrack[] = [];
+  private tracks: Track[] = [];
   @state()
   private timeSec = 0;
   @state()
@@ -144,26 +144,28 @@ export class MapElement extends connect(store)(LitElement) {
   shouldUpdate(changedProps: PropertyValues): boolean {
     const now = Date.now();
     if (this.map) {
-      if (changedProps.has('currentTrackId')) {
+      if (changedProps.has('currentTrackId') && this.currentTrackId != null) {
         const latLon = selectTrackLatLonAlt(store.getState())(this.timeSec);
         if (latLon) {
           const { lat, lon } = latLon;
           this.center(lat, lon);
         }
       }
-      if (this.tracks.length && this.lockOnPilot && changedProps.has('timeSec') && now > this.lockPanBefore) {
+      if (this.lockOnPilot && changedProps.has('timeSec') && now > this.lockPanBefore) {
         this.lockPanBefore = now + 50;
         const zoom = this.map.getZoom() as number;
-        const currentPosition = selectTrackLatLonAlt(store.getState())(this.timeSec) as LatLonAlt;
-        const { x, y } = getPixelCoordinates(currentPosition, zoom, 256).world;
-        const bounds = this.map.getBounds() as google.maps.LatLngBounds;
-        const sw = bounds.getSouthWest();
-        const { x: minX, y: maxY } = getPixelCoordinates({ lat: sw.lat(), lon: sw.lng() }, zoom, 256).world;
-        const ne = bounds.getNorthEast();
-        const { x: maxX, y: minY } = getPixelCoordinates({ lat: ne.lat(), lon: ne.lng() }, zoom, 256).world;
+        const currentPosition = selectTrackLatLonAlt(store.getState())(this.timeSec);
+        const bounds = this.map.getBounds();
+        if (currentPosition && bounds) {
+          const { x, y } = getPixelCoordinates(currentPosition, zoom, 256).world;
+          const sw = bounds.getSouthWest();
+          const { x: minX, y: maxY } = getPixelCoordinates({ lat: sw.lat(), lon: sw.lng() }, zoom, 256).world;
+          const ne = bounds.getNorthEast();
+          const { x: maxX, y: minY } = getPixelCoordinates({ lat: ne.lat(), lon: ne.lng() }, zoom, 256).world;
 
-        if (x - minX < 100 || y - minY < 100 || maxX - x < 100 || maxY - y < 100) {
-          this.map.panTo({ lat: currentPosition.lat, lng: currentPosition.lon });
+          if (x - minX < 100 || y - minY < 100 || maxX - x < 100 || maxY - y < 100) {
+            this.map.panTo({ lat: currentPosition.lat, lng: currentPosition.lon });
+          }
         }
       }
       if (changedProps.has('fullscreen')) {
@@ -214,11 +216,7 @@ export class MapElement extends connect(store)(LitElement) {
 
       this.map.addListener('click', (e: google.maps.MapMouseEvent) => {
         const latLng = e.latLng as google.maps.LatLng;
-        const found = findClosestFix(this.tracks, latLng.lat(), latLng.lng());
-        if (found != null) {
-          store.dispatch(setTimeSec(found.timeSec));
-          store.dispatch(setCurrentTrackId(found.track.id));
-        }
+        handleMapClick(store.dispatch, store.getState(), latLng.lat(), latLng.lng());
       });
 
       this.subscriptions.push(

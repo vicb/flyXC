@@ -62,9 +62,9 @@ import { DistanceUnit } from '../../logic/units';
 import * as airspaces from '../../redux/airspace-slice';
 import * as app from '../../redux/app-slice';
 import * as arcgis from '../../redux/arcgis-slice';
+import { selectHasActiveTrack } from '../../redux/selectors/dashboard';
 import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
-import { selectCurrentTrack } from '../../redux/track-slice';
 import { selectAltitudeUnit } from '../../redux/units-slice';
 import Airspace3dWorker from '../../workers/airspace3d?worker';
 import {
@@ -154,8 +154,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     this.filter = airspaces.selectAirspaceFilter(state);
     this.opacity = airspaces.selectOpacity(state);
     this.multiplier = arcgis.selectAltitudeMultiplier(state);
-    const track = selectCurrentTrack(state);
-    this.hasTrack = track != null;
+    this.hasTrack = selectHasActiveTrack(state);
     this.timeSec = app.selectTimeSec(state);
     this.effectiveHour = getEffectiveAirspaceHour(this.hasTrack, this.timeSec);
     this.altitudeUnit = selectAltitudeUnit(state);
@@ -185,7 +184,9 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       this.scheduleRefresh(true);
     } else if (changedProps.has('multiplier') || changedProps.has('sampler')) {
       if (this.currentAirspaces.length > 0) {
-        this.rebuildMeshes(changedProps.has('multiplier') ? (changedProps.has('sampler') ? 'all' : 'rescale') : 'ground');
+        this.rebuildMeshes(
+          changedProps.has('multiplier') ? (changedProps.has('sampler') ? 'all' : 'rescale') : 'ground',
+        );
       } else {
         this.scheduleRefresh(true);
       }
@@ -282,12 +283,9 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     const meshData =
       item.meshData ??
       (item.footprint
-        ? extrudeAirspaceFootprint(
-            item.footprint,
-            item.airspace,
-            createGroundSampler(this.sampler, this.multiplier),
-            { cullBounds: this.getCullWindow(item.polygon.extent)?.cullBounds },
-          )
+        ? extrudeAirspaceFootprint(item.footprint, item.airspace, createGroundSampler(this.sampler, this.multiplier), {
+            cullBounds: this.getCullWindow(item.polygon.extent)?.cullBounds,
+          })
         : null);
     if (!meshData || meshData.positions.length === 0 || meshData.faces.length === 0) {
       return;

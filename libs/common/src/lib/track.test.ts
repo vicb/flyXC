@@ -6,7 +6,6 @@ import {
   computeTrackBounds,
   getActiveTrackSegment,
   getLastSegmentStartIndex,
-  getTrackFix,
   sampleTrack,
   sampleTrackGndAlt,
   sampleTrackLatLonAlt,
@@ -50,6 +49,7 @@ describe('computeTrackBounds', () => {
       maxLat: 0,
       minLon: 0,
       maxLon: 0,
+      maxDistance: 0,
       minVx: undefined,
       maxVx: undefined,
       minVz: undefined,
@@ -76,6 +76,8 @@ describe('computeTrackBounds', () => {
     expect(bounds.maxLat).toBe(45.1);
     expect(bounds.minLon).toBe(6.0);
     expect(bounds.maxLon).toBe(6.2);
+    // Largest step is the first one (0.1 deg lat, 0.2 deg lon at ~45.05 deg): ~19.24 km.
+    expect(bounds.maxDistance).toBeCloseTo(19_238.6, 0);
     expect(bounds.minVx).toBe(30);
     expect(bounds.maxVx).toBe(50);
     expect(bounds.minVz).toBe(-1.5);
@@ -91,58 +93,6 @@ describe('computeTrackBounds', () => {
       gndAlt: [NO_GROUND_ALTITUDE, 10005],
     });
     expect(bounds.minGndAlt).toBeUndefined();
-  });
-});
-
-describe('getTrackFix', () => {
-  it('returns undefined for out-of-bounds indices', () => {
-    const track = makeTrack();
-    expect(getTrackFix(track, -1)).toBeUndefined();
-    expect(getTrackFix(track, 2)).toBeUndefined();
-  });
-
-  it('returns fix snapshot with sentinel gndAlt sanitized to undefined and live extra fields', () => {
-    const track: LiveTrack = {
-      ...makeTrack({
-        isLive: true,
-        gndAlt: [500, NO_GROUND_ALTITUDE],
-        vx: undefined,
-        vz: undefined,
-      }),
-      isLive: true,
-      flags: [1, 2],
-      extra: { 1: { speed: 42, message: 'Landing OK' } },
-    };
-
-    expect(getTrackFix(track, 0)).toEqual({
-      lat: 45.0,
-      lon: 6.0,
-      alt: 1000,
-      timeSec: 100,
-      gndAlt: 500,
-      vx: undefined,
-      vz: undefined,
-      heading: undefined,
-      lookAtLat: undefined,
-      lookAtLon: undefined,
-      flags: 1,
-      message: undefined,
-    });
-
-    expect(getTrackFix(track, 1)).toEqual({
-      lat: 45.2,
-      lon: 6.2,
-      alt: 1200,
-      timeSec: 200,
-      gndAlt: undefined,
-      vx: 42,
-      vz: undefined,
-      heading: undefined,
-      lookAtLat: undefined,
-      lookAtLon: undefined,
-      flags: 2,
-      message: 'Landing OK',
-    });
   });
 });
 
@@ -186,11 +136,7 @@ describe('sampleTrack and sampleTrackGndAlt', () => {
   });
 
   it('interpolates midpoint coordinates, ground altitude, and telemetry', () => {
-    const track = makeTrack({
-      heading: [100, 200],
-      lookAtLat: [44.0, 44.2],
-      lookAtLon: [5.0, 5.2],
-    });
+    const track = makeTrack();
     const fix = sampleTrack(track, 150);
     expect(fix?.lat).toBeCloseTo(45.1, 6);
     expect(fix?.lon).toBeCloseTo(6.1, 6);
@@ -198,9 +144,13 @@ describe('sampleTrack and sampleTrackGndAlt', () => {
     expect(fix?.gndAlt).toBeCloseTo(600, 6);
     expect(fix?.vx).toBeCloseTo(30, 6);
     expect(fix?.vz).toBeCloseTo(3, 6);
-    expect(fix?.heading).toBeCloseTo(150, 6);
-    expect(fix?.lookAtLat).toBeCloseTo(44.1, 6);
-    expect(fix?.lookAtLon).toBeCloseTo(5.1, 6);
+  });
+
+  it('ignores telemetry arrays whose length does not match timeSec', () => {
+    const fix = sampleTrack(makeTrack({ gndAlt: [500], vx: [20, 40, 60], vz: [2] }), 150);
+    expect(fix?.gndAlt).toBeUndefined();
+    expect(fix?.vx).toBeUndefined();
+    expect(fix?.vz).toBeUndefined();
   });
 
   it('handles partial NO_GROUND_ALTITUDE / error sentinels without blending toward 9999', () => {
@@ -214,16 +164,15 @@ describe('sampleTrack and sampleTrackGndAlt', () => {
       vz: undefined,
     });
 
-    // With fallbackToAlt=true: invalid endpoint 2100 falls back to alt=2500, midpoint is (1000+2500)/2 = 1750
-    expect(sampleTrackGndAlt(track, 2050, true)).toBe(1750);
-    expect(sampleTrack(track, 2050, { fallbackGndToAlt: true })?.gndAlt).toBe(1750);
-    expect(sampleTrackGndAlt(track, 2100, true)).toBe(2500);
+    // Falling back to alt: invalid endpoint 2100 falls back to alt=2500, midpoint is (1000+2500)/2 = 1750
+    expect(sampleTrackGndAlt(track, 2050)).toBe(1750);
+    expect(sampleTrack(track, 2050)?.gndAlt).toBe(1750);
+    expect(sampleTrackGndAlt(track, 2100)).toBe(2500);
 
-    // With fallbackToAlt=false: invalid endpoint yields undefined
-    expect(sampleTrackGndAlt(track, 2050, false)).toBeUndefined();
-    expect(sampleTrackGndAlt(track, 2000, false)).toBe(1000);
-    expect(sampleTrackGndAlt(track, 2100, false)).toBeUndefined();
-    expect(sampleTrack(track, 2050, { fallbackGndToAlt: false })?.gndAlt).toBeUndefined();
+    // Without fallback: an invalid endpoint yields undefined
+    expect(sampleTrack(track, 2050, false)?.gndAlt).toBeUndefined();
+    expect(sampleTrack(track, 2000, false)?.gndAlt).toBe(1000);
+    expect(sampleTrack(track, 2100, false)?.gndAlt).toBeUndefined();
   });
 
   it('returns undefined when gndAlt is absent', () => {
@@ -232,26 +181,11 @@ describe('sampleTrack and sampleTrackGndAlt', () => {
     expect(sampleTrack(track, 150)?.gndAlt).toBeUndefined();
   });
 
-  it('interpolates heading across the 360-degree wrap-around boundary', () => {
-    const track = makeTrack({
-      timeSec: [100, 200],
-      lat: [45, 45.1],
-      lon: [6, 6.1],
-      alt: [1000, 1100],
-      gndAlt: undefined,
-      heading: [350, 10],
-    });
-    expect(sampleTrack(track, 150)?.heading).toBe(0);
-    expect(sampleTrack(track, 125)?.heading).toBe(355);
-  });
-
-  it('interpolates lon and lookAtLon across the antimeridian along the shortest arc', () => {
+  it('interpolates lon across the antimeridian along the shortest arc', () => {
     const track = makeTrack({
       timeSec: [100, 200],
       lat: [0, 0],
       lon: [179.9, -179.9],
-      lookAtLat: [0, 0],
-      lookAtLon: [179.9, -179.9],
       alt: [1000, 1000],
       gndAlt: undefined,
     });
@@ -259,18 +193,17 @@ describe('sampleTrack and sampleTrackGndAlt', () => {
     expect(sampleTrackLatLonAlt(track, 175)?.lon).toBeCloseTo(-179.95, 6);
     const fix = sampleTrack(track, 150);
     expect(fix?.lon).toBeCloseTo(-180, 6);
-    expect(fix?.lookAtLon).toBeCloseTo(-180, 6);
   });
 });
 
 describe('getLastSegmentStartIndex', () => {
   it('returns 0 when track has no gaps or is empty', () => {
     expect(getLastSegmentStartIndex([])).toBe(0);
-    expect(getLastSegmentStartIndex([100, 200, 300], 60)).toBe(0);
+    expect(getLastSegmentStartIndex([100, 200, 300])).toBe(0);
   });
 
-  it('returns the index after the last gap exceeding gapMin minutes', () => {
-    expect(getLastSegmentStartIndex([100, 200, 5000, 5100, 9000, 9100], 60)).toBe(4);
+  it('returns the index after the last gap exceeding TRACK_GAP_MIN minutes', () => {
+    expect(getLastSegmentStartIndex([100, 200, 5000, 5100, 9000, 9100])).toBe(4);
   });
 });
 
@@ -303,7 +236,7 @@ describe('sliceTrack and getActiveTrackSegment', () => {
       },
     };
 
-    const active = getActiveTrackSegment(track, 60);
+    const active = getActiveTrackSegment(track);
     expect(active.timeSec).toEqual([5000, 5100]);
     expect(active.lat).toEqual([45.3, 45.4]);
     expect(active.lon).toEqual([6.3, 6.4]);
@@ -318,11 +251,15 @@ describe('sliceTrack and getActiveTrackSegment', () => {
     expect(active.maxTimeSec).toBe(5100);
     expect(active.minAlt).toBe(1200);
     expect(active.maxAlt).toBe(1300);
+
+    // Live tracks without flags keep an empty array.
+    expect(getActiveTrackSegment({ ...track, flags: [] }).flags).toEqual([]);
+    expect(getActiveTrackSegment(makeTrack({ timeSec: [100, 5000] })).flags).toBeUndefined();
   });
 
-  it('returns empty arrays when slice range is empty', () => {
+  it('returns empty arrays when slicing past the end', () => {
     const track = makeTrack();
-    const empty = sliceTrack(track, 2, 2);
+    const empty = sliceTrack(track, 2);
     expect(empty.timeSec).toEqual([]);
     expect(empty.minTimeSec).toBe(0);
     expect(empty.maxAlt).toBe(0);
