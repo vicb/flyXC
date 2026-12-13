@@ -11,7 +11,9 @@ import * as airspace from './airspace-slice';
 import * as app from './app-slice';
 import * as arcgis from './arcgis-slice';
 import * as browser from './browser-slice';
+import { setupMetadataSyncListener } from './listeners/metadata-sync';
 import { setupStorageSyncListener } from './listeners/storage-sync';
+import { setupTimelineSyncListener } from './listeners/timeline-sync';
 import { setupUrlSyncListener } from './listeners/url-sync';
 import * as liveTrack from './live-track-slice';
 import * as location from './location-slice';
@@ -59,6 +61,8 @@ const devTools: DevToolsEnhancerOptions | boolean = import.meta.env.PROD
 
 // Register listener middleware listeners
 setupStorageSyncListener(startAppListening);
+setupTimelineSyncListener(startAppListening);
+setupMetadataSyncListener(startAppListening);
 setupUrlSyncListener(startAppListening);
 
 export const store = configureStore({

@@ -5,9 +5,10 @@ import { reducer as appReducer, updateAppTime } from './app-slice';
 import { reducer as liveTrackReducer, setCurrentLiveId } from './live-track-slice';
 import { createMockTrack } from './selectors/test-helpers';
 import {
-  addTrackEntities,
+  fetchTrack,
   reducer as trackReducer,
   removeTracksByGroupIds,
+  selectMaxAlt,
   selectNextTrack,
   setCurrentTrackId,
 } from './track-slice';
@@ -49,7 +50,7 @@ describe('track selection mutual exclusion and time sync', () => {
 
   it('only removes the tracks of the given groups', () => {
     const tracks = ['12-0', '12-1', '123-0', '1-0'].map((id) => createMockTrack(id, [1000, 1100], [1500, 1800]));
-    store.dispatch(addTrackEntities(tracks));
+    store.dispatch(fetchTrack.fulfilled(tracks, 'req-1', { url: '/test' }));
 
     store.dispatch(removeTracksByGroupIds([12]));
     expect(store.getState().track.tracks.ids).toEqual(['123-0', '1-0']);
@@ -67,7 +68,7 @@ describe('track selection mutual exclusion and time sync', () => {
 
   it('unselects currentLiveId when selectNextTrack successfully selects a recorded track', () => {
     const track = createMockTrack('1-0', [1000, 1100, 1200], [1500, 1800, 1600]);
-    store.dispatch(addTrackEntities([track]));
+    store.dispatch(fetchTrack.fulfilled([track], 'req-1', { url: '/test' }));
     store.dispatch(setCurrentLiveId('live-42'));
     expect(store.getState().liveTrack.currentLiveId).toBe('live-42');
 
@@ -102,5 +103,13 @@ describe('track selection mutual exclusion and time sync', () => {
 
     updateAppTime(testStore);
     expect(testStore.dispatch).toHaveBeenCalled();
+  });
+
+  it('selectMaxAlt returns negative maxAlt when all tracks are below sea level and 0 when empty', () => {
+    expect(selectMaxAlt(store.getState() as any)).toBe(0);
+
+    const belowSeaLevel = createMockTrack('1-0', [1000, 1100], [-300, -150]);
+    store.dispatch(fetchTrack.fulfilled([belowSeaLevel], 'req-1', { url: '/test' }));
+    expect(selectMaxAlt(store.getState() as any)).toBe(-150);
   });
 });

@@ -1,6 +1,5 @@
 import {
   arrayMax,
-  arrayMin,
   clamp,
   Comparison,
   computeMedian,
@@ -209,30 +208,6 @@ describe('findFirstIndex', () => {
       const list = [10, 20, 20, 20, 30];
       expect(findFirstIndex(list, 20, cmp)).toBe(4);
       expect(findFirstIndex(list, 25, cmp)).toBe(4);
-    });
-  });
-
-  describe('arrayMin', () => {
-    it('returns defaultValue (0 by default) for empty arrays', () => {
-      expect(arrayMin([])).toBe(0);
-      expect(arrayMin([], 999)).toBe(999);
-    });
-
-    it('returns the single element for 1-element arrays', () => {
-      expect(arrayMin([42])).toBe(42);
-      expect(arrayMin([-10])).toBe(-10);
-    });
-
-    it('finds the minimum among positive and negative values', () => {
-      expect(arrayMin([10, 5, 20, 2])).toBe(2);
-      expect(arrayMin([-5, -20, -3, 0])).toBe(-20);
-      expect(arrayMin([100, -50, 200, -100])).toBe(-100);
-    });
-
-    it('handles large arrays without call stack overflow', () => {
-      const large = new Array(100_000).fill(500);
-      large[50_000] = -42;
-      expect(arrayMin(large)).toBe(-42);
     });
   });
 

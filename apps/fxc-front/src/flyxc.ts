@@ -9,8 +9,8 @@ import '@ionic/core/css/typography.css';
 import './app/components/loader-element';
 import './app/components/ui/main-menu';
 
-import type { AirspaceFilter, LatLonAlt } from '@flyxc/common';
-import { clamp, FREE_FLIGHT_FILTER } from '@flyxc/common';
+import type { AirspaceFilter } from '@flyxc/common';
+import { FREE_FLIGHT_FILTER } from '@flyxc/common';
 import type { NavigationHookCallback } from '@ionic/core';
 import type { PropertyValues, TemplateResult } from 'lit';
 import { html, LitElement } from 'lit';
@@ -288,18 +288,14 @@ export class MapsElement extends connect(store)(LitElement) {
   @state()
   private airspaceFilter: AirspaceFilter = FREE_FLIGHT_FILTER;
 
-  private lastActiveId?: string;
-  private lastSelectedTrackId?: string;
   private chartElementLoaded = false;
 
   /**
-   * Responds to Redux state updates, synchronizing chart properties, airspace settings,
-   * and clamping/adjusting current time when tracks or live tracks are selected or switched.
+   * Responds to Redux state updates, synchronizing chart properties and airspace settings.
    *
    * @param state - The root application state.
    */
   stateChanged(state: RootState): void {
-    const selectedLive = liveTrack.selectActiveLiveTrack(state);
     this.hasTrack = selectHasChartTrack(state);
     if (this.hasTrack && !this.chartElementLoaded) {
       this.chartElementLoaded = true;
@@ -320,47 +316,6 @@ export class MapsElement extends connect(store)(LitElement) {
     this.maxY = selectChartMaxY(state);
     this.units = unitsSlice.selectUnits(state);
     this.airspaceFilter = airspaces.selectAirspaceFilter(state);
-
-    const activeId = this.chartActiveTrackId;
-    const prevActiveId = this.lastActiveId ?? this.lastSelectedTrackId;
-    const activeIdChanged = activeId !== prevActiveId;
-    const prevTrackId = this.lastSelectedTrackId;
-    const currentTrackId = track.selectCurrentTrackId(state);
-    this.lastActiveId = activeId;
-    this.lastSelectedTrackId = currentTrackId;
-
-    let targetTimeSec = this.timeSec;
-    if (selectedLive && selectedLive.timeSec.length > 0) {
-      if (activeIdChanged) {
-        if (!this.hasTrack || this.timeSec < this.minTimeSec || this.timeSec > this.maxTimeSec) {
-          targetTimeSec = selectedLive.maxTimeSec;
-        }
-      } else if (this.hasTrack) {
-        targetTimeSec = clamp(this.timeSec, this.minTimeSec, this.maxTimeSec);
-      }
-    } else if (this.hasTrack) {
-      if (activeIdChanged) {
-        const trackEntities = track.selectTrackEntities(state);
-        const prevTrack = prevTrackId ? trackEntities[prevTrackId] : undefined;
-        const currentTrack = currentTrackId ? trackEntities[currentTrackId] : undefined;
-
-        if (track.selectIsMultiDay(state) && prevTrack && currentTrack) {
-          // If the caller has already set the timestamp within the selected track's range
-          // (e.g. clicking directly on the track fix on the map), do not add the track-start delta.
-          const isTimePreSet = this.timeSec >= currentTrack.minTimeSec && this.timeSec <= currentTrack.maxTimeSec;
-          const delta = isTimePreSet ? 0 : currentTrack.minTimeSec - prevTrack.minTimeSec;
-          targetTimeSec = clamp(this.timeSec + delta, this.minTimeSec, this.maxTimeSec);
-        } else if (this.timeSec < this.minTimeSec || this.timeSec > this.maxTimeSec) {
-          targetTimeSec = currentTrack?.minTimeSec ?? this.minTimeSec;
-        }
-      } else {
-        targetTimeSec = clamp(this.timeSec, this.minTimeSec, this.maxTimeSec);
-      }
-    }
-
-    if (targetTimeSec !== this.timeSec) {
-      store.dispatch(app.setTimeSec(targetTimeSec));
-    }
   }
 
   render(): TemplateResult {
@@ -386,8 +341,8 @@ export class MapsElement extends connect(store)(LitElement) {
                 .units=${this.units}
                 .airspaceFilter=${this.airspaceFilter}
                 @move=${(e: CustomEvent) => store.dispatch(app.setTimeSec(e.detail.timeSec))}
-                @pin=${(e: CustomEvent) => msg.centerMap.emit(this.coordinatesAt(e.detail.timeSec))}
-                @zoom=${(e: CustomEvent) => msg.centerZoomMap.emit(this.coordinatesAt(e.detail.timeSec), e.detail.deltaY)}
+                @pin=${(e: CustomEvent) => this.centerAt(e.detail.timeSec)}
+                @zoom=${(e: CustomEvent) => this.centerAt(e.detail.timeSec, e.detail.deltaY)}
                 @select-y=${(e: CustomEvent) => store.dispatch(app.setChartYAxis(e.detail.y))}
               ></chart-element>`,
           )}
@@ -400,9 +355,24 @@ export class MapsElement extends connect(store)(LitElement) {
     maybeHideSidePane();
   }
 
-  // Returns the coordinates of the active track at the given timestamp.
-  private coordinatesAt(timeSec: number): LatLonAlt {
-    return selectTrackLatLonAlt(store.getState())(timeSec) as LatLonAlt;
+  /**
+   * Centers the map on the active track position at the given timestamp.
+   *
+   * Nothing happens when no track is selected (i.e. the chart displays all the tracks without a selection).
+   *
+   * @param timeSec - Timestamp in epoch seconds.
+   * @param zoomDelta - Optional zoom direction (wheel `deltaY`), the zoom is unchanged when omitted.
+   */
+  private centerAt(timeSec: number, zoomDelta?: number): void {
+    const position = selectTrackLatLonAlt(store.getState())(timeSec);
+    if (position == null) {
+      return;
+    }
+    if (zoomDelta == null) {
+      msg.centerMap.emit(position);
+    } else {
+      msg.centerZoomMap.emit(position, zoomDelta);
+    }
   }
 
   createRenderRoot(): HTMLElement {
