@@ -1,10 +1,18 @@
 import * as common from '@flyxc/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type * as AirspacesModule from '../../logic/airspaces';
 import type { AspMapType } from '../../logic/airspaces';
+import { getAirspaceList } from '../../logic/airspaces';
 import * as airspaces from '../../redux/airspace-slice';
+import { createMockLiveTrack } from '../../redux/selectors/test-helpers';
 import { store } from '../../redux/store';
 import type { AirspaceElement } from './airspace-element';
+
+vi.mock('../../logic/airspaces', async (importOriginal) => ({
+  ...(await importOriginal<typeof AirspacesModule>()),
+  getAirspaceList: vi.fn(async () => []),
+}));
 
 function createMockMap(zoom = 10) {
   const overlays: unknown[] = [];
@@ -109,6 +117,73 @@ describe('AirspaceElement', () => {
     store.dispatch(airspaces.setShow(true));
     await el.updateComplete;
     expect(mockMap.overlays).toHaveLength(1);
+
+    el.remove();
+  });
+
+  it('refreshes the along-track airspaces when the selected track changes but not on updates of the same track', async () => {
+    const mockMap = createMockMap(10);
+    const el = document.createElement('airspace-element') as AirspaceElement;
+    el.map = mockMap as any;
+    document.body.appendChild(el);
+    store.dispatch(airspaces.setShow(true));
+    await el.updateComplete;
+
+    (el as any).track = createMockLiveTrack(1, [1000, 1100], [1000, 1000], [500, 500]);
+    (el as any).timeSec = 1050;
+    await el.updateComplete;
+    vi.mocked(getAirspaceList).mockClear();
+
+    // Another pilot is selected while the time is unchanged.
+    (el as any).track = createMockLiveTrack(2, [1000, 1100], [2000, 2000], [500, 500]);
+    await el.updateComplete;
+    expect(getAirspaceList).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(getAirspaceList).mock.calls[0][0]).toMatchObject({ altitude: 2000 });
+
+    // A live refresh replaces the track object of the same pilot.
+    vi.mocked(getAirspaceList).mockClear();
+    (el as any).track = createMockLiveTrack(2, [1000, 1100], [2000, 2000], [500, 500]);
+    await el.updateComplete;
+    expect(getAirspaceList).not.toHaveBeenCalled();
+
+    el.remove();
+  });
+
+  it('does not use the pilot altitude as terrain nor check tops when the ground altitude is unknown', async () => {
+    const mockMap = createMockMap(10);
+    const el = document.createElement('airspace-element') as AirspaceElement;
+    el.map = mockMap as any;
+    document.body.appendChild(el);
+    store.dispatch(airspaces.setShow(true));
+    await el.updateComplete;
+    vi.mocked(getAirspaceList).mockClear();
+
+    // The first fix has an unknown ground altitude.
+    const track = createMockLiveTrack(1, [1000, 1100], [1000, 1000], [common.NO_GROUND_ALTITUDE, 500]);
+    (el as any).track = track;
+    (el as any).timeSec = 1050;
+    await el.updateComplete;
+
+    expect(getAirspaceList).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(getAirspaceList).mock.calls[0][0]).toMatchObject({
+      altitude: 1000,
+      gndAltitude: 0,
+      checkTop: false,
+      altitudeMargin: 0,
+    });
+
+    // Both fixes have a valid ground altitude.
+    vi.mocked(getAirspaceList).mockClear();
+    (el as any).timeSec = 1100;
+    await el.updateComplete;
+
+    expect(getAirspaceList).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(getAirspaceList).mock.calls[0][0]).toMatchObject({
+      altitude: 1000,
+      gndAltitude: 500,
+      checkTop: true,
+      altitudeMargin: 75,
+    });
 
     el.remove();
   });

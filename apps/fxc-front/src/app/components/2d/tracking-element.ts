@@ -1,19 +1,20 @@
-import type { protos } from '@flyxc/common';
+import type { LiveTrack } from '@flyxc/common';
+import { sampleTrack } from '@flyxc/common';
 import type { PropertyValues } from 'lit';
 import { LitElement } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { connect } from 'pwa-helpers';
 
-import type { LiveLineProperties, LivePointProperties } from '../../logic/live-track';
-import { FixType } from '../../logic/live-track';
+import type { LiveLineProperties, LivePointProperties } from '../../logic/live-track-geojson';
+import { FixType } from '../../logic/live-track-geojson';
 import { popupContent } from '../../logic/live-track-popup';
+import { selectLiveTrackAt } from '../../logic/track-click';
 import type { Units } from '../../logic/units';
 import { formatDurationMin, formatUnit } from '../../logic/units';
 import * as app from '../../redux/app-slice';
 import * as liveTrack from '../../redux/live-track-slice';
 import * as planner from '../../redux/planner-slice';
 import { isTrackChartable } from '../../redux/selectors/chart';
-import { selectTrackGndAlt, selectTrackLatLonAlt } from '../../redux/selectors/position';
 import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
 import { selectTrackTotal } from '../../redux/track-slice';
@@ -154,7 +155,7 @@ export class TrackingElement extends connect(store)(LitElement) {
   @state()
   private units?: Units;
   @state()
-  private liveTrack?: protos.LiveTrack;
+  private liveTrack?: LiveTrack;
 
   private info?: google.maps.InfoWindow;
 
@@ -163,6 +164,7 @@ export class TrackingElement extends connect(store)(LitElement) {
   // A deprecated Marker is required here because the Data layer uses legacy markers
   // and z-indices between AdvancedMarkerElement and the Data layer do not interoperate.
   private positionMarker?: google.maps.Marker;
+  private positionMarkerId?: string;
 
   /**
    * Initializes the element, configures icon anchors, and sets up map event listeners.
@@ -181,11 +183,10 @@ export class TrackingElement extends connect(store)(LitElement) {
     this.setupInfoWindow(this.map);
     this.listeners.push(
       this.map.addListener('click', () => {
-        store.dispatch(liveTrack.setCurrentLiveId(undefined));
         this.info?.close();
       }),
     );
-    this.updateMovingDot(true);
+    this.updateMovingDot();
     this.requestUpdate('geojson', undefined);
   }
 
@@ -201,6 +202,7 @@ export class TrackingElement extends connect(store)(LitElement) {
     this.info?.close();
     this.positionMarker?.setMap(null);
     this.positionMarker = undefined;
+    this.positionMarkerId = undefined;
   }
 
   /**
@@ -229,14 +231,9 @@ export class TrackingElement extends connect(store)(LitElement) {
     ) {
       this.setMapStyle(this.map);
     }
-    // Refresh moving marker dot when timestamp, pilot selection, track data, or units change.
-    if (
-      changedProps.has('timeSec') ||
-      changedProps.has('currentId') ||
-      changedProps.has('liveTrack') ||
-      changedProps.has('units')
-    ) {
-      this.updateMovingDot(changedProps.has('currentId'));
+    // Refresh the moving dot when the timestamp, the selected track (data), or units change.
+    if (changedProps.has('timeSec') || changedProps.has('liveTrack') || changedProps.has('units')) {
+      this.updateMovingDot();
     }
     // Note: `LitElement#shouldUpdate()` is always true
     return changedProps.size === 0 ? false : super.shouldUpdate(changedProps);
@@ -263,55 +260,30 @@ export class TrackingElement extends connect(store)(LitElement) {
    *
    * The dot is displayed only when a live track is selected and the current timestamp
    * is within the active (last) segment's time span.
-   *
-   * @param hasCurrentIdChanged - Whether the selected pilot ID has changed.
    */
-  private updateMovingDot(hasCurrentIdChanged = false): void {
-    if (!this.map || !this.currentId) {
+  private updateMovingDot(): void {
+    const track = this.liveTrack;
+    if (!this.map || !isTrackChartable(track) || this.timeSec < track.minTimeSec || this.timeSec > track.maxTimeSec) {
       this.positionMarker?.setMap(null);
       return;
     }
 
-    // Only display the moving dot on the active (last) segment of the track when chartable.
-    const liveTrackData = this.liveTrack ?? liveTrack.selectActiveLiveTrack(store.getState());
-    if (
-      !isTrackChartable(liveTrackData) ||
-      this.timeSec < liveTrackData.timeSec[0] ||
-      this.timeSec > liveTrackData.timeSec[liveTrackData.timeSec.length - 1]
-    ) {
-      this.positionMarker?.setMap(null);
-      return;
-    }
-
-    const pos = selectTrackLatLonAlt(store.getState())(this.timeSec);
-    if (!pos) {
-      this.positionMarker?.setMap(null);
-      return;
-    }
-
-    const color = getUniqueContrastColor(this.currentId);
-    if (!this.positionMarker) {
-      this.positionMarker = new google.maps.Marker({
-        map: this.map,
-        zIndex: 10,
-        cursor: 'default',
-        icon: {
-          url: svgDataUrl(positionSvg(color, 1)),
-          anchor: ANCHOR_POSITION_DOT,
-        },
-      });
-    } else if (hasCurrentIdChanged) {
+    // Chartable tracks have at least 2 fixes: sampling always returns a fix.
+    const fix = sampleTrack(track, this.timeSec)!;
+    this.positionMarker ??= new google.maps.Marker({ map: this.map, zIndex: 10, cursor: 'default' });
+    if (this.positionMarkerId !== track.id) {
+      this.positionMarkerId = track.id;
       this.positionMarker.setIcon({
-        url: svgDataUrl(positionSvg(color, 1)),
+        url: svgDataUrl(positionSvg(getUniqueContrastColor(track.id), 1)),
         anchor: ANCHOR_POSITION_DOT,
       });
     }
 
-    this.positionMarker.setPosition({ lat: pos.lat, lng: pos.lon });
-    if (this.units && pos.alt != null) {
-      const gndAlt = selectTrackGndAlt(store.getState())(this.timeSec);
-      const altStr = formatUnit(pos.alt, this.units.altitude);
-      const aglStr = gndAlt != null ? ` (${formatUnit(Math.max(0, pos.alt - gndAlt), this.units.altitude)} AGL)` : '';
+    this.positionMarker.setPosition({ lat: fix.lat, lng: fix.lon });
+    if (this.units) {
+      const altStr = formatUnit(fix.alt, this.units.altitude);
+      const aglStr =
+        fix.gndAlt != null ? ` (${formatUnit(Math.max(0, fix.alt - fix.gndAlt), this.units.altitude)} AGL)` : '';
       this.positionMarker.setTitle(`${altStr}${aglStr}`);
     }
     this.positionMarker.setMap(this.map);
@@ -338,7 +310,7 @@ export class TrackingElement extends connect(store)(LitElement) {
         if (type === 'LineString') {
           const pilotId = getLineProp(feature, 'id');
           this.info?.close();
-          store.dispatch(liveTrack.setCurrentLiveId(pilotId));
+          selectLiveTrackAt(store.dispatch, store.getState(), pilotId, event.latLng?.lat(), event.latLng?.lng());
         } else if (type === 'Point' && this.units) {
           const pilotId = getPointProp(feature, 'pilotId');
           const index = getPointProp(feature, 'index');

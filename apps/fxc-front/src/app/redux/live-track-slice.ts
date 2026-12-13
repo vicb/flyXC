@@ -1,10 +1,16 @@
-import type { LatLonAlt, protos } from '@flyxc/common';
-import { getLastMessage, isEmergencyTrack, isGroundAltitudeValid, LiveTrackDurationSec } from '@flyxc/common';
+import type { LatLonAlt, LiveTrack } from '@flyxc/common';
+import {
+  getActiveTrackSegment,
+  getLastMessage,
+  isEmergencyTrack,
+  isGroundAltitudeValid,
+  LiveTrackDurationSec,
+} from '@flyxc/common';
 import type { EntityState, PayloadAction } from '@reduxjs/toolkit';
 import { createAction, createAsyncThunk, createEntityAdapter, createSelector, createSlice } from '@reduxjs/toolkit';
 
 import { isMobile } from '../logic/browser';
-import { getActiveTrackSegment, getFetchParameters } from '../logic/live-track';
+import { getFetchParameters } from '../logic/live-track';
 import type { Response } from '../workers/live-track';
 import LiveTrackWorker from '../workers/live-track?worker';
 import type { RootState } from './store';
@@ -14,11 +20,9 @@ const REFRESH_INTERVAL_SEC = isMobile() ? 2 * 60 : 60;
 /** Local storage key for the return URL (must be kept in sync with device-form.ts). */
 export const RETURN_URL_KEY = 'url.tracking.return';
 
-const trackAdapter = createEntityAdapter<protos.LiveTrack, string>({
-  selectId: (track) => String(track.id ?? track.idStr),
-});
+const liveTrackAdapter = createEntityAdapter<LiveTrack>();
 
-export const liveTrackSelectors = trackAdapter.getSelectors((state: RootState) => state.liveTrack.tracks);
+export const liveTrackSelectors = liveTrackAdapter.getSelectors((state: RootState) => state.liveTrack.tracks);
 export const {
   selectIds: selectLiveTrackIds,
   selectEntities: selectLiveTrackEntities,
@@ -27,8 +31,8 @@ export const {
   selectById: selectLiveTrackById,
 } = liveTrackSelectors;
 
-export type TrackState = {
-  tracks: EntityState<protos.LiveTrack, string>;
+export type LiveTrackState = {
+  tracks: EntityState<LiveTrack, string>;
   // Fetch timestamp of the current data.
   fetchMillis: number;
   geojson: any;
@@ -40,9 +44,9 @@ export type TrackState = {
   historySec: number;
 };
 
-const initialState: TrackState = {
+const initialState: LiveTrackState = {
   fetchMillis: 0,
-  tracks: trackAdapter.getInitialState(),
+  tracks: liveTrackAdapter.getInitialState(),
   geojson: { type: 'FeatureCollection', features: [] },
   displayLabels: true,
   centerOnLocation: false,
@@ -51,7 +55,7 @@ const initialState: TrackState = {
 
 let refreshTimer: NodeJS.Timeout | number | undefined;
 
-const trackSlice = createSlice({
+const liveTrackSlice = createSlice({
   name: 'liveTrack',
   initialState,
   reducers: {
@@ -62,7 +66,7 @@ const trackSlice = createSlice({
       state.displayLabels = action.payload;
     },
     setLiveData: (state, action: PayloadAction<Response>) => {
-      trackAdapter.setAll(state.tracks, action.payload.tracks);
+      liveTrackAdapter.setAll(state.tracks, action.payload.tracks);
       state.geojson = action.payload.geojson;
     },
     setFetchMillis: (state, action: PayloadAction<number>) => {
@@ -98,8 +102,8 @@ const trackSlice = createSlice({
     selectGeojson: (state) => state.geojson,
   },
   extraReducers: (builder) => {
-    // Automatically clear live track selection when a runtime track is selected,
-    // enforcing store-level mutual exclusion between runtime and live tracks.
+    // Automatically clear live track selection when a recorded track is selected,
+    // enforcing store-level mutual exclusion between recorded and live tracks.
     builder.addCase(createAction<string | undefined>('track/setCurrentTrackId'), (state, action) => {
       if (action.payload != null) {
         state.currentLiveId = undefined;
@@ -124,7 +128,7 @@ export function initLiveTracking(store: { dispatch: (action: any) => void }): vo
       trackWorker = new LiveTrackWorker();
     }
     trackWorker.onmessage = (msg: MessageEvent<Response>) => {
-      store.dispatch(trackSlice.actions.setLiveData(msg.data));
+      store.dispatch(liveTrackSlice.actions.setLiveData(msg.data));
     };
     handleVisibility();
     document.addEventListener('visibilitychange', () => handleVisibility());
@@ -154,7 +158,7 @@ export const updateTrackers = createAsyncThunk('liveTrack/fetch', async (_: unde
         },
         buffers,
       );
-      api.dispatch(trackSlice.actions.setFetchMillis(nowMs));
+      api.dispatch(liveTrackSlice.actions.setFetchMillis(nowMs));
     } else {
       responses.forEach((res) => res.body?.cancel?.());
     }
@@ -180,13 +184,13 @@ export function handleVisibility(store?: { dispatch: (action: any) => void }): v
   const visible = document.visibilityState == 'visible';
   if (visible) {
     appStore.dispatch(updateTrackers() as any);
-    appStore.dispatch(trackSlice.actions.startRefreshTimer());
+    appStore.dispatch(liveTrackSlice.actions.startRefreshTimer());
   } else {
-    appStore.dispatch(trackSlice.actions.stopRefreshTimer());
+    appStore.dispatch(liveTrackSlice.actions.stopRefreshTimer());
   }
 }
 
-export const reducer = trackSlice.reducer;
+export const reducer = liveTrackSlice.reducer;
 export const {
   setReturnUrl,
   setCurrentLiveId,
@@ -195,7 +199,7 @@ export const {
   setFetchMillis,
   setHistorySec,
   setLiveData,
-} = trackSlice.actions;
+} = liveTrackSlice.actions;
 
 export const {
   selectCurrentLiveId,
@@ -204,7 +208,7 @@ export const {
   selectHistorySec,
   selectFetchMillis,
   selectGeojson,
-} = trackSlice.selectors;
+} = liveTrackSlice.selectors;
 
 export type LivePilot = {
   id: string;
@@ -223,58 +227,51 @@ export type LivePilot = {
 };
 
 export const getLivePilots = createSelector(liveTrackSelectors.selectAll, (tracks): LivePilot[] => {
-  return tracks.map((track) => {
+  const pilots: LivePilot[] = [];
+  for (const track of tracks) {
     const lastIndex = track.timeSec.length - 1;
+    if (lastIndex < 0) {
+      continue;
+    }
+    const rawGnd = track.gndAlt?.[lastIndex];
     const extra = track.extra[lastIndex];
-    return {
-      id: String(track.id ?? track.idStr),
-      name: track.name as string,
+    pilots.push({
+      id: track.id,
+      name: track.name,
       position: {
         lat: track.lat[lastIndex],
         lon: track.lon[lastIndex],
         alt: track.alt[lastIndex],
       },
-      gndAlt: isGroundAltitudeValid(track.gndAlt[lastIndex]) ? track.gndAlt[lastIndex] : undefined,
+      gndAlt: isGroundAltitudeValid(rawGnd) ? rawGnd : undefined,
       speed: extra?.speed,
       timeSec: track.timeSec[lastIndex],
       isEmergency: isEmergencyTrack(track),
       message: getLastMessage(track),
-    };
-  });
+    });
+  }
+  return pilots;
 });
 
 /**
- * Sanitizes ground altitude samples for a live track by replacing invalid samples
- * (e.g. NO_GROUND_ALTITUDE = 9999) with the corresponding flight altitude.
+ * Selects the full selected `LiveTrack` entity based on `currentLiveId` (before active-segment slicing).
  *
- * This prevents sampleAt from interpolating across 9999 sentinel values, which would
- * otherwise produce blended pseudo-elevations far above the actual flight path.
- *
- * @param liveTrack - The live track containing ground and flight altitude arrays.
- * @returns An array of sanitized ground altitude values, or undefined if gndAlt is missing or mismatched.
- */
-export function getSanitizedLiveGroundAltitude(liveTrack: protos.LiveTrack): number[] | undefined {
-  if (liveTrack.gndAlt && liveTrack.gndAlt.length === liveTrack.timeSec.length) {
-    return liveTrack.gndAlt.map((g, i) => (isGroundAltitudeValid(g) ? g : liveTrack.alt[i]));
-  }
-  return undefined;
-}
-
-/**
- * Selects the currently active LiveTrack entity based on currentLiveId.
+ * @returns The selected `LiveTrack`, or `undefined` if none is selected.
  */
 export const selectSelectedLiveTrack = createSelector(
   [selectCurrentLiveId, selectLiveTrackEntities],
-  (id, entities): protos.LiveTrack | undefined => (id && entities ? entities[id] : undefined),
+  (id, entities): LiveTrack | undefined => (id && entities ? entities[id] : undefined),
 );
 
 /**
- * Returns the active segment of the selected live track (the last segment after any gap >= TRACK_GAP_MIN).
+ * Returns the active segment of the selected live track (the last segment after any gap > TRACK_GAP_MIN).
  *
  * If the track contains gaps, earlier segments are drawn as dashed lines on the map and only
  * the last segment is considered active (shown on the elevation chart and followed by the moving dot).
+ *
+ * @returns A LiveTrack for the active segment, or undefined if none is selected.
  */
-export const selectActiveLiveTrack = createSelector([selectSelectedLiveTrack], (track): protos.LiveTrack | undefined =>
+export const selectActiveLiveTrack = createSelector([selectSelectedLiveTrack], (track): LiveTrack | undefined =>
   track ? getActiveTrackSegment(track) : undefined,
 );
 

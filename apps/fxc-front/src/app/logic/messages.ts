@@ -18,7 +18,7 @@ export const trackGroupsAdded = createEvents<number[]>();
 export const trackGroupsRemoved = createEvents<number[]>();
 
 // Click on a graphic of an ArcgisScene (3d).
-export const clickSceneView = createEvents<Graphic, ArcgisScene>();
+export const clickSceneView = createEvents<Graphic, ArcgisScene, LatLon | undefined>();
 
 // User location.
 // The second parameter is whether the location is user initiated.

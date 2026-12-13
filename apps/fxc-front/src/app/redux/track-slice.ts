@@ -1,12 +1,12 @@
-import type { LatLon, RuntimeTrack } from '@flyxc/common';
+import type { LatLon, Track } from '@flyxc/common';
 import {
   addAirspaces,
   addGroundAltitude,
   arrayMax,
   arrayMin,
-  createRuntimeTracks,
   createTrackId,
   extractGroupId,
+  metaGroupsToTracks,
   protos,
 } from '@flyxc/common';
 import type { EntityState, PayloadAction } from '@reduxjs/toolkit';
@@ -24,7 +24,7 @@ import type { AppDispatch, AppThunk, RootState } from './store';
 const FETCH_EVERY_SECONDS = 15;
 export const FETCH_FOR_MINUTES = 3;
 
-const trackAdapter = createEntityAdapter<RuntimeTrack>({
+const trackAdapter = createEntityAdapter<Track>({
   sortComparer: (a, b) => a.timeSec[0] - b.timeSec[0],
 });
 
@@ -38,7 +38,7 @@ export type TrackState = {
     // It is pending for FETCH_EVERY_SECONDS.
     fetchPending: boolean;
   };
-  tracks: EntityState<RuntimeTrack, string>;
+  tracks: EntityState<Track, string>;
   displayLabels: boolean;
   // Whether to move the map to see the pilot.
   lockOnPilot: boolean;
@@ -64,7 +64,7 @@ const initialState: TrackState = {
 
 // Thunk to set the timestamp and current id when the first track is loaded.
 const addTracks =
-  (tracks: RuntimeTrack[]): AppThunk =>
+  (tracks: Track[]): AppThunk =>
   (dispatch, getState) => {
     const state = getState().track;
     const hasTrack = state.tracks.ids.length > 0;
@@ -140,7 +140,7 @@ export const fetchTrack = createAsyncThunk('track/fetch', async (params: FetchTr
   const metaTracksAndRoute = await response.arrayBuffer();
   const groupIds = new Set<number>();
   const { metaTrackGroups, route } = protos.MetaTrackGroupsAndRoute.fromBinary(new Uint8Array(metaTracksAndRoute));
-  const tracks = createRuntimeTracks(metaTrackGroups);
+  const tracks = metaGroupsToTracks(metaTrackGroups);
 
   for (const group of metaTrackGroups) {
     if (group.domain != null && group.domain != '') {
@@ -185,8 +185,8 @@ const trackSlice = createSlice({
       state.lockOnPilot = action.payload;
     },
     removeTracksByGroupIds: (state, action: PayloadAction<number[]>) => {
-      const groupIds = action.payload.map((v) => String(v));
-      const trackIds = state.tracks.ids.filter((id) => groupIds.some((groupId) => String(id).startsWith(groupId)));
+      const groupIds = new Set(action.payload);
+      const trackIds = state.tracks.ids.filter((id) => groupIds.has(extractGroupId(String(id))));
       trackAdapter.removeMany(state.tracks, trackIds);
       if (state.tracks.ids.length == 0) {
         state.currentTrackId = undefined;
@@ -205,10 +205,10 @@ const trackSlice = createSlice({
     setTrackDomain: (state, action: PayloadAction<string>) => {
       state.domain = action.payload;
     },
-    addTrackEntities: (state, action: PayloadAction<RuntimeTrack[]>) => {
+    addTrackEntities: (state, action: PayloadAction<Track[]>) => {
       trackAdapter.addMany(state.tracks, action.payload);
     },
-    patchTrack: (state, action: PayloadAction<Partial<RuntimeTrack> & Pick<RuntimeTrack, 'id'>>) => {
+    patchTrack: (state, action: PayloadAction<Partial<Track> & Pick<Track, 'id'>>) => {
       const update = action.payload;
       trackAdapter.updateOne(state.tracks, {
         id: update.id,
@@ -237,8 +237,8 @@ const trackSlice = createSlice({
     },
   },
   extraReducers: (builder) => {
-    // Automatically clear runtime track selection when a live track is selected,
-    // enforcing store-level mutual exclusion between runtime and live tracks.
+    // Automatically clear recorded track selection when a live track is selected,
+    // enforcing store-level mutual exclusion between recorded and live tracks.
     builder
       .addCase(createAction<string | undefined>('liveTrack/setCurrentLiveId'), (state, action) => {
         if (action.payload != null) {
@@ -248,7 +248,7 @@ const trackSlice = createSlice({
       .addCase(fetchTrack.pending, (state) => {
         state.fetching = true;
       })
-      .addCase(fetchTrack.fulfilled, (state, action: PayloadAction<RuntimeTrack[]>) => {
+      .addCase(fetchTrack.fulfilled, (state, action: PayloadAction<Track[]>) => {
         state.fetching = false;
         trackAdapter.addMany(state.tracks, action);
 
@@ -335,11 +335,11 @@ export const {
 } = trackSlice.selectors;
 
 /**
- * Selects the next runtime track in the list.
+ * Selects the next recorded track in the list.
  *
- * If no runtime track is currently selected, selects the first track.
- * Dispatches setCurrentTrackId only if there is at least one runtime track,
- * which clears any live track selection. If no runtime tracks exist,
+ * If no recorded track is currently selected, selects the first track.
+ * Dispatches setCurrentTrackId only if there is at least one recorded track,
+ * which clears any live track selection. If no recorded tracks exist,
  * does not dispatch or change selection.
  */
 export const selectNextTrack = (): AppThunk => (dispatch, getState) => {
@@ -364,11 +364,11 @@ export const {
 } = trackAdapterSelector;
 
 /**
- * Selects the currently selected RuntimeTrack object, or undefined if none is selected.
+ * Selects the currently selected Track object, or undefined if none is selected.
  */
 export const selectCurrentTrack = createSelector(
   [selectCurrentTrackId, selectTrackEntities],
-  (trackId, entities): RuntimeTrack | undefined => (trackId && entities ? entities[trackId] : undefined),
+  (trackId, entities): Track | undefined => (trackId && entities ? entities[trackId] : undefined),
 );
 
 /**
@@ -410,65 +410,35 @@ export const selectOffsetSeconds = createSelector(
   },
 );
 
-export const selectMaxLats = createSelector([selectAllTracks], (tracks) => tracks.map((t) => t.maxLat));
-export const selectMaxLat = createSelector([selectMaxLats], (lats) => arrayMax(lats));
-
-export const selectMaxLons = createSelector([selectAllTracks], (tracks) => tracks.map((t) => t.maxLon));
-export const selectMaxLon = createSelector([selectMaxLons], (lons) => arrayMax(lons));
-
-export const selectMinLats = createSelector([selectAllTracks], (tracks) => tracks.map((t) => t.minLat));
-export const selectMinLat = createSelector([selectMinLats], (lats) => arrayMin(lats));
-
-export const selectMinLons = createSelector([selectAllTracks], (tracks) => tracks.map((t) => t.minLon));
-export const selectMinLon = createSelector([selectMinLons], (lons) => arrayMin(lons));
-
-export const selectMaxTimeSecs = createSelector([selectAllTracks, selectOffsetSeconds], (tracks, offsetSeconds) =>
-  tracks.map((t) => t.maxTimeSec - (offsetSeconds[t.id] ?? 0)),
+export const selectMaxAlt = createSelector([selectAllTracks], (tracks) =>
+  arrayMax(
+    tracks.map((t) => t.maxAlt),
+    0,
+  ),
 );
-export const selectMaxTimeSec = createSelector([selectMaxTimeSecs], (timeSecs) =>
-  timeSecs.length ? arrayMax(timeSecs) : 1,
-);
-
-export const selectMinTimeSecs = createSelector([selectAllTracks, selectOffsetSeconds], (tracks, offsetSeconds) =>
-  tracks.map((t) => t.minTimeSec - (offsetSeconds[t.id] ?? 0)),
-);
-export const selectMinTimeSec = createSelector([selectMinTimeSecs], (timeSecs) =>
-  timeSecs.length ? arrayMin(timeSecs) : 0,
-);
-
-export const selectMaxAlts = createSelector([selectAllTracks], (tracks) => tracks.map((t) => t.maxAlt));
-export const selectMaxAlt = createSelector([selectMaxAlts], (alts) => arrayMax(alts, 0));
-
-export const selectMinAlts = createSelector([selectAllTracks], (tracks) => tracks.map((t) => t.minAlt));
-export const selectMinAlt = createSelector([selectMinAlts], (alts) => arrayMin(alts));
-
-export const selectMaxSpeeds = createSelector([selectAllTracks], (tracks) => tracks.map((t) => t.maxVx));
-export const selectMaxSpeed = createSelector([selectMaxSpeeds], (speeds) => arrayMax(speeds));
-
-export const selectMinSpeeds = createSelector([selectAllTracks], (tracks) => tracks.map((t) => t.minVx));
-export const selectMinSpeed = createSelector([selectMinSpeeds], (speeds) => arrayMin(speeds));
-
-export const selectMaxVarios = createSelector([selectAllTracks], (tracks) => tracks.map((t) => t.maxVz));
-export const selectMaxVario = createSelector([selectMaxVarios], (varios) => arrayMax(varios));
-
-export const selectMinVarios = createSelector([selectAllTracks], (tracks) => tracks.map((t) => t.minVz));
-export const selectMinVario = createSelector([selectMinVarios], (varios) => arrayMin(varios));
 
 /**
  * Returns the geographical bounding box of all loaded tracks, or null if no tracks are loaded.
  */
-export const selectTracksExtent = createSelector(
-  [selectAllTracks, selectMinLat, selectMinLon, selectMaxLat, selectMaxLon],
-  (tracks, minLat, minLon, maxLat, maxLon): { ne: LatLon; sw: LatLon } | null => {
-    if (tracks.length === 0) {
-      return null;
-    }
-    return {
-      ne: { lat: maxLat, lon: maxLon },
-      sw: { lat: minLat, lon: minLon },
-    };
-  },
-);
+export const selectTracksExtent = createSelector([selectAllTracks], (tracks): { ne: LatLon; sw: LatLon } | null => {
+  if (tracks.length === 0) {
+    return null;
+  }
+  let minLat = Infinity;
+  let minLon = Infinity;
+  let maxLat = -Infinity;
+  let maxLon = -Infinity;
+  for (const t of tracks) {
+    if (t.minLat < minLat) minLat = t.minLat;
+    if (t.minLon < minLon) minLon = t.minLon;
+    if (t.maxLat > maxLat) maxLat = t.maxLat;
+    if (t.maxLon > maxLon) maxLon = t.maxLon;
+  }
+  return {
+    ne: { lat: maxLat, lon: maxLon },
+    sw: { lat: minLat, lon: minLon },
+  };
+});
 
 /**
  * Maps each track ID to a distinct display color.

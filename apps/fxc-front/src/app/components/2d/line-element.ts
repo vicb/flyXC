@@ -4,9 +4,10 @@ import { LitElement } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { connect } from 'pwa-helpers';
 
+import { selectTrackColor } from '../../redux/selectors/active-track';
 import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
-import { selectCurrentTrackId, selectTrackColors } from '../../redux/track-slice';
+import { selectCurrentTrackId } from '../../redux/track-slice';
 
 const INACTIVE_OPACITY = 0.5;
 
@@ -16,7 +17,7 @@ export class LineElement extends connect(store)(LitElement) {
   map!: google.maps.Map;
 
   @property({ attribute: false })
-  track?: common.RuntimeTrack;
+  track?: common.Track;
 
   @state()
   private color = '';
@@ -29,7 +30,7 @@ export class LineElement extends connect(store)(LitElement) {
 
   stateChanged(state: RootState): void {
     if (this.track) {
-      this.color = selectTrackColors(state)[this.track.id] ?? '';
+      this.color = selectTrackColor(state)(this.track);
       this.opacity = selectCurrentTrackId(state) == this.track.id ? 1 : INACTIVE_OPACITY;
     }
   }

@@ -1,22 +1,7 @@
+import type * as protos from '../protos';
 import { approximateDistanceSquared } from './distance';
-import {
-  isProtectedFix,
-  isUnifiedLiveTrack,
-  isValidFix,
-  NO_GROUND_ALTITUDE,
-  syncUnifiedTrackBounds,
-} from './live-track';
+import { isProtectedFix, isValidFix, NO_GROUND_ALTITUDE } from './live-track';
 import { Comparison, findFirstIndex } from './math';
-import type { LiveTrack as UnifiedLiveTrack } from './track';
-
-/** Minimal structural shape shared by `protos.LiveTrack` and unified `LiveTrack` for outlier filtering. */
-export type LiveTrackFilterTarget = Pick<
-  UnifiedLiveTrack,
-  'lat' | 'lon' | 'alt' | 'timeSec' | 'flags' | 'extra' | 'lastOutlierFixSec'
-> & {
-  gndAlt?: number[];
-  isLive?: true;
-};
 
 /**
  * Maximum physical speed ceiling in km/h for live tracking.
@@ -78,7 +63,7 @@ export interface LiveTrackFilterOptions {
 /**
  * Checks whether the fix at `index` has a valid GPS flag (or if flags are omitted).
  */
-function isTrackFixValid(track: LiveTrackFilterTarget, index: number): boolean {
+function isTrackFixValid(track: protos.LiveTrack, index: number): boolean {
   if (track.flags && track.flags.length > index) {
     return isValidFix(track.flags[index]);
   }
@@ -91,12 +76,7 @@ function isTrackFixValid(track: LiveTrackFilterTarget, index: number): boolean {
  *
  * Uses `approximateDistanceSquared` to avoid heap allocations and `Math.sqrt`.
  */
-function isReachable(
-  track: LiveTrackFilterTarget,
-  startIndex: number,
-  targetIndex: number,
-  maxSpeedKmh: number,
-): boolean {
+function isReachable(track: protos.LiveTrack, startIndex: number, targetIndex: number, maxSpeedKmh: number): boolean {
   if (!isTrackFixValid(track, startIndex) || !isTrackFixValid(track, targetIndex)) {
     return false;
   }
@@ -137,7 +117,7 @@ function getActiveSessionStartIndex(timeSec: number[], maxGapSec: number): numbe
  *
  * Modifies track arrays in-place to prevent allocating new arrays and garbage collection pressure.
  */
-function pruneAndRecordOutliers<T extends LiveTrackFilterTarget>(track: T, droppedIndices: Set<number>): T {
+function pruneAndRecordOutliers(track: protos.LiveTrack, droppedIndices: Set<number>): protos.LiveTrack {
   for (const index of droppedIndices) {
     if (isProtectedFix(track, index)) {
       droppedIndices.delete(index);
@@ -201,10 +181,6 @@ function pruneAndRecordOutliers<T extends LiveTrackFilterTarget>(track: T, dropp
   // Preserve the marker when an already-pruned outlier is re-fetched during the 5-min tracker overlap.
   track.lastOutlierFixSec = Math.max(track.lastOutlierFixSec ?? -Infinity, maxDroppedSec);
 
-  if (isUnifiedLiveTrack(track)) {
-    syncUnifiedTrackBounds(track);
-  }
-
   return track;
 }
 
@@ -219,7 +195,7 @@ function pruneAndRecordOutliers<T extends LiveTrackFilterTarget>(track: T, dropp
  * Returns the set of track indices in the winning chain, or `undefined` if confidence is not yet reached.
  */
 function findConsensusChain(
-  track: LiveTrackFilterTarget,
+  track: protos.LiveTrack,
   sessionStart: number,
   sessionLength: number,
   maxSpeedKmh: number,
@@ -312,10 +288,10 @@ function findConsensusChain(
  * @param options - Optional thresholds and `filterFromSec` delta timestamp.
  * @returns The filtered live track (or original `track` if no fixes were pruned).
  */
-export function filterLiveTrackOutliers<T extends LiveTrackFilterTarget>(
-  track: T,
+export function filterLiveTrackOutliers(
+  track: protos.LiveTrack,
   options: LiveTrackFilterOptions = {},
-): T {
+): protos.LiveTrack {
   const {
     filterFromSec,
     maxSpeedKmh = MAX_LIVE_SPEED_KMH,

@@ -39,9 +39,9 @@ import {
 import { DistanceUnit } from '../../logic/units';
 import * as airspaces from '../../redux/airspace-slice';
 import * as app from '../../redux/app-slice';
+import { selectHasActiveTrack } from '../../redux/selectors/dashboard';
 import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
-import { selectCurrentTrack } from '../../redux/track-slice';
 import { selectAltitudeUnit } from '../../redux/units-slice';
 
 @customElement('flat-airspace3d-element')
@@ -72,7 +72,7 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
     this.showAirspace = airspaces.selectShowAirspaces(state);
     this.filter = airspaces.selectAirspaceFilter(state);
     this.opacity = airspaces.selectOpacity(state);
-    this.hasTrack = selectCurrentTrack(state) != null;
+    this.hasTrack = selectHasActiveTrack(state);
     this.timeSec = app.selectTimeSec(state);
     // Overrides depend at most on the UTC hour (e.g. Chambery 11:00 UTC transition),
     // so bucketing by hour avoids tearing down the VectorTileLayer on every playback tick

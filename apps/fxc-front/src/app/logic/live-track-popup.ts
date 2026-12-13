@@ -14,7 +14,14 @@ import { formatUnit } from './units';
 
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-// Generates the content of the live tracking popup.
+/**
+ * Generates the HTML title and body content for a live tracking fix popup.
+ *
+ * @param trackId - Live track identifier.
+ * @param index - Zero-based fix index within the track arrays.
+ * @param units - User display units for altitude and speed.
+ * @returns Popup `{ title, content }` or `undefined` if the track is missing.
+ */
 export function popupContent(
   trackId: string,
   index: number,
@@ -28,7 +35,8 @@ export function popupContent(
   const flags = track.flags[index];
   const alt = track.alt[index];
   const speed = track.extra[index]?.speed;
-  const gndAlt = isGroundAltitudeValid(track.gndAlt[index]) ? track.gndAlt[index] : undefined;
+  const rawGndAlt = track.gndAlt?.[index];
+  const gndAlt = isGroundAltitudeValid(rawGndAlt) ? rawGndAlt : undefined;
   const date = new Date(track.timeSec[index] * 1000);
 
   const content: string[] = [
@@ -64,7 +72,7 @@ export function popupContent(
   content.push(`<i class="las la-satellite-dish"></i> ${getTrackerDisplayName(flags)}`);
 
   return {
-    title: track.name ?? 'unknown',
+    title: track.name || 'unknown',
     content: content.join('<br>'),
   };
 }

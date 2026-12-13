@@ -1,4 +1,4 @@
-import type { RuntimeTrack } from '@flyxc/common';
+import type { Track } from '@flyxc/common';
 import { extractGroupId } from '@flyxc/common';
 import { modalController } from '@ionic/core/components';
 import type { TemplateResult } from 'lit';
@@ -10,6 +10,7 @@ import { maybeHideSidePane } from '../../../flyxc';
 import { pushCurrentState } from '../../logic/history';
 import * as msg from '../../logic/messages';
 import * as app from '../../redux/app-slice';
+import { selectTrackColor } from '../../redux/selectors/active-track';
 import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
 import * as trackSlice from '../../redux/track-slice';
@@ -17,7 +18,7 @@ import * as trackSlice from '../../redux/track-slice';
 @customElement('track-modal')
 export class TrackModal extends connect(store)(LitElement) {
   @state()
-  private tracks: RuntimeTrack[] = [];
+  private tracks: Track[] = [];
   @state()
   private currentTrackId?: string;
 
@@ -39,17 +40,14 @@ export class TrackModal extends connect(store)(LitElement) {
       <ion-content>
         <ion-list>
           ${this.tracks.map(
-            (track: RuntimeTrack) =>
+            (track: Track) =>
               html`<ion-item
                 button
                 lines="full"
                 color=${track.id == this.currentTrackId ? 'primary' : ''}
                 @click=${() => this.handleSelect(track)}
               >
-                <i
-                  class="las la-user-astronaut la-2x"
-                  style=${`color: ${trackSlice.selectTrackColors(this.state)[track.id]}`}
-                ></i
+                <i class="las la-user-astronaut la-2x" style=${`color: ${selectTrackColor(this.state)(track)}`}></i
                 >${track.name}
                 <i
                   slot="end"
@@ -76,7 +74,7 @@ export class TrackModal extends connect(store)(LitElement) {
     return this;
   }
 
-  private async handleClose(e: Event, track: RuntimeTrack) {
+  private async handleClose(e: Event, track: Track) {
     e.preventDefault();
     e.stopPropagation();
     pushCurrentState();
@@ -91,7 +89,7 @@ export class TrackModal extends connect(store)(LitElement) {
     }
   }
 
-  private async handleSelect(track: RuntimeTrack) {
+  private async handleSelect(track: Track) {
     store.dispatch(trackSlice.setCurrentTrackId(track.id));
     await this.dismiss();
     await maybeHideSidePane();

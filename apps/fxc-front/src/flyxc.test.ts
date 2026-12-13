@@ -1,48 +1,9 @@
-import type { RuntimeTrack } from '@flyxc/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as app from './app/redux/app-slice';
+import { createMockLiveTrack, createMockTrack } from './app/redux/selectors/test-helpers';
 import { store } from './app/redux/store';
 import { MapsElement } from './flyxc';
-
-/**
- * Creates a mock RuntimeTrack.
- *
- * @param id - Track ID.
- * @param timeSec - Array of timestamps in seconds.
- * @param alt - Array of altitude values.
- * @returns Mock RuntimeTrack.
- */
-function createMockTrack(id: string, timeSec: number[], alt: number[]): RuntimeTrack {
-  return {
-    id,
-    name: `Pilot ${id}`,
-    isPostProcessed: true,
-    lat: timeSec.map(() => 45.0),
-    lon: timeSec.map(() => 6.0),
-    lookAtLat: timeSec.map(() => 45.0),
-    lookAtLon: timeSec.map(() => 6.0),
-    alt,
-    gndAlt: alt.map((a) => a - 200),
-    vx: timeSec.map(() => 10),
-    vz: timeSec.map(() => 1),
-    timeSec,
-    heading: timeSec.map(() => 0),
-    minAlt: Math.min(...alt),
-    maxAlt: Math.max(...alt),
-    minTimeSec: timeSec[0],
-    maxTimeSec: timeSec[timeSec.length - 1],
-    minLat: 45.0,
-    maxLat: 45.0,
-    minLon: 6.0,
-    maxLon: 6.0,
-    minVx: 10,
-    maxVx: 10,
-    minVz: 1,
-    maxVz: 1,
-    maxDistance: 100,
-  };
-}
 
 describe('MapsElement stateChanged multi-day track switching', () => {
   // Day 1: 1000..4000
@@ -128,6 +89,33 @@ describe('MapsElement stateChanged multi-day track switching', () => {
     expect(dispatchSpy).not.toHaveBeenCalledWith(app.setTimeSec(102500 + 99000));
     // And since 102500 is already within min/max, no setTimeSec dispatch is needed
     expect(dispatchSpy).not.toHaveBeenCalledWith(expect.objectContaining({ type: app.setTimeSec.type }));
+
+    dispatchSpy.mockRestore();
+  });
+
+  it('sets and preserves single-fix live track timestamp across subsequent state updates', () => {
+    const dispatchSpy = vi.spyOn(store, 'dispatch');
+    const singleFixLive = createMockLiveTrack(55, [50000], [1800]);
+
+    const state: any = {
+      app: { timeSec: 1000, loadingApi: false, chartYAxis: 0 },
+      track: { currentTrackId: undefined, tracks: { ids: [], entities: {} }, fetching: false },
+      liveTrack: {
+        currentLiveId: '55',
+        tracks: { ids: ['55'], entities: { '55': singleFixLive } },
+      },
+      units: {},
+      airspace: { showClasses: [], showTypes: [] },
+      planner: { enabled: false },
+    };
+
+    el.stateChanged(state);
+    expect(dispatchSpy).toHaveBeenCalledWith(app.setTimeSec(50000));
+
+    // Subsequent update with timeSec=50000 must not clamp to maxTimeSec=1 when chart has 0 tracks
+    dispatchSpy.mockClear();
+    el.stateChanged({ ...state, app: { ...state.app, timeSec: 50000 } });
+    expect(dispatchSpy).not.toHaveBeenCalled();
 
     dispatchSpy.mockRestore();
   });

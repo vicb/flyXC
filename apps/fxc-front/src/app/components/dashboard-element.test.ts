@@ -55,7 +55,7 @@ describe('DashboardElement', () => {
     el.remove();
   });
 
-  it('renders all metrics for runtime track with Vz and Vx', async () => {
+  it('renders all metrics for recorded track with Vz and Vx', async () => {
     const el = new DashboardElement();
     el.hasTrack = true;
     el.units = mockUnits;

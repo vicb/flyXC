@@ -1,15 +1,22 @@
 import type { AirspaceFilter } from '@flyxc/common';
-import { arrayMax, arrayMin, clamp, Flags, FREE_FLIGHT_FILTER, isAirspaceVisible, sampleAt } from '@flyxc/common';
+import {
+  clamp,
+  Flags,
+  FREE_FLIGHT_FILTER,
+  isAirspaceVisible,
+  isGroundAltitudeValid,
+  lerp,
+  sampleTrackGndAlt,
+} from '@flyxc/common';
 import { ticks } from 'd3-array';
 import type { CSSResult, PropertyValues, SVGTemplateResult, TemplateResult } from 'lit';
 import { css, html, LitElement, svg } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 import { guard } from 'lit/directives/guard.js';
-import { when } from 'lit/directives/when.js';
 
 import * as units from '../logic/units';
 import type { ChartTrack } from './chart-types';
-import { ChartYAxis } from './chart-types';
+import { ChartYAxis, getChartMaxTimeSec, getChartMaxY, getChartMinTimeSec, getChartMinY } from './chart-types';
 
 export { type ChartTrack, ChartYAxis };
 
@@ -85,8 +92,6 @@ export class ChartElement extends LitElement {
   @property({ attribute: false })
   chartYAxis: ChartYAxis = ChartYAxis.Altitude;
   @property({ attribute: false })
-  availableYAxes: ChartYAxis[] = [ChartYAxis.Altitude, ChartYAxis.Speed, ChartYAxis.Vario];
-  @property({ attribute: false })
   timeSec = 0;
   @property({ attribute: false })
   currentTrackId?: string;
@@ -102,11 +107,9 @@ export class ChartElement extends LitElement {
   units?: units.Units;
   @property({ attribute: false })
   airspaceFilter: AirspaceFilter = FREE_FLIGHT_FILTER;
-  @property({ type: Boolean })
-  isLiveTrack = false;
 
   private get isLive(): boolean {
-    return this.isLiveTrack || this.tracks.some((t) => t.isLive);
+    return this.tracks.some((t) => t.isLive);
   }
 
   @state()
@@ -132,84 +135,21 @@ export class ChartElement extends LitElement {
   private nextTimestampUpdate = 0;
   private sizeListener = () => this.updateSize();
 
+  // Bounds default to the values derived from `tracks` when not provided by the parent.
   private get computedMinY(): number {
-    if (this.minY != null) {
-      return this.minY;
-    }
-    if (this.tracks.length === 0) {
-      return 0;
-    }
-    switch (this.chartYAxis) {
-      case ChartYAxis.Speed: {
-        const mins = this.tracks.map((t) => t.minVx ?? (t.vx?.length ? arrayMin(t.vx) : 0));
-        return arrayMin(mins);
-      }
-      case ChartYAxis.Vario: {
-        const mins = this.tracks.map((t) => t.minVz ?? (t.vz?.length ? arrayMin(t.vz) : 0));
-        return arrayMin(mins);
-      }
-      default: {
-        const mins = this.tracks.map((t) => t.minAlt ?? (t.alt.length ? arrayMin(t.alt) : 0));
-        return arrayMin(mins);
-      }
-    }
+    return this.minY ?? getChartMinY(this.tracks, this.chartYAxis);
   }
 
   private get computedMaxY(): number {
-    if (this.maxY != null) {
-      return this.maxY;
-    }
-    if (this.tracks.length === 0) {
-      return 1;
-    }
-    switch (this.chartYAxis) {
-      case ChartYAxis.Speed: {
-        const maxs = this.tracks.map((t) => t.maxVx ?? (t.vx?.length ? arrayMax(t.vx) : 1));
-        return arrayMax(maxs);
-      }
-      case ChartYAxis.Vario: {
-        const maxs = this.tracks.map((t) => t.maxVz ?? (t.vz?.length ? arrayMax(t.vz) : 1));
-        return arrayMax(maxs);
-      }
-      default: {
-        const maxs = this.tracks.map((t) => t.maxAlt ?? (t.alt.length ? arrayMax(t.alt) : 1));
-        return arrayMax(maxs);
-      }
-    }
+    return this.maxY ?? getChartMaxY(this.tracks, this.chartYAxis);
   }
 
   private get computedMinTimeSec(): number {
-    if (this.minTimeSec != null) {
-      return this.minTimeSec;
-    }
-    if (this.tracks.length === 0) {
-      return 0;
-    }
-    const starts = this.tracks.map((t) => (t.minTimeSec ?? t.timeSec[0]) - (t.offsetSeconds ?? 0));
-    return arrayMin(starts);
+    return this.minTimeSec ?? getChartMinTimeSec(this.tracks);
   }
 
   private get computedMaxTimeSec(): number {
-    if (this.maxTimeSec != null) {
-      return this.maxTimeSec;
-    }
-    if (this.tracks.length === 0) {
-      return 1;
-    }
-    const ends = this.tracks.map((t) => (t.maxTimeSec ?? t.timeSec[t.timeSec.length - 1]) - (t.offsetSeconds ?? 0));
-    return arrayMax(ends);
-  }
-
-  // time is in seconds.
-  private getY(track: ChartTrack, timeSec: number): number {
-    switch (this.chartYAxis) {
-      case ChartYAxis.Speed:
-        return track.vx ? sampleAt(track.timeSec, track.vx, timeSec) : 0;
-      case ChartYAxis.Vario:
-        return track.vz ? sampleAt(track.timeSec, track.vz, timeSec) : 0;
-      default:
-        return sampleAt(track.timeSec, track.alt, timeSec);
-    }
+    return this.maxTimeSec ?? getChartMaxTimeSec(this.tracks);
   }
 
   private getYUnit(): units.DistanceUnit | units.SpeedUnit {
@@ -360,15 +300,30 @@ export class ChartElement extends LitElement {
         this.playbackTimeSec = this.timeSec;
         this.lastDispatchedRoundedSec = Math.round(this.timeSec);
       }
-      if (this.thumbElement) {
-        const x = String(this.getXAtTimeSec(this.timeSec));
-        this.thumbElement.setAttribute('x1', x);
-        this.thumbElement.setAttribute('x2', x);
-      }
+      // Only move the thumb when the time changes, without re-rendering.
+      this.positionThumb();
       changedProps.delete('timeSec');
     }
     // Note: `LitElement#shouldUpdate()` is always true
     return changedProps.size === 0 ? false : super.shouldUpdate(changedProps);
+  }
+
+  /**
+   * Re-positions the thumb after rendering, as the width and the time range may have changed.
+   */
+  protected updated(): void {
+    this.positionThumb();
+  }
+
+  /**
+   * Moves the thumb line to the X coordinate of the current `timeSec`.
+   */
+  private positionThumb(): void {
+    if (this.thumbElement) {
+      const x = String(this.getXAtTimeSec(this.timeSec));
+      this.thumbElement.setAttribute('x1', x);
+      this.thumbElement.setAttribute('x2', x);
+    }
   }
 
   protected render(): TemplateResult {
@@ -437,20 +392,11 @@ export class ChartElement extends LitElement {
         <line id="thumb" x1="0" x2="0" y2="100%"></line>
       </svg>
       <div id="ct">
-        ${when(
-          this.availableYAxes.length > 1,
-          () => html`
-            <select @change=${this.handleYChange}>
-              ${this.availableYAxes.map(
-                (axis) => html`
-                  <option value=${axis} ?selected=${this.chartYAxis === axis}>
-                    ${axis === ChartYAxis.Altitude ? 'Altitude' : axis === ChartYAxis.Speed ? 'Speed' : 'Vario'}
-                  </option>
-                `,
-              )}
-            </select>
-          `,
-        )}
+        <select @change=${this.handleYChange}>
+          <option value=${ChartYAxis.Altitude} ?selected=${this.chartYAxis === ChartYAxis.Altitude}>Altitude</option>
+          <option value=${ChartYAxis.Speed} ?selected=${this.chartYAxis === ChartYAxis.Speed}>Speed</option>
+          <option value=${ChartYAxis.Vario} ?selected=${this.chartYAxis === ChartYAxis.Vario}>Vario</option>
+        </select>
         <div class="control">
           <i
             class="la la-2x la-chevron-down"
@@ -506,38 +452,61 @@ export class ChartElement extends LitElement {
     const displayGndAlt = this.tracks.length == 1 && this.chartYAxis == ChartYAxis.Altitude;
 
     this.tracks.forEach((track) => {
+      const times = track.timeSec;
+      const len = times.length;
       // At least 2 points are required to define a line segment on the chart.
-      if (track.timeSec.length < 2) {
+      if (len < 2) {
         return;
       }
       // Span of the track on the X axis.
       const offsetSeconds = track.offsetSeconds ?? 0;
-      const minX = this.getXAtTimeSec(track.timeSec[0], offsetSeconds);
-      const maxX = this.getXAtTimeSec(track.timeSec[track.timeSec.length - 1], offsetSeconds);
+      const minX = this.getXAtTimeSec(times[0], offsetSeconds);
+      const maxX = this.getXAtTimeSec(times[len - 1], offsetSeconds);
+
+      const ySeries =
+        this.chartYAxis === ChartYAxis.Speed ? track.vx : this.chartYAxis === ChartYAxis.Vario ? track.vz : track.alt;
+      const trackGndAlt = displayGndAlt && track.gndAlt?.length === len ? track.gndAlt : undefined;
 
       const trackPoints: [number, number][] = [];
-      const gndPoints: [number, number][] = [[minX, Math.round(this.getYAtHeight(this.computedMinY) * 10) / 10]];
+      const gndPoints: [number, number][] | undefined = trackGndAlt
+        ? [[minX, Math.round(this.getYAtHeight(this.computedMinY) * 10) / 10]]
+        : undefined;
 
-      if (displayGndAlt && track.gndAlt && track.airspaces) {
+      if (trackGndAlt && track.airspaces) {
         paths.push(...this.airspacePaths(track));
       }
-      // Sample all horizontal pixels across the track span up to maxX.
+
+      // Single monotonic cursor across pixels: O(N + W) with zero per-pixel binary searches.
+      let idx = 0;
       for (let x = minX; x <= maxX; x++) {
         const timeSec = this.getTimeSecAtX(x) + offsetSeconds;
-        const y = this.getY(track, timeSec);
+        while (idx + 1 < len && times[idx + 1] <= timeSec) {
+          idx++;
+        }
+        const nextIdx = idx + 1 < len && timeSec > times[idx] ? idx + 1 : idx;
+        const t1 = times[idx];
+        const t2 = times[nextIdx];
+        const w = t1 === t2 ? 0 : (timeSec - t1) / (t2 - t1);
+
+        const y = ySeries ? lerp(ySeries[idx], ySeries[nextIdx], w) : 0;
         trackPoints.push([x, Math.round(this.getYAtHeight(y) * 10) / 10]);
-        if (displayGndAlt && track.gndAlt) {
-          const gndAlt = sampleAt(track.timeSec, track.gndAlt, timeSec);
+
+        if (trackGndAlt && gndPoints) {
+          const rawBefore = trackGndAlt[idx];
+          const rawAfter = trackGndAlt[nextIdx];
+          const gBefore = isGroundAltitudeValid(rawBefore) ? rawBefore : track.alt[idx];
+          const gAfter = isGroundAltitudeValid(rawAfter) ? rawAfter : track.alt[nextIdx];
+          const gndAlt = lerp(gBefore, gAfter, w);
           gndPoints.push([x, Math.round(this.getYAtHeight(gndAlt) * 10) / 10]);
         }
       }
       // When minX equals maxX, append the end fix to guarantee at least two path coordinates.
       if (trackPoints.length === 1) {
-        const yEnd = this.getY(track, track.timeSec[track.timeSec.length - 1]);
+        const yEnd = ySeries ? ySeries[len - 1] : 0;
         trackPoints.push([maxX, Math.round(this.getYAtHeight(yEnd) * 10) / 10]);
       }
-      gndPoints.push([maxX, Math.round(this.getYAtHeight(this.computedMinY) * 10) / 10]);
-      if (displayGndAlt && track.gndAlt) {
+      if (gndPoints) {
+        gndPoints.push([maxX, Math.round(this.getYAtHeight(this.computedMinY) * 10) / 10]);
         paths.push(svg`<path class=gnd d=${`M${pointsToSvgPath(gndPoints)}`}></path>`);
       }
       const trackColor = track.color ?? 'black';
@@ -658,7 +627,8 @@ export class ChartElement extends LitElement {
 
     for (let x = startX; x < endX; x++) {
       const timeSec = this.getTimeSecAtX(x);
-      const gndAlt = sampleAt(track.timeSec, track.gndAlt, timeSec);
+      // Airspaces are only drawn when `gndAlt` matches the track: sampling always returns a value.
+      const gndAlt = sampleTrackGndAlt(track, timeSec)!;
       let altitude = alt + gndAlt;
       altitude = Math.min(clampTo.maxAlt, altitude);
       altitude = Math.max(clampTo.minAlt, altitude);

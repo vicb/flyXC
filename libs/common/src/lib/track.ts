@@ -1,7 +1,8 @@
 import type * as protos from '../protos';
 import { isGroundAltitudeValid } from './altitude';
+import { approximateDistanceSquared } from './distance';
 import { TRACK_GAP_MIN } from './live-track';
-import { findIndexes, lerp, lerpAngleDegree, lerpLonDegree } from './math';
+import { findIndexes, lerp, lerpLonDegree } from './math';
 
 /**
  * Minimal parallel-array track fixes shared by parsers, elevation, airspaces, and storage.
@@ -20,7 +21,7 @@ export interface TrackFixes {
 }
 
 /**
- * Single point snapshot returned on demand by `getTrackFix()` or `sampleTrack()`.
+ * Single point snapshot returned by `sampleTrack()`.
  */
 export interface TrackFix {
   /** Latitude in decimal degrees. */
@@ -37,16 +38,6 @@ export interface TrackFix {
   vx?: number;
   /** Vertical speed (variometer) in m/s. */
   vz?: number;
-  /** Heading in degrees. */
-  heading?: number;
-  /** Filtered camera look-at latitude in decimal degrees. */
-  lookAtLat?: number;
-  /** Filtered camera look-at longitude in decimal degrees. */
-  lookAtLon?: number;
-  /** Bitwise live-tracking flags. */
-  flags?: number;
-  /** Optional text message attached to this fix. */
-  message?: string;
 }
 
 /**
@@ -71,8 +62,11 @@ export interface TrackBounds {
   minLon: number;
   /** Maximum longitude in decimal degrees. */
   maxLon: number;
-  /** Maximum distance in meters between any two consecutive fixes (when precomputed). */
-  maxDistance?: number;
+  /**
+   * Maximum distance in meters between any two consecutive fixes,
+   * using the equirectangular approximation (`approximateDistanceSquared`) also used by `findClosestFix`.
+   */
+  maxDistance: number;
   /** Minimum horizontal speed in km/h (if `vx` is present). */
   minVx?: number;
   /** Maximum horizontal speed in km/h (if `vx` is present). */
@@ -129,8 +123,9 @@ export interface LiveTrack extends Track {
 }
 
 /**
- * Computes spatial, temporal, ground-elevation, and optional telemetry bounds in a single pass
- * (without computing `maxDistance`).
+ * Computes spatial, temporal, ground-elevation, step-distance, and optional telemetry bounds in a single pass.
+ *
+ * `maxDistance` uses the allocation-free equirectangular approximation and a single `Math.sqrt`.
  *
  * @param track - Parallel coordinate/time arrays and optional `vx` / `vz` arrays.
  * @returns Computed `TrackBounds` object.
@@ -149,6 +144,7 @@ export function computeTrackBounds(track: TrackFixes & { vx?: number[]; vz?: num
       maxLat: 0,
       minLon: 0,
       maxLon: 0,
+      maxDistance: 0,
       minVx: undefined,
       maxVx: undefined,
       minVz: undefined,
@@ -162,6 +158,7 @@ export function computeTrackBounds(track: TrackFixes & { vx?: number[]; vz?: num
   let maxLat = lat[0];
   let minLon = lon[0];
   let maxLon = lon[0];
+  let maxDistanceSq = 0;
 
   const hasGndAlt = gndAlt != null && gndAlt.length === len;
   let minGndAlt = hasGndAlt && isGroundAltitudeValid(gndAlt[0]) ? gndAlt[0] : Infinity;
@@ -186,6 +183,9 @@ export function computeTrackBounds(track: TrackFixes & { vx?: number[]; vz?: num
     const lo = lon[i];
     if (lo < minLon) minLon = lo;
     if (lo > maxLon) maxLon = lo;
+
+    const distanceSq = approximateDistanceSquared(lat[i - 1], lon[i - 1], la, lo);
+    if (distanceSq > maxDistanceSq) maxDistanceSq = distanceSq;
 
     if (hasGndAlt) {
       const g = gndAlt[i];
@@ -215,39 +215,11 @@ export function computeTrackBounds(track: TrackFixes & { vx?: number[]; vz?: num
     maxLat,
     minLon,
     maxLon,
+    maxDistance: Math.sqrt(maxDistanceSq),
     minVx: hasVx ? minVx : undefined,
     maxVx: hasVx ? maxVx : undefined,
     minVz: hasVz ? minVz : undefined,
     maxVz: hasVz ? maxVz : undefined,
-  };
-}
-
-/**
- * Returns a single fix snapshot at the given index, converting invalid ground-altitude sentinels to `undefined`.
- *
- * @param track - The track to read from.
- * @param index - Zero-based fix index.
- * @returns The `TrackFix` at `index`, or `undefined` if out of bounds.
- */
-export function getTrackFix(track: Track, index: number): TrackFix | undefined {
-  if (index < 0 || index >= track.timeSec.length) {
-    return undefined;
-  }
-
-  const rawGnd = track.gndAlt?.[index];
-  return {
-    lat: track.lat[index],
-    lon: track.lon[index],
-    alt: track.alt[index],
-    timeSec: track.timeSec[index],
-    gndAlt: isGroundAltitudeValid(rawGnd) ? rawGnd : undefined,
-    vx: track.vx?.[index] ?? track.extra?.[index]?.speed,
-    vz: track.vz?.[index],
-    heading: track.heading?.[index],
-    lookAtLat: track.lookAtLat?.[index],
-    lookAtLon: track.lookAtLon?.[index],
-    flags: track.flags?.[index],
-    message: track.extra?.[index]?.message,
   };
 }
 
@@ -275,9 +247,6 @@ function interpolateGndAltAtIndices(
     return lerp(gBefore, gAfter, w);
   }
 
-  if (beforeIndex === afterIndex) {
-    return validBefore ? rawBefore : undefined;
-  }
   if (validBefore && validAfter) {
     return lerp(rawBefore, rawAfter, w);
   }
@@ -288,11 +257,12 @@ function interpolateGndAltAtIndices(
  * Samples ground altitude at a given timestamp, safely handling `NO_GROUND_ALTITUDE` sentinel values.
  *
  * @param track - Track fixes containing `timeSec`, `alt`, and optional `gndAlt`.
+ * Invalid sentinel endpoints are replaced with the flight `alt` before interpolating (prevents blending toward 9999).
+ *
  * @param timeSec - Target timestamp in epoch seconds.
- * @param fallbackToAlt - When `true`, replaces invalid sentinel endpoints with flight `alt` before interpolating (prevents blending toward 9999).
- * @returns Sampled ground elevation in meters, or `undefined` if ground elevation is unavailable.
+ * @returns Sampled ground elevation in meters, or `undefined` if `gndAlt` is unavailable.
  */
-export function sampleTrackGndAlt(track: TrackFixes, timeSec: number, fallbackToAlt = true): number | undefined {
+export function sampleTrackGndAlt(track: TrackFixes, timeSec: number): number | undefined {
   if (!track.gndAlt || track.gndAlt.length !== track.timeSec.length || track.timeSec.length === 0) {
     return undefined;
   }
@@ -300,7 +270,7 @@ export function sampleTrackGndAlt(track: TrackFixes, timeSec: number, fallbackTo
   const t1 = track.timeSec[beforeIndex];
   const t2 = track.timeSec[afterIndex];
   const w = t1 === t2 ? 0 : (timeSec - t1) / (t2 - t1);
-  return interpolateGndAltAtIndices(track, beforeIndex, afterIndex, w, fallbackToAlt);
+  return interpolateGndAltAtIndices(track, beforeIndex, afterIndex, w, true);
 }
 
 /**
@@ -333,14 +303,11 @@ export function sampleTrackLatLonAlt(
  *
  * @param track - The track to sample.
  * @param timeSec - Target timestamp in epoch seconds.
- * @param opts - Sampling options (`fallbackGndToAlt` defaults to `true`).
+ * @param fallbackGndToAlt - Whether invalid ground altitudes are replaced with the flight altitude before
+ *   interpolating (see `sampleTrackGndAlt`). When `false`, `gndAlt` is `undefined` unless both endpoints are valid.
  * @returns Interpolated `TrackFix`, or `undefined` if the track is empty.
  */
-export function sampleTrack(
-  track: Track,
-  timeSec: number,
-  opts?: { fallbackGndToAlt?: boolean },
-): TrackFix | undefined {
+export function sampleTrack(track: Track, timeSec: number, fallbackGndToAlt = true): TrackFix | undefined {
   const len = track.timeSec.length;
   if (len === 0) {
     return undefined;
@@ -350,52 +317,27 @@ export function sampleTrack(
   const t1 = track.timeSec[beforeIndex];
   const t2 = track.timeSec[afterIndex];
   const w = t1 === t2 ? 0 : (timeSec - t1) / (t2 - t1);
-  const fallbackGndToAlt = opts?.fallbackGndToAlt ?? true;
-
-  const lat = lerp(track.lat[beforeIndex], track.lat[afterIndex], w);
-  const lon = lerpLonDegree(track.lon[beforeIndex], track.lon[afterIndex], w);
-  const alt = lerp(track.alt[beforeIndex], track.alt[afterIndex], w);
-  const gndAlt = interpolateGndAltAtIndices(track, beforeIndex, afterIndex, w, fallbackGndToAlt);
-
-  const vx = track.vx && track.vx.length === len ? lerp(track.vx[beforeIndex], track.vx[afterIndex], w) : undefined;
-  const vz = track.vz && track.vz.length === len ? lerp(track.vz[beforeIndex], track.vz[afterIndex], w) : undefined;
-  const heading =
-    track.heading && track.heading.length === len
-      ? lerpAngleDegree(track.heading[beforeIndex], track.heading[afterIndex], w)
-      : undefined;
-  const lookAtLat =
-    track.lookAtLat && track.lookAtLat.length === len
-      ? lerp(track.lookAtLat[beforeIndex], track.lookAtLat[afterIndex], w)
-      : undefined;
-  const lookAtLon =
-    track.lookAtLon && track.lookAtLon.length === len
-      ? lerpLonDegree(track.lookAtLon[beforeIndex], track.lookAtLon[afterIndex], w)
-      : undefined;
 
   return {
-    lat,
-    lon,
-    alt,
+    lat: lerp(track.lat[beforeIndex], track.lat[afterIndex], w),
+    lon: lerpLonDegree(track.lon[beforeIndex], track.lon[afterIndex], w),
+    alt: lerp(track.alt[beforeIndex], track.alt[afterIndex], w),
     timeSec,
-    gndAlt,
-    vx,
-    vz,
-    heading,
-    lookAtLat,
-    lookAtLon,
+    gndAlt: interpolateGndAltAtIndices(track, beforeIndex, afterIndex, w, fallbackGndToAlt),
+    vx: track.vx?.length === len ? lerp(track.vx[beforeIndex], track.vx[afterIndex], w) : undefined,
+    vz: track.vz?.length === len ? lerp(track.vz[beforeIndex], track.vz[afterIndex], w) : undefined,
   };
 }
 
 /**
  * Returns the starting index of the last segment in a track.
- * A track is split into segments when there is a gap strictly greater than `gapMin` minutes.
+ * A track is split into segments when there is a gap strictly greater than `TRACK_GAP_MIN` minutes.
  *
  * @param timeSec - Array of fix timestamps in epoch seconds.
- * @param gapMin - Maximum gap duration in minutes before starting a new segment (defaults to `TRACK_GAP_MIN`).
  * @returns The start index of the last segment (`0` if no gap exists).
  */
-export function getLastSegmentStartIndex(timeSec: number[], gapMin = TRACK_GAP_MIN): number {
-  const maxGapSec = gapMin * 60;
+export function getLastSegmentStartIndex(timeSec: number[]): number {
+  const maxGapSec = TRACK_GAP_MIN * 60;
   for (let i = timeSec.length - 1; i > 0; i--) {
     if (timeSec[i] - timeSec[i - 1] > maxGapSec) {
       return i;
@@ -405,56 +347,50 @@ export function getLastSegmentStartIndex(timeSec: number[], gapMin = TRACK_GAP_M
 }
 
 /**
- * Returns a copy of `track` sliced to `[startIndex, endIndex)`, reindexing `extra` entries, dropping `gndAlt`
- * if no valid ground elevation remains, and recomputing bounds (`maxDistance` is preserved from `track` as a valid upper bound).
+ * Slices an optional per-fix array, ignoring arrays whose length differs from the track.
+ */
+function sliceOptional(values: number[] | undefined, len: number, start: number): number[] | undefined {
+  return values?.length === len ? values.slice(start) : undefined;
+}
+
+/**
+ * Returns a copy of `track` from `startIndex` to the end, reindexing `extra` entries, dropping `gndAlt`
+ * if no valid ground elevation remains, and recomputing all bounds (including `maxDistance`) for the slice.
  *
  * @param track - Source track to slice.
  * @param startIndex - Inclusive start index.
- * @param endIndex - Exclusive end index (defaults to `track.timeSec.length`).
  * @returns Sliced track with updated bounds (or the original `track` if the slice covers the full range).
  */
-export function sliceTrack<T extends Track>(track: T, startIndex: number, endIndex = track.timeSec.length): T {
+export function sliceTrack<T extends Track>(track: T, startIndex: number): T {
   const len = track.timeSec.length;
   const start = Math.max(0, startIndex);
-  const end = Math.min(len, endIndex);
-  if (start === 0 && end === len) {
+  if (start === 0) {
     return track;
   }
 
-  const timeSec = start >= end ? [] : track.timeSec.slice(start, end);
-  const lat = start >= end ? [] : track.lat.slice(start, end);
-  const lon = start >= end ? [] : track.lon.slice(start, end);
-  const alt = start >= end ? [] : track.alt.slice(start, end);
-
-  const slicedGnd = track.gndAlt?.length === len && start < end ? track.gndAlt.slice(start, end) : undefined;
-
-  const vx = track.vx?.length === len ? (start >= end ? [] : track.vx.slice(start, end)) : undefined;
-  const vz = track.vz?.length === len ? (start >= end ? [] : track.vz.slice(start, end)) : undefined;
-  const heading = track.heading?.length === len ? (start >= end ? [] : track.heading.slice(start, end)) : undefined;
-  const lookAtLat =
-    track.lookAtLat?.length === len ? (start >= end ? [] : track.lookAtLat.slice(start, end)) : undefined;
-  const lookAtLon =
-    track.lookAtLon?.length === len ? (start >= end ? [] : track.lookAtLon.slice(start, end)) : undefined;
-  const flags = track.flags?.length === len ? (start >= end ? [] : track.flags.slice(start, end)) : undefined;
+  const timeSec = track.timeSec.slice(start);
+  const lat = track.lat.slice(start);
+  const lon = track.lon.slice(start);
+  const alt = track.alt.slice(start);
+  const slicedGnd = sliceOptional(track.gndAlt, len, start);
+  const vx = sliceOptional(track.vx, len, start);
+  const vz = sliceOptional(track.vz, len, start);
 
   let extra: Record<number, protos.LiveExtra> | undefined;
   if (track.extra) {
     extra = {};
-    if (start < end) {
-      for (const index in track.extra) {
-        const srcIndex = Number(index);
-        if (srcIndex >= start && srcIndex < end) {
-          const item = track.extra[srcIndex];
-          if (item) {
-            extra[srcIndex - start] = item;
-          }
+    for (const index in track.extra) {
+      const srcIndex = Number(index);
+      if (srcIndex >= start) {
+        const item = track.extra[srcIndex];
+        if (item) {
+          extra[srcIndex - start] = item;
         }
       }
     }
   }
 
   const bounds = computeTrackBounds({ lat, lon, alt, timeSec, gndAlt: slicedGnd, vx, vz });
-  const gndAlt = bounds.minGndAlt != null ? slicedGnd : undefined;
 
   return {
     ...track,
@@ -463,27 +399,25 @@ export function sliceTrack<T extends Track>(track: T, startIndex: number, endInd
     lon,
     alt,
     timeSec,
-    gndAlt,
+    gndAlt: bounds.minGndAlt != null ? slicedGnd : undefined,
     vx,
     vz,
-    heading,
-    lookAtLat,
-    lookAtLon,
-    flags,
+    heading: sliceOptional(track.heading, len, start),
+    lookAtLat: sliceOptional(track.lookAtLat, len, start),
+    lookAtLon: sliceOptional(track.lookAtLon, len, start),
+    // Live tracks require `flags`, which is empty when the tracker does not report any.
+    flags: track.flags && (sliceOptional(track.flags, len, start) ?? []),
     extra,
   };
 }
 
 /**
- * Returns the active segment of a track (the last segment after any gap strictly greater than `gapMin` minutes).
+ * Returns the active segment of a track (the last segment after any gap strictly greater than `TRACK_GAP_MIN`
+ * minutes).
  *
  * @param track - Full track.
- * @param gapMin - Maximum gap duration in minutes (defaults to `TRACK_GAP_MIN`).
  * @returns Track representing only the last segment, or the original track if no gap exists.
  */
-export function getActiveTrackSegment<T extends Track>(track: T, gapMin = TRACK_GAP_MIN): T {
-  if (track.timeSec.length === 0) {
-    return track;
-  }
-  return sliceTrack(track, getLastSegmentStartIndex(track.timeSec, gapMin));
+export function getActiveTrackSegment<T extends Track>(track: T): T {
+  return sliceTrack(track, getLastSegmentStartIndex(track.timeSec));
 }

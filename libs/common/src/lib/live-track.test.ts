@@ -1,13 +1,11 @@
 import { LiveTrack } from '../protos/live-track';
 import {
-  diffDecodeLiveTrackToTrack,
   differentialDecodeLiveTrack,
   differentialEncodeLiveTrack,
   getLastMessage,
   getLiveTrackId,
   isEmergencyTrack,
   IsSimplifiableFix,
-  liveProtoToTrack,
   LiveTrackFlag,
   mergeLiveTracks,
   NO_GROUND_ALTITUDE,
@@ -631,31 +629,6 @@ describe('simplifyLiveTrack', () => {
     } as any;
     simplifyLiveTrack(track, 10);
     expect(track.gndAlt).toEqual([NO_GROUND_ALTITUDE, NO_GROUND_ALTITUDE]);
-  });
-
-  it('recomputes TrackBounds when simplifying a unified LiveTrack', () => {
-    const unified = liveProtoToTrack(
-      LiveTrack.create({
-        id: 1,
-        timeSec: [0, 5, 10],
-        lat: [45, 48, 46],
-        lon: [6, 9, 7],
-        alt: [1000, 3000, 1200],
-        gndAlt: [500, 400, 600],
-        flags: [LiveTrackFlag.Valid, LiveTrackFlag.Valid, LiveTrackFlag.Valid],
-        extra: {},
-      }),
-    );
-    expect(unified.maxAlt).toBe(3000);
-    expect(unified.maxLat).toBe(48);
-    expect(unified.minGndAlt).toBe(400);
-
-    simplifyLiveTrack(unified, 10);
-
-    expect(unified.timeSec).toEqual([0, 10]);
-    expect(unified.maxAlt).toBe(1200);
-    expect(unified.maxLat).toBe(46);
-    expect(unified.minGndAlt).toBe(500);
   });
 });
 
@@ -1492,103 +1465,10 @@ describe('sliceLiveTrackByTime', () => {
   });
 });
 
-describe('getLiveTrackId and liveProtoToTrack', () => {
+describe('getLiveTrackId', () => {
   it('extracts string IDs from numeric or string proto fields', () => {
     expect(getLiveTrackId({ id: 42 })).toBe('42');
     expect(getLiveTrackId({ idStr: 'aviant-1' })).toBe('aviant-1');
     expect(getLiveTrackId({})).toBe('');
-  });
-
-  it('converts protos.LiveTrack to unified LiveTrack with bounds and zero-copy gndAlt', () => {
-    const gndAlt = [500, NO_GROUND_ALTITUDE];
-    const proto: LiveTrack = {
-      id: 42,
-      name: 'Live Pilot',
-      lat: [45.0, 45.1],
-      lon: [6.0, 6.1],
-      alt: [1200, 1400],
-      gndAlt,
-      timeSec: [1000, 1060],
-      flags: [trackerIdByName.inreach, trackerIdByName.inreach | LiveTrackFlag.Emergency],
-      extra: { 1: { speed: 35, message: 'SOS' } },
-      lastOutlierFixSec: 900,
-    };
-
-    const unified = liveProtoToTrack(proto);
-    expect(unified.id).toBe('42');
-    expect(unified.name).toBe('Live Pilot');
-    expect(unified.isLive).toBe(true);
-    expect(unified.gndAlt).toBe(gndAlt);
-    expect(unified.minGndAlt).toBe(500);
-    expect(unified.minAlt).toBe(1200);
-    expect(unified.maxAlt).toBe(1400);
-    expect(unified.minTimeSec).toBe(1000);
-    expect(unified.maxTimeSec).toBe(1060);
-    expect(unified.lastOutlierFixSec).toBe(900);
-    expect(isEmergencyTrack(unified)).toBe(true);
-    expect(getLastMessage(unified)).toEqual({ timeSec: 1060, text: 'SOS' });
-  });
-
-  it('sets gndAlt to undefined when all ground altitudes are invalid sentinels', () => {
-    const proto: LiveTrack = {
-      idStr: 'aviant-9',
-      lat: [45.0, 45.1],
-      lon: [6.0, 6.1],
-      alt: [1200, 1400],
-      gndAlt: [NO_GROUND_ALTITUDE, 10001],
-      timeSec: [1000, 1060],
-      flags: [0, 0],
-      extra: {},
-    };
-
-    const unified = liveProtoToTrack(proto);
-    expect(unified.id).toBe('aviant-9');
-    expect(unified.gndAlt).toBeUndefined();
-    expect(unified.minGndAlt).toBeUndefined();
-  });
-
-  it('decodes LiveDifferentialTrack directly to unified LiveTrack and merges without forcing gndAlt', () => {
-    const diff = differentialEncodeLiveTrack(
-      {
-        lat: [45.0, 45.1],
-        lon: [6.0, 6.1],
-        alt: [1200, 1400],
-        gndAlt: [NO_GROUND_ALTITUDE, NO_GROUND_ALTITUDE],
-        timeSec: [1000, 1060],
-        flags: [LiveTrackFlag.Valid, LiveTrackFlag.Valid],
-        extra: {},
-      },
-      42,
-      'Direct Pilot',
-    );
-
-    const unified1 = diffDecodeLiveTrackToTrack(diff);
-    expect(unified1.id).toBe('42');
-    expect(unified1.name).toBe('Direct Pilot');
-    expect(unified1.isLive).toBe(true);
-    expect(unified1.gndAlt).toBeUndefined();
-    expect(unified1.minTimeSec).toBe(1000);
-    expect(unified1.maxTimeSec).toBe(1060);
-
-    const diff2 = differentialEncodeLiveTrack(
-      {
-        lat: [45.2],
-        lon: [6.2],
-        alt: [1500],
-        gndAlt: [NO_GROUND_ALTITUDE],
-        timeSec: [1120],
-        flags: [LiveTrackFlag.Valid],
-        extra: {},
-      },
-      42,
-      'Direct Pilot',
-    );
-    const unified2 = diffDecodeLiveTrackToTrack(diff2);
-    const merged = mergeLiveTracks(unified1, unified2);
-    expect(merged.isLive).toBe(true);
-    expect(merged.gndAlt).toBeUndefined();
-    expect(merged.timeSec).toEqual([1000, 1060, 1120]);
-    expect(merged.maxTimeSec).toBe(1120);
-    expect(merged.maxAlt).toBe(1500);
   });
 });

@@ -16,9 +16,9 @@ import { controlStyle } from '../styles/control-style';
 /**
  * Map control element displaying the active pilot's name and track color.
  *
- * Automatically connects to Redux to select either the active live pilot or runtime track pilot.
+ * Automatically connects to Redux to select either the active live pilot or recorded track pilot.
  * Clicking the control opens `<live-modal>` if a live track is selected, or `<track-modal>` if a
- * runtime track is active.
+ * recorded track is active.
  */
 @customElement('name-ctrl-element')
 export class NameElement extends connect(store)(LitElement) {
@@ -84,7 +84,7 @@ export class NameElement extends connect(store)(LitElement) {
   }
 
   /**
-   * Opens either the live track modal or the runtime track modal depending on the active track type.
+   * Opens either the live track modal or the recorded track modal depending on the active track type.
    */
   private async handleSelect(): Promise<void> {
     const isLive = this.isLive ?? this.stateIsLive;

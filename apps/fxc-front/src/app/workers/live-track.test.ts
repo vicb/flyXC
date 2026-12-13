@@ -1,7 +1,7 @@
 import { differentialEncodeLiveTrack, protos } from '@flyxc/common';
 import { describe, expect, it, vi } from 'vitest';
 
-import * as liveTrackLogic from '../logic/live-track';
+import * as liveTrackGeoJson from '../logic/live-track-geojson';
 import { createLiveTrackMessageHandler } from './live-track';
 
 function encodeGroup(tracks: Array<{ id: number; name: string; track: protos.LiveTrack }>): ArrayBuffer {
@@ -14,7 +14,7 @@ function encodeGroup(tracks: Array<{ id: number; name: string; track: protos.Liv
 
 describe('createLiveTrackMessageHandler', () => {
   it('retains tracks in the worker, caches unchanged GeoJSON features, and drops expired tracks', () => {
-    const spy = vi.spyOn(liveTrackLogic, 'trackToFeatures');
+    const spy = vi.spyOn(liveTrackGeoJson, 'trackToFeatures');
     try {
       const handle = createLiveTrackMessageHandler();
 
@@ -52,6 +52,7 @@ describe('createLiveTrackMessageHandler', () => {
         1100,
       );
       expect(res1.tracks).toHaveLength(2);
+      expect(res1.tracks[0].isLive).toBe(true);
       expect(spy).toHaveBeenCalledTimes(2);
 
       // Incremental update with delta only for Pilot 1: Pilot 2's features are reused from cache.
@@ -74,12 +75,15 @@ describe('createLiveTrackMessageHandler', () => {
         1200,
       );
       expect(res2.tracks).toHaveLength(2);
-      expect(res2.tracks.find((t) => t.id === 1)?.timeSec).toEqual([1000, 1060, 1120]);
+      expect(res2.tracks.find((t) => t.id === '1')?.timeSec).toEqual([1000, 1060, 1120]);
       expect(new Set(res2.geojson.features.map((f: any) => f.properties.pilotId ?? f.properties.id))).toEqual(
         new Set(['1', '2']),
       );
       expect(spy).toHaveBeenCalledTimes(1);
-      expect(spy.mock.calls[0][0].id).toBe(1);
+      expect(spy.mock.calls[0][0].id).toBe('1');
+      // The unified track of the unchanged pilot is reused as-is (no new conversion nor bounds pass).
+      expect(res2.tracks.find((t) => t.id === '2')).toBe(res1.tracks.find((t) => t.id === '2'));
+      expect(res2.tracks.find((t) => t.id === '2')?.maxTimeSec).toBe(1060);
 
       // Advance time past Pilot 2's fixes (last fix at 1060) -> Pilot 2 is dropped, Pilot 1 is trimmed once.
       spy.mockClear();
@@ -91,7 +95,7 @@ describe('createLiveTrackMessageHandler', () => {
         },
         4700,
       );
-      expect(res3.tracks.map((t) => t.id)).toEqual([1]);
+      expect(res3.tracks.map((t) => t.id)).toEqual(['1']);
       expect(spy).toHaveBeenCalledTimes(1);
 
       // Subsequent empty incremental tick without trimming -> Pilot 1's features are reused from cache.
@@ -104,7 +108,7 @@ describe('createLiveTrackMessageHandler', () => {
         },
         4710,
       );
-      expect(res4.tracks.map((t) => t.id)).toEqual([1]);
+      expect(res4.tracks.map((t) => t.id)).toEqual(['1']);
       expect(spy).not.toHaveBeenCalled();
     } finally {
       spy.mockRestore();

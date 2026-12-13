@@ -13,14 +13,23 @@ describe('popupContent', () => {
 
   it('HTML-escapes tracker messages', () => {
     vi.spyOn(liveTrackSelectors, 'selectById').mockReturnValue({
-      id: 42,
-      idStr: '42',
+      id: '42',
       name: 'Pilot',
+      isLive: true,
       timeSec: [1700000000],
       lat: [45.1],
       lon: [6.2],
       alt: [1200],
       gndAlt: [NO_GROUND_ALTITUDE],
+      minLat: 45.1,
+      maxLat: 45.1,
+      minLon: 6.2,
+      maxLon: 6.2,
+      minAlt: 1200,
+      maxAlt: 1200,
+      minTimeSec: 1700000000,
+      maxTimeSec: 1700000000,
+      maxDistance: 0,
       flags: [trackerIdByName.flyme],
       extra: { 0: { message: 'Hi <img src=x onerror=alert(1)> & "ok"' } },
     });

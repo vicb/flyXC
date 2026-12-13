@@ -1,7 +1,7 @@
 import { classifyRingsFlat, type Feature } from '@flyxc/vector-tile';
 
 import { METERS_PER_DEG_LAT } from './distance';
-import type { Point } from './runtime-track';
+import type { Point } from './track-proto';
 
 /**
  * 2D bounding box representing minimum and maximum coordinates.

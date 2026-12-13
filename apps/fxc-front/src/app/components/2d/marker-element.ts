@@ -1,5 +1,5 @@
 import type * as common from '@flyxc/common';
-import { round } from '@flyxc/common';
+import { round, sampleTrackLatLonAlt } from '@flyxc/common';
 import type { PropertyValues } from 'lit';
 import { html, LitElement, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
@@ -7,7 +7,7 @@ import { ref } from 'lit/directives/ref.js';
 import { connect } from 'pwa-helpers';
 
 import * as units from '../../logic/units';
-import { selectTrackLatLonAlt } from '../../redux/selectors/position';
+import { selectTrackColor } from '../../redux/selectors/active-track';
 import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
 import * as track from '../../redux/track-slice';
@@ -23,7 +23,7 @@ export class MarkerElement extends connect(store)(LitElement) {
   @property({ attribute: false })
   timeSec = 0;
   @property({ attribute: false })
-  track?: common.RuntimeTrack;
+  track?: common.Track;
 
   @state()
   private active = false;
@@ -41,7 +41,7 @@ export class MarkerElement extends connect(store)(LitElement) {
     if (this.track) {
       const id = this.track.id;
       this.offsetSeconds = track.selectOffsetSeconds(state)[id] ?? 0;
-      this.color = track.selectTrackColors(state)[id];
+      this.color = selectTrackColor(state)(this.track);
       this.active = track.selectCurrentTrackId(state) == id;
     }
     this.units = unitsSlice.selectUnits(state);
@@ -81,7 +81,11 @@ export class MarkerElement extends connect(store)(LitElement) {
     }
 
     const timeSec = this.timeSec + this.offsetSeconds;
-    const { lat, lon, alt } = selectTrackLatLonAlt(store.getState())(timeSec, this.track) as common.LatLonAlt;
+    const pos = sampleTrackLatLonAlt(this.track, timeSec);
+    if (!pos) {
+      return nothing;
+    }
+    const { lat, lon, alt } = pos;
     const altAboveMin = (alt ?? 0) - this.track.minAlt;
     const altDelta = this.track.maxAlt - this.track.minAlt;
     const scale = 20 + (50 * altAboveMin) / Math.max(altDelta, 1);
