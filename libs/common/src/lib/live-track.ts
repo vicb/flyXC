@@ -8,6 +8,8 @@ import {
   shouldFetchGroundAltitude,
 } from './altitude';
 import { Comparison, diffDecodeArray, diffEncodeArray32bit, findFirstIndex } from './math';
+import type { LiveTrack as UnifiedLiveTrack } from './track';
+import { computeTrackBounds } from './track';
 
 export {
   isGroundAltitudeValid,
@@ -200,10 +202,10 @@ export function isEmergencyFix(flags: number): boolean {
 /**
  * Checks whether any fix in the track is marked with an emergency flag.
  *
- * @param track - The live track to check.
+ * @param track - Any track object containing `flags`.
  * @returns True if at least one fix is marked as emergency.
  */
-export function isEmergencyTrack(track: LiveTrack): boolean {
+export function isEmergencyTrack(track: Pick<LiveTrack, 'flags'>): boolean {
   return track.flags.some((f) => isEmergencyFix(f));
 }
 
@@ -254,32 +256,34 @@ export function getTrackerDisplayName(flags: number): string {
 /**
  * Retrieves any message attached to a fix at the given index.
  *
- * @param track - The live track.
+ * @param track - Any track object containing `extra`.
  * @param index - Index of the fix.
  * @returns The message string if present, or undefined.
  */
-export function getFixMessage(track: LiveTrack, index: number): string | undefined {
+export function getFixMessage(track: Pick<LiveTrack, 'extra'>, index: number): string | undefined {
   return track.extra[index]?.message;
 }
 
 /**
  * Retrieves the speed attached to a fix at the given index.
  *
- * @param track - The live track.
+ * @param track - Any track object containing `extra`.
  * @param index - Index of the fix.
  * @returns The speed in km/h if present, or 0.
  */
-export function getFixSpeed(track: LiveTrack, index: number): number {
+export function getFixSpeed(track: Pick<LiveTrack, 'extra'>, index: number): number {
   return track.extra[index]?.speed ?? 0;
 }
 
 /**
  * Finds the latest message attached to any fix in the track.
  *
- * @param track - The live track.
+ * @param track - Any track object containing `extra` and `timeSec`.
  * @returns Object containing the message text and timestamp, or undefined if no messages exist.
  */
-export function getLastMessage(track: LiveTrack): { timeSec: number; text: string } | undefined {
+export function getLastMessage(
+  track: Pick<LiveTrack, 'extra' | 'timeSec'>,
+): { timeSec: number; text: string } | undefined {
   let lastIndex = -1;
   let lastText: string | undefined;
   for (const key in track.extra) {
@@ -321,6 +325,40 @@ export function getTrackerFlags(value: {
     flags |= trackerIdByName[value.device as TrackerNames];
   }
   return flags;
+}
+
+/** Minimal structural shape shared by `protos.LiveTrack` and unified `LiveTrack` for in-place simplification and merging. */
+export type LiveTrackLike = Pick<
+  UnifiedLiveTrack,
+  'lat' | 'lon' | 'alt' | 'timeSec' | 'flags' | 'extra' | 'lastOutlierFixSec'
+> & {
+  name?: string;
+  gndAlt?: number[];
+  id?: number | string;
+  idStr?: string;
+  isLive?: true;
+};
+
+export function isUnifiedLiveTrack(track: { isLive?: boolean }): track is UnifiedLiveTrack {
+  return track.isLive === true;
+}
+
+/**
+ * Recomputes `TrackBounds` in-place on a unified `LiveTrack` after in-place fix compaction,
+ * dropping `gndAlt` when no valid ground elevations remain and clearing stale `vx`/`vz` if lengths diverge.
+ */
+export function syncUnifiedTrackBounds(track: UnifiedLiveTrack): void {
+  if (track.vx && track.vx.length !== track.timeSec.length) {
+    track.vx = undefined;
+  }
+  if (track.vz && track.vz.length !== track.timeSec.length) {
+    track.vz = undefined;
+  }
+  const bounds = computeTrackBounds(track);
+  Object.assign(track, bounds);
+  if (bounds.minGndAlt == null) {
+    track.gndAlt = undefined;
+  }
 }
 
 function ensureGndAlt(track: LiveTrack): void {
@@ -414,7 +452,7 @@ export function removeBeforeFromLiveTrack(track: LiveTrack, timeSec: number): Li
  * @param index - Index of the fix to check.
  * @returns True if the fix must be preserved.
  */
-export function isProtectedFix(track: LiveTrack, index: number): boolean {
+export function isProtectedFix(track: Pick<LiveTrack, 'flags' | 'extra'>, index: number): boolean {
   if (isEmergencyFix(track.flags[index])) {
     return true;
   }
@@ -436,7 +474,12 @@ export function isProtectedFix(track: LiveTrack, index: number): boolean {
  * @param end - Ending boundary index (default last fix index).
  * @returns True if the fix can be simplified.
  */
-export function IsSimplifiableFix(track: LiveTrack, index: number, start = 0, end = track.timeSec.length - 1): boolean {
+export function IsSimplifiableFix(
+  track: Pick<LiveTrackLike, 'flags' | 'extra' | 'timeSec'>,
+  index: number,
+  start = 0,
+  end = track.timeSec.length - 1,
+): boolean {
   const flags = track.flags[index];
   if ((!isUfo(flags) && index === start) || index === end) {
     return false;
@@ -462,14 +505,17 @@ export function IsSimplifiableFix(track: LiveTrack, index: number, start = 0, en
  * @param intervalSec - Minimum interval between kept fixes in seconds.
  * @param time - Optional time range boundaries ({ fromSec, toSec }).
  */
-export function simplifyLiveTrack(
-  track: LiveTrack,
+export function simplifyLiveTrack<T extends LiveTrackLike>(
+  track: T,
   intervalSec: number,
   time?: { fromSec?: number; toSec?: number },
 ): void {
   const len = track.timeSec.length;
 
-  ensureGndAlt(track);
+  if (!isUnifiedLiveTrack(track)) {
+    ensureGndAlt(track as unknown as LiveTrack);
+  }
+  const hasGndAlt = track.gndAlt?.length === len;
 
   // Fast path: tracks with 0 or 1 fix can never be simplified (boundary fixes are always preserved).
   if (len <= 1) {
@@ -542,9 +588,14 @@ export function simplifyLiveTrack(
     track.lat.length = dstIndex;
     track.lon.length = dstIndex;
     track.alt.length = dstIndex;
-    track.gndAlt.length = dstIndex;
+    if (hasGndAlt) {
+      track.gndAlt!.length = dstIndex;
+    }
     timeSecs.length = dstIndex;
     track.flags.length = dstIndex;
+    if (isUnifiedLiveTrack(track)) {
+      syncUnifiedTrackBounds(track);
+    }
   }
 }
 
@@ -557,11 +608,13 @@ export function simplifyLiveTrack(
  * @param toTrack - The destination track where the fix should be written.
  * @param toIndex - The index in the destination track to write to.
  */
-function copyFix(fromTrack: LiveTrack, fromIndex: number, toTrack: LiveTrack, toIndex: number): void {
+function copyFix(fromTrack: LiveTrackLike, fromIndex: number, toTrack: LiveTrackLike, toIndex: number): void {
   toTrack.lat[toIndex] = fromTrack.lat[fromIndex];
   toTrack.lon[toIndex] = fromTrack.lon[fromIndex];
   toTrack.alt[toIndex] = fromTrack.alt[fromIndex];
-  toTrack.gndAlt[toIndex] = fromTrack.gndAlt[fromIndex];
+  if (toTrack.gndAlt) {
+    toTrack.gndAlt[toIndex] = fromTrack.gndAlt ? fromTrack.gndAlt[fromIndex] : NO_GROUND_ALTITUDE;
+  }
   toTrack.timeSec[toIndex] = fromTrack.timeSec[fromIndex];
   toTrack.flags[toIndex] = fromTrack.flags[fromIndex];
   if (fromIndex in fromTrack.extra) {
@@ -572,29 +625,57 @@ function copyFix(fromTrack: LiveTrack, fromIndex: number, toTrack: LiveTrack, to
 /**
  * Merges two live tracks chronologically into a single live track.
  *
+ * Supports both `protos.LiveTrack` (used by `apps/fetcher`) and unified `LiveTrack` (used by `apps/fxc-front`).
  * When fixes overlap at identical timestamps, coordinates from valid fixes are preferred,
  * extra metadata (speed, message) is merged field by field, and status flags
  * (emergency, low battery) are combined.
  *
  * @param track1 - The first live track.
  * @param track2 - The second live track to merge.
- * @returns A new LiveTrack containing all merged fixes sorted chronologically.
+ * @returns A new track of the same kind containing all merged fixes sorted chronologically.
  */
-export function mergeLiveTracks(track1: LiveTrack, track2: LiveTrack): LiveTrack {
-  ensureGndAlt(track1);
-  ensureGndAlt(track2);
+export function mergeLiveTracks<T extends LiveTrackLike>(track1: T, track2: T): T {
+  const isUnified = isUnifiedLiveTrack(track1) || isUnifiedLiveTrack(track2);
+  if (!isUnified) {
+    ensureGndAlt(track1 as unknown as LiveTrack);
+    ensureGndAlt(track2 as unknown as LiveTrack);
+  }
 
-  const toTrack = LiveTrack.create({
-    name: track2.name || track1.name,
-    id: track1.id ?? track2.id,
-    idStr: track1.idStr ?? track2.idStr,
-    lastOutlierFixSec: track2.lastOutlierFixSec ?? track1.lastOutlierFixSec,
-  });
+  const len1 = track1.timeSec.length;
+  const len2 = track2.timeSec.length;
+  const hasGndAlt = !isUnified || track1.gndAlt?.length === len1 || track2.gndAlt?.length === len2;
+
+  const toTrack: LiveTrackLike = isUnified
+    ? ({
+        id: getLiveTrackId(track1) || getLiveTrackId(track2),
+        name: (track2.name || track1.name) ?? '',
+        isLive: true,
+        lat: [],
+        lon: [],
+        alt: [],
+        timeSec: [],
+        gndAlt: hasGndAlt ? [] : undefined,
+        flags: [],
+        extra: {},
+        lastOutlierFixSec: track2.lastOutlierFixSec ?? track1.lastOutlierFixSec,
+        minAlt: 0,
+        maxAlt: 0,
+        minTimeSec: 0,
+        maxTimeSec: 0,
+        minLat: 0,
+        maxLat: 0,
+        minLon: 0,
+        maxLon: 0,
+      } as UnifiedLiveTrack)
+    : LiveTrack.create({
+        name: track2.name || track1.name,
+        id: (track1 as unknown as LiveTrack).id ?? (track2 as unknown as LiveTrack).id,
+        idStr: (track1 as unknown as LiveTrack).idStr ?? (track2 as unknown as LiveTrack).idStr,
+        lastOutlierFixSec: track2.lastOutlierFixSec ?? track1.lastOutlierFixSec,
+      });
 
   let index1 = 0;
   let index2 = 0;
-  const len1 = track1.timeSec.length;
-  const len2 = track2.timeSec.length;
 
   // eslint-disable-next-line no-constant-condition
   for (let toIndex = 0; true; toIndex++) {
@@ -635,8 +716,15 @@ export function mergeLiveTracks(track1: LiveTrack, track2: LiveTrack): LiveTrack
         toTrack.lat[toIndex] = track2.lat[index2];
         toTrack.lon[toIndex] = track2.lon[index2];
         toTrack.alt[toIndex] = track2.alt[index2];
-        toTrack.gndAlt[toIndex] = track2.gndAlt[index2];
-      } else if (!isGroundAltitudeValid(toTrack.gndAlt[toIndex]) && isGroundAltitudeValid(track2.gndAlt[index2])) {
+        if (toTrack.gndAlt) {
+          toTrack.gndAlt[toIndex] = track2.gndAlt ? track2.gndAlt[index2] : NO_GROUND_ALTITUDE;
+        }
+      } else if (
+        toTrack.gndAlt &&
+        track2.gndAlt &&
+        !isGroundAltitudeValid(toTrack.gndAlt[toIndex]) &&
+        isGroundAltitudeValid(track2.gndAlt[index2])
+      ) {
         toTrack.gndAlt[toIndex] = track2.gndAlt[index2];
       }
       // Merge extras field by field.
@@ -665,7 +753,11 @@ export function mergeLiveTracks(track1: LiveTrack, track2: LiveTrack): LiveTrack
     }
   }
 
-  return toTrack;
+  if (isUnified) {
+    syncUnifiedTrackBounds(toTrack as UnifiedLiveTrack);
+  }
+
+  return toTrack as T;
 }
 
 /**
@@ -726,4 +818,86 @@ export function differentialDecodeLiveTrack(diffTrack: LiveDifferentialTrack): L
   }
 
   return { ...diffTrack, lat, lon, timeSec, alt, gndAlt };
+}
+
+/**
+ * Extracts a normalized string identifier from a protobuf live track (`id` or `idStr`).
+ *
+ * @param track - Protobuf live track or differential live track.
+ * @returns Normalized string ID.
+ */
+export function getLiveTrackId(track: { id?: number | string; idStr?: string }): string {
+  return String(track.id ?? track.idStr ?? '');
+}
+
+function buildUnifiedLiveTrack(
+  id: string,
+  source: Pick<LiveTrackLike, 'name' | 'lat' | 'lon' | 'alt' | 'timeSec' | 'flags' | 'extra' | 'lastOutlierFixSec'>,
+  rawGnd?: number[],
+): UnifiedLiveTrack {
+  const gndAlt = rawGnd && rawGnd.length === source.lat.length ? rawGnd : undefined;
+  const bounds = computeTrackBounds({
+    lat: source.lat,
+    lon: source.lon,
+    alt: source.alt,
+    timeSec: source.timeSec,
+    gndAlt,
+  });
+
+  return {
+    id,
+    name: source.name ?? '',
+    isLive: true,
+    ...bounds,
+    lat: source.lat,
+    lon: source.lon,
+    alt: source.alt,
+    timeSec: source.timeSec,
+    gndAlt: bounds.minGndAlt != null ? gndAlt : undefined,
+    flags: source.flags ?? [],
+    extra: source.extra ?? {},
+    lastOutlierFixSec: source.lastOutlierFixSec,
+  };
+}
+
+/**
+ * Decodes a `LiveDifferentialTrack` directly into a unified `LiveTrack` with computed bounds,
+ * omitting `gndAlt` when no valid ground elevation exists.
+ *
+ * @param diffTrack - Differential-encoded wire live track.
+ * @returns Decoded unified `LiveTrack`.
+ */
+export function diffDecodeLiveTrackToTrack(diffTrack: LiveDifferentialTrack): UnifiedLiveTrack {
+  const lon = diffDecodeArray(diffTrack.lon, 1e5);
+  const lat = diffDecodeArray(diffTrack.lat, 1e5);
+  const timeSec = diffDecodeArray(diffTrack.timeSec);
+  const alt = diffDecodeArray(diffTrack.alt);
+  const rawGnd = diffTrack.gndAlt ? diffDecodeArray(diffTrack.gndAlt) : undefined;
+
+  return buildUnifiedLiveTrack(
+    getLiveTrackId(diffTrack),
+    {
+      name: diffTrack.name,
+      lat,
+      lon,
+      alt,
+      timeSec,
+      flags: diffTrack.flags,
+      extra: diffTrack.extra,
+      lastOutlierFixSec: diffTrack.lastOutlierFixSec,
+    },
+    rawGnd,
+  );
+}
+
+/**
+ * Converts a protobuf `protos.LiveTrack` into a unified `LiveTrack` with precomputed bounds.
+ * Keeps valid/sentinel `gndAlt` zero-copy when at least one fix has a valid ground altitude,
+ * and sets `gndAlt` to `undefined` when no valid ground elevation exists.
+ *
+ * @param proto - Decoded protobuf `LiveTrack`.
+ * @returns Unified `LiveTrack` object.
+ */
+export function liveProtoToTrack(proto: LiveTrack): UnifiedLiveTrack {
+  return buildUnifiedLiveTrack(getLiveTrackId(proto), proto, proto.gndAlt);
 }

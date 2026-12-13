@@ -163,7 +163,7 @@ describe('dump_track', () => {
         ],
       });
 
-      const { csv, defaultFileName, numPositions } = flightToCsv([group1, group2], ['101', '102']);
+      const { csv, defaultFileName, numPositions } = flightToCsv([group1, group2]);
       const lines = csv.split('\n');
 
       expect(defaultFileName).toBe('Pilot 1-20230610.csv');

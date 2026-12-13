@@ -1,6 +1,12 @@
 import type { protos } from '@flyxc/common';
 import IGCParser from 'igc-parser';
 
+/**
+ * Parses an IGC file into a (non differential encoded) track.
+ *
+ * @param content - Raw IGC file text.
+ * @returns Array containing the parsed track, or empty if invalid.
+ */
 export function parse(content: string): protos.Track[] {
   let igc: IGCParser.IGCFile;
   try {

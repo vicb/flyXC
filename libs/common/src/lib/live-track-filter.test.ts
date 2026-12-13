@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import * as protos from '../protos';
-import { LiveTrackFlag, NO_GROUND_ALTITUDE } from './live-track';
+import { liveProtoToTrack, LiveTrackFlag, NO_GROUND_ALTITUDE } from './live-track';
 import { filterLiveTrackOutliers } from './live-track-filter';
 
 // Helper to create a LiveTrack from array of [lat, lon, timeSec]
@@ -527,5 +527,29 @@ describe('filterLiveTrackOutliers', () => {
     const result = filterLiveTrackOutliers(track);
     expect(result.gndAlt).toEqual([]);
     expect(result.gndAlt).toHaveLength(0);
+  });
+
+  it('recomputes TrackBounds when pruning outliers from a unified LiveTrack', () => {
+    const points: [number, number, number][] = [
+      [BIR_LAT, BIR_LON, 0],
+      [BIR_LAT + 0.001, BIR_LON, 60],
+      [BIR_LAT + 0.002, BIR_LON, 120],
+      [BIR_LAT + 0.003, BIR_LON, 180],
+      [BIR_LAT + 0.004, BIR_LON, 240],
+      [PUNJAB_LAT, PUNJAB_LON, 300], // outlier
+    ];
+    const proto = createTestTrack(points);
+    proto.id = 42;
+    proto.alt[5] = 4500;
+    const unified = liveProtoToTrack(proto);
+    expect(unified.maxTimeSec).toBe(300);
+    expect(unified.maxAlt).toBe(4500);
+    expect(unified.minLat).toBe(PUNJAB_LAT);
+
+    const result = filterLiveTrackOutliers(unified);
+    expect(result.timeSec).toHaveLength(5);
+    expect(result.maxTimeSec).toBe(240);
+    expect(result.maxAlt).toBe(1500);
+    expect(result.minLat).toBe(BIR_LAT);
   });
 });

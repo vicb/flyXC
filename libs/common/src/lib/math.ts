@@ -26,6 +26,20 @@ export function lerp(v0: number, v1: number, t: number): number {
 }
 
 /**
+ * Wraps an angular delta in degrees to the half-open interval `[-180, 180)`.
+ *
+ * @param delta - Raw angular difference in degrees.
+ * @returns Equivalent shortest-arc delta in `[-180, 180)`.
+ */
+export function wrapDelta180(delta: number): number {
+  if (delta >= -180 && delta < 180) {
+    return delta;
+  }
+  const d = (delta + 180) % 360;
+  return (d < 0 ? d + 360 : d) - 180;
+}
+
+/**
  * Linearly interpolates between two angles in degrees along the shortest arc.
  *
  * Handles wrapping around 360 degrees and normalizes the output to [0, 360).
@@ -36,11 +50,24 @@ export function lerp(v0: number, v1: number, t: number): number {
  * @returns The interpolated angle in degrees, normalized to [0, 360).
  */
 export function lerpAngleDegree(a: number, b: number, t: number): number {
-  const rawDiff = (b - a) % 360;
-  const wrappedDiff0To360 = (rawDiff + 540) % 360;
-  const shortestArcDelta = wrappedDiff0To360 - 180;
-  const interpolatedAngle = a + shortestArcDelta * t;
+  const interpolatedAngle = a + wrapDelta180(b - a) * t;
   return ((interpolatedAngle % 360) + 360) % 360;
+}
+
+/**
+ * Linearly interpolates between two longitudes in degrees along the shortest arc,
+ * returning a value normalized to `[-180, 180]`.
+ *
+ * @param a - Starting longitude in degrees.
+ * @param b - Ending longitude in degrees.
+ * @param t - Interpolation weight, where 0 returns `a` and 1 returns `b`.
+ * @returns The interpolated longitude in degrees in `[-180, 180]`.
+ */
+export function lerpLonDegree(a: number, b: number, t: number): number {
+  if (Math.abs(b - a) <= 180) {
+    return lerp(a, b, t);
+  }
+  return wrapDelta180(lerpAngleDegree(a, b, t));
 }
 
 /**

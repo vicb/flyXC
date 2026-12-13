@@ -1,4 +1,4 @@
-import type { AirspaceString, AirspaceTyped, PmtilesSource, Point } from '@flyxc/common';
+import type { AirspaceString, AirspaceTyped, PmtilesSource, Point, TrackFixes } from '@flyxc/common';
 import {
   AIRSPACE_PMTILES_FILENAME,
   AIRSPACE_TILE_SIZE,
@@ -91,11 +91,12 @@ function createR2Source(url: string): PmtilesSource {
 /**
  * Maps each track fix to its airspace tile key (`x/y` at `MAX_AIRSPACE_TILE_ZOOM`) and pixel coordinates.
  *
+ * @param track - Track fixes containing latitude and longitude arrays.
  * @param maxNumTiles - Stops collecting fixes once this many distinct tiles are reached.
  * @returns `indexesByTileUrl` (fix indices grouped by `x/y` tile key) and `pxInTiles` (per-fix pixel coordinates).
  */
 export function getIndicesByUrlAndPx(
-  track: protos.Track,
+  track: TrackFixes,
   maxNumTiles = Number.MAX_SAFE_INTEGER,
 ): {
   // List of track indices for each tile key (`x/y`).
@@ -207,9 +208,11 @@ export async function populateTileCache(
 /**
  * Computes airspaces along `track` using `altitude` for ground-referenced floors and ceilings.
  *
+ * @param track - Track coordinate and time fixes.
+ * @param altitude - Ground elevation samples along the track.
  * @returns Airspace intervals sorted by `startSec`, with `hasErrors` set if ground altitude or any tile fetch failed.
  */
-export async function fetchAirspaces(track: protos.Track, altitude: protos.GroundAltitude): Promise<protos.Airspaces> {
+export async function fetchAirspaces(track: TrackFixes, altitude: protos.GroundAltitude): Promise<protos.Airspaces> {
   const cache = getAirspaceCache();
   const { indexesByTileUrl, pxInTiles } = getIndicesByUrlAndPx(track, 500);
 

@@ -15,6 +15,12 @@ const months: { [key: string]: number } = {
   DEC: 11,
 };
 
+/**
+ * Parses a CompeGPS TRK file into a (non differential encoded) track.
+ *
+ * @param content - Raw TRK file text.
+ * @returns Array containing the parsed track if it has more than 5 fixes, otherwise empty.
+ */
 export function parse(content: string): protos.Track[] {
   const lat: number[] = [];
   const lon: number[] = [];

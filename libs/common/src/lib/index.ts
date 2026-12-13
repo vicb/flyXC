@@ -15,4 +15,5 @@ export * from './pmtiles';
 export * from './proj';
 export * from './redis-keys';
 export * from './runtime-track';
+export * from './track';
 export * from './util';
