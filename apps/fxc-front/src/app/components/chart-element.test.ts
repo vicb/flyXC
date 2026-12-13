@@ -360,6 +360,20 @@ describe('ChartElement', () => {
     expect(texts.length).toBeLessThanOrEqual(6);
   });
 
+  it('clamps the scrubbed time to the chart time range when the pointer leaves the chart', () => {
+    const el = new ChartElement();
+    el.minTimeSec = 1000;
+    el.maxTimeSec = 2000;
+    (el as any).width = 500;
+    const target = { getBoundingClientRect: () => ({ left: 0, top: 0 }) };
+    const timeAt = (clientX: number): number =>
+      (el as any).getCoordinatesFromEvent({ clientX, clientY: 0, currentTarget: target }).timeSec;
+
+    expect(timeAt(250)).toBe(1500);
+    expect(timeAt(550)).toBe(2000);
+    expect(timeAt(-50)).toBe(1000);
+  });
+
   it('clears playTimer on disconnectedCallback', () => {
     const el = new ChartElement();
     (el as any).playTimer = 9999 as any;

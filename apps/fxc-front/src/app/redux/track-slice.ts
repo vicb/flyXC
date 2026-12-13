@@ -2,8 +2,6 @@ import type { LatLon, Track } from '@flyxc/common';
 import {
   addAirspaces,
   addGroundAltitude,
-  arrayMax,
-  arrayMin,
   createTrackId,
   extractGroupId,
   metaGroupsToTracks,
@@ -17,12 +15,8 @@ import * as msg from '../logic/messages';
 import { getUniqueColor } from '../styles/track';
 import type { Response } from '../workers/track';
 import TrackWorker from '../workers/track?worker';
-import { setTimeSec } from './app-slice';
 import { setEnabled, setRoute } from './planner-slice';
 import type { AppDispatch, AppThunk, RootState } from './store';
-
-const FETCH_EVERY_SECONDS = 15;
-export const FETCH_FOR_MINUTES = 3;
 
 const trackAdapter = createEntityAdapter<Track>({
   sortComparer: (a, b) => a.timeSec[0] - b.timeSec[0],
@@ -31,13 +25,6 @@ const trackAdapter = createEntityAdapter<Track>({
 export type TrackState = {
   currentTrackId?: string;
   fetching: boolean;
-  metadata: {
-    // Map from group ids to when we started fetching metadata.
-    gIdToStart: { [id: string]: number };
-    // True when fetching metadata is pending.
-    // It is pending for FETCH_EVERY_SECONDS.
-    fetchPending: boolean;
-  };
   tracks: EntityState<Track, string>;
   displayLabels: boolean;
   // Whether to move the map to see the pilot.
@@ -51,64 +38,12 @@ export type TrackState = {
 const initialState: TrackState = {
   currentTrackId: undefined,
   fetching: false,
-  metadata: {
-    gIdToStart: {},
-    fetchPending: false,
-  },
   tracks: trackAdapter.getInitialState(),
   displayLabels: false,
   lockOnPilot: localStorage.getItem('track.lock-pilot') !== 'false',
   domain: '',
   loaded: false,
 };
-
-// Thunk to set the timestamp and current id when the first track is loaded.
-const addTracks =
-  (tracks: Track[]): AppThunk =>
-  (dispatch, getState) => {
-    const state = getState().track;
-    const hasTrack = state.tracks.ids.length > 0;
-    trackAdapter.addMany(state.tracks, tracks);
-    if (!hasTrack) {
-      dispatch(setTimeSec(tracks[0].timeSec[0]));
-      dispatch(setCurrentTrackId(tracks[0].id));
-    }
-  };
-
-const fetchPendingServerMetadata = createAsyncThunk(
-  'track/fetchMetadata',
-  async (_: undefined, api) => {
-    api.dispatch(trackSlice.actions.setFetchingMetadata(true));
-    await new Promise((resolve) => setTimeout(resolve, FETCH_EVERY_SECONDS * 1000));
-    api.dispatch(trackSlice.actions.timeoutPendingServerMetadata());
-    const state = api.getState() as RootState;
-    const groupIds = Object.keys(state.track.metadata.gIdToStart);
-    let output: ArrayBuffer | undefined;
-    api.dispatch(trackSlice.actions.setFetchingMetadata(false));
-    if (groupIds.length) {
-      try {
-        const response = await fetch(
-          `${import.meta.env.VITE_API_SERVER}/api/track/metadata.pbf?ids=${groupIds.join(',')}`,
-        );
-        // The server returns a 204 (No content) status code when the metadata is not ready.
-        if (response.status === 200) {
-          output = await response.arrayBuffer();
-        }
-      } catch (e) {
-        // empty
-      }
-      api.dispatch(fetchPendingServerMetadata());
-    }
-    return output;
-  },
-  {
-    condition: (_: undefined, api) => {
-      // Only schedule a fetch when none is pending.
-      const state = api.getState() as RootState;
-      return !state.track.metadata.fetchPending;
-    },
-  },
-);
 
 // Lazily created worker for client side track processing.
 let trackWorker: Worker | undefined;
@@ -130,15 +65,13 @@ type FetchTrackParams = {
 
 // Fetches a track group and an optional route.
 //
-// Triggers:
-// - the track worker,
-// - the server metadata request.
+// Triggers the track worker for spike filtering, heading, and camera lookAt computation.
+// The first track is selected by the timeline-sync listener once the tracks are in the store.
 //
 // Returns the tracks.
 export const fetchTrack = createAsyncThunk('track/fetch', async (params: FetchTrackParams, api) => {
   const response = await fetch(params.url, params.options);
   const metaTracksAndRoute = await response.arrayBuffer();
-  const groupIds = new Set<number>();
   const { metaTrackGroups, route } = protos.MetaTrackGroupsAndRoute.fromBinary(new Uint8Array(metaTracksAndRoute));
   const tracks = metaGroupsToTracks(metaTrackGroups);
 
@@ -158,19 +91,18 @@ export const fetchTrack = createAsyncThunk('track/fetch', async (params: FetchTr
     api.dispatch(setEnabled(true));
   }
 
-  tracks.forEach((track) => {
+  for (const track of tracks) {
     const groupId = extractGroupId(track.id);
-    groupIds.add(groupId);
     addUrlParamValue(ParamNames.groupId, String(groupId));
-    // Trigger the worker post-processing.
-    getTrackWorker(api.dispatch as any).postMessage(track);
-    if (!track.isPostProcessed) {
-      api.dispatch(trackSlice.actions.addPendingServerMetadata(groupId));
-    }
-  });
-  // api.dispatch does not support thunk.
-  (api.dispatch as any)(addTracks(tracks));
-  api.dispatch(fetchPendingServerMetadata());
+    // Trigger the worker post-processing (pass only the Request fields).
+    getTrackWorker(api.dispatch as AppDispatch).postMessage({
+      id: track.id,
+      lat: track.lat,
+      lon: track.lon,
+      alt: track.alt,
+      timeSec: track.timeSec,
+    });
+  }
   return tracks;
 });
 
@@ -205,9 +137,6 @@ const trackSlice = createSlice({
     setTrackDomain: (state, action: PayloadAction<string>) => {
       state.domain = action.payload;
     },
-    addTrackEntities: (state, action: PayloadAction<Track[]>) => {
-      trackAdapter.addMany(state.tracks, action.payload);
-    },
     patchTrack: (state, action: PayloadAction<Partial<Track> & Pick<Track, 'id'>>) => {
       const update = action.payload;
       trackAdapter.updateOne(state.tracks, {
@@ -215,23 +144,26 @@ const trackSlice = createSlice({
         changes: update,
       });
     },
-    setFetchingMetadata: (state, action: PayloadAction<boolean>) => {
-      state.metadata.fetchPending = action.payload;
-    },
-    // Add a group id to the schedule.
-    addPendingServerMetadata: (state, action: PayloadAction<number>) => {
-      const groupId = action.payload;
-      if (!(groupId in state.metadata.gIdToStart)) {
-        state.metadata.gIdToStart[groupId] = Date.now();
-      }
-    },
-    // Remove old requests that haven't been fulfilled.
-    timeoutPendingServerMetadata: (state) => {
-      const groupIdToStart = state.metadata.gIdToStart;
-      const dropBefore = Date.now() - FETCH_FOR_MINUTES * 60 * 1000;
-      for (const [id, startedOn] of Object.entries(groupIdToStart)) {
-        if (startedOn <= dropBefore) {
-          delete groupIdToStart[id];
+    applyServerMetadata: (state, action: PayloadAction<protos.MetaTrackGroup[]>) => {
+      for (const metaGroup of action.payload) {
+        const groupId = metaGroup.id;
+        if (metaGroup.groundAltitudeGroupBin) {
+          const gndAltitudes = protos.GroundAltitudeGroup.fromBinary(metaGroup.groundAltitudeGroupBin).groundAltitudes;
+          gndAltitudes.forEach((gndAlt, index) => {
+            const track = state.tracks.entities[createTrackId(groupId, index)];
+            if (track != null) {
+              addGroundAltitude(track, gndAlt);
+            }
+          });
+        }
+        if (metaGroup.airspacesGroupBin) {
+          const airspaces = protos.AirspacesGroup.fromBinary(metaGroup.airspacesGroupBin).airspaces;
+          airspaces.forEach((asp, index) => {
+            const track = state.tracks.entities[createTrackId(groupId, index)];
+            if (track != null) {
+              addAirspaces(track, asp);
+            }
+          });
         }
       }
     },
@@ -261,47 +193,6 @@ const trackSlice = createSlice({
       })
       .addCase(fetchTrack.rejected, (state) => {
         state.fetching = false;
-      })
-      .addCase(fetchPendingServerMetadata.fulfilled, (state, action: PayloadAction<ArrayBuffer | undefined>) => {
-        state.metadata.fetchPending = false;
-        const metaTracks = action.payload;
-        if (metaTracks) {
-          // Decode the meta groups.
-          const metaGroups: protos.MetaTrackGroup[] = protos.MetaTracks.fromBinary(
-            new Uint8Array(metaTracks),
-          ).metaTrackGroupsBin.map((metaGroupBin) => protos.MetaTrackGroup.fromBinary(metaGroupBin));
-
-          // Patch any tack from the meta groups.
-          metaGroups.forEach((metaGroup) => {
-            const groupId = metaGroup.id;
-            delete state.metadata.gIdToStart[groupId];
-            // Patch the ground altitude.
-            if (metaGroup.groundAltitudeGroupBin) {
-              const gndAltitudes = protos.GroundAltitudeGroup.fromBinary(
-                metaGroup.groundAltitudeGroupBin,
-              ).groundAltitudes;
-
-              gndAltitudes.forEach((gndAlt, index) => {
-                const id = createTrackId(groupId, index);
-                const track = state.tracks.entities[id];
-                if (track != null) {
-                  addGroundAltitude(track, gndAlt);
-                }
-              });
-            }
-            // Patch the airspaces.
-            if (metaGroup.airspacesGroupBin) {
-              const airspaces = protos.AirspacesGroup.fromBinary(metaGroup.airspacesGroupBin).airspaces;
-              airspaces.forEach((asp, index) => {
-                const id = createTrackId(groupId, index);
-                const track = state.tracks.entities[id];
-                if (track != null) {
-                  addAirspaces(track, asp);
-                }
-              });
-            }
-          });
-        }
       });
   },
   selectors: {
@@ -316,7 +207,7 @@ const trackSlice = createSlice({
 
 export const reducer = trackSlice.reducer;
 export const {
-  addTrackEntities,
+  applyServerMetadata,
   removeTracksByGroupIds,
   setCurrentTrackId,
   setDisplayLabels,
@@ -386,10 +277,13 @@ export const selectIsMultiDay = createSelector([selectAllTracks], (tracks): bool
   if (tracks.length === 0) {
     return false;
   }
-  const startTimesSec = tracks.map((t) => t.minTimeSec);
-  const minTimeSec = arrayMin(startTimesSec);
-  const maxTimeSec = arrayMax(startTimesSec);
-  return maxTimeSec - minTimeSec > 12 * 3600;
+  let minStart = Infinity;
+  let maxStart = -Infinity;
+  for (const t of tracks) {
+    if (t.minTimeSec < minStart) minStart = t.minTimeSec;
+    if (t.minTimeSec > maxStart) maxStart = t.minTimeSec;
+  }
+  return maxStart - minStart > 12 * 3600;
 });
 
 /**
@@ -401,21 +295,27 @@ export const selectOffsetSeconds = createSelector(
     const offsets: { [id: string]: number } = {};
     if (tracks.length > 0) {
       const referenceTrack = currentTrack ?? tracks[0];
-      const start = referenceTrack.timeSec[0];
-      tracks.forEach((track) => {
-        offsets[track.id] = isMultiDay ? track.timeSec[0] - start : 0;
-      });
+      const start = referenceTrack.minTimeSec;
+      for (const track of tracks) {
+        offsets[track.id] = isMultiDay ? track.minTimeSec - start : 0;
+      }
     }
     return offsets;
   },
 );
 
-export const selectMaxAlt = createSelector([selectAllTracks], (tracks) =>
-  arrayMax(
-    tracks.map((t) => t.maxAlt),
-    0,
-  ),
-);
+export const selectMaxAlt = createSelector([selectAllTracks], (tracks): number => {
+  if (tracks.length === 0) {
+    return 0;
+  }
+  let max = -Infinity;
+  for (const t of tracks) {
+    if (t.maxAlt > max) {
+      max = t.maxAlt;
+    }
+  }
+  return max;
+});
 
 /**
  * Returns the geographical bounding box of all loaded tracks, or null if no tracks are loaded.

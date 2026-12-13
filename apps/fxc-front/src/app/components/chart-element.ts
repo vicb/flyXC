@@ -881,6 +881,9 @@ export class ChartElement extends LitElement {
   /**
    * Extracts chart pixel coordinates and corresponding timestamp from a mouse event.
    *
+   * The timestamp is clamped to the chart time range: a drag that leaves the chart keeps emitting pointer events
+   * and the time must not be moved past the first/last fix.
+   *
    * @param e - Mouse event.
    * @returns Object with x, y, and timeSec.
    */
@@ -889,6 +892,7 @@ export class ChartElement extends LitElement {
     const { left, top } = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const x = e.clientX - left;
     const y = e.clientY - top;
-    return { x, y, timeSec: this.getTimeSecAtX(x) };
+    const timeSec = clamp(this.getTimeSecAtX(x), this.computedMinTimeSec, this.computedMaxTimeSec);
+    return { x, y, timeSec };
   }
 }
