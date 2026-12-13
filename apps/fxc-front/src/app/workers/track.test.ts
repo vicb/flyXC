@@ -2,6 +2,7 @@ import { computeMedian } from '@flyxc/common';
 import { describe, expect, it } from 'vitest';
 
 import { filterSpikes } from './spike-filter';
+import { computeHeading, filterPosition } from './track';
 
 describe('filterSpikes', () => {
   it('should return early when track has fewer than 3 fixes', () => {
@@ -448,5 +449,53 @@ describe('computeMedian', () => {
 
   it('handles single-element arrays', () => {
     expect(computeMedian([42])).toBe(42);
+  });
+});
+
+describe('filterPosition', () => {
+  it('handles empty, single-fix, and stationary tracks without NaN', () => {
+    const lat1 = [45.0];
+    const lon1 = [6.0];
+    filterPosition(lat1, lon1, [1000]);
+    expect(lat1).toEqual([45.0]);
+    expect(lon1).toEqual([6.0]);
+
+    const lat = [45.0, 45.0, 45.0, 45.0];
+    const lon = [6.0, 6.0, 6.0, 6.0];
+    filterPosition(lat, lon, [100, 110, 120, 130]);
+    expect(lat.every((v) => Math.abs(v - 45.0) < 1e-9)).toBe(true);
+    expect(lon.every((v) => Math.abs(v - 6.0) < 1e-9)).toBe(true);
+  });
+
+  it('smooths movement and handles multi-day gaps in O(N) fixes without hanging', () => {
+    // 10-day gap (864,000s) between two short flight segments
+    const lat = [45.0, 45.01, 46.0, 46.01];
+    const lon = [6.0, 6.01, 7.0, 7.01];
+    const timeSec = [0, 10, 864_000, 864_010];
+
+    filterPosition(lat, lon, timeSec);
+
+    expect(lat.every(Number.isFinite)).toBe(true);
+    expect(lon.every(Number.isFinite)).toBe(true);
+    // After a 10-day gap, the filter has snapped to the new segment [46.0, 46.01] (not dragged from 45.0)
+    expect(lat[2]).toBeGreaterThanOrEqual(46.0);
+    expect(lat[2]).toBeLessThanOrEqual(46.01);
+    expect(lat[3]).toBeGreaterThanOrEqual(lat[2]);
+    expect(lat[3]).toBeLessThanOrEqual(46.01);
+  });
+});
+
+describe('computeHeading', () => {
+  it('handles empty, single-fix, and all-stationary tracks', () => {
+    expect(computeHeading([], [])).toEqual([]);
+    expect(computeHeading([45.0], [6.0])).toEqual([0]);
+    expect(computeHeading([45.0, 45.0, 45.0], [6.0, 6.0, 6.0])).toEqual([0, 0, 0]);
+  });
+
+  it('backfills leading stationary fixes and carries forward heading across duplicate coordinates', () => {
+    // Launch stationary at (45, 6), then moves West (270 deg), pauses at (45, 5.99), then moves North (0 deg).
+    const lat = [45.0, 45.0, 45.0, 45.0, 45.01];
+    const lon = [6.0, 6.0, 5.99, 5.99, 5.99];
+    expect(computeHeading(lat, lon)).toEqual([270, 270, 270, 270, 0]);
   });
 });
