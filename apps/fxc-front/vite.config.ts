@@ -28,6 +28,8 @@ const assetFileNames = (assetInfo: any) => {
 };
 
 export default defineConfig(({ mode }) => {
+  const isTest = mode === 'test' || Boolean(process.env.VITEST);
+
   // Load and decrypt development variables (API keys, URLs) into process.env so Vite can expose VITE_* to the client.
   if (mode === 'development') {
     dotenvx.config({
@@ -95,10 +97,19 @@ export default defineConfig(({ mode }) => {
         },
       },
       VitePWA(getPwaConfig(mode)),
-      // Exclude @esri/calcite-components because its dynamic Lit properties (e.g. .ariaBusy=) fail the html minifier parse check.
-      literalsHtmlCssMinifier({
-        exclude: ['**/node_modules/@esri/calcite-components/**'],
-      }),
+      ...(isTest
+        ? []
+        : [
+            // Exclude @esri/calcite-components because its dynamic Lit properties (e.g. .ariaBusy=) fail the html minifier parse check.
+            literalsHtmlCssMinifier({
+              exclude: ['**/node_modules/@esri/calcite-components/**'],
+            }),
+            checker({
+              typescript: {
+                tsconfigPath: 'tsconfig.app.json',
+              },
+            }),
+          ]),
       // Enabled by `nx visualizer fxc-front` (sets VISUALIZER env var)
       ...(process.env.VISUALIZER
         ? [
@@ -108,11 +119,6 @@ export default defineConfig(({ mode }) => {
             },
           ]
         : []),
-      checker({
-        typescript: {
-          tsconfigPath: 'tsconfig.app.json',
-        },
-      }),
     ],
 
     worker: {

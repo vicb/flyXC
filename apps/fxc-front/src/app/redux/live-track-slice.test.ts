@@ -1,13 +1,34 @@
 import type { LiveTrack } from '@flyxc/common';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  initLiveTracking,
+  reducer,
+  selectGeojson,
+  selectLiveTrackTotal,
+  setLiveData,
+  updateTrackers,
+} from './live-track-slice';
+
+const { postMessage } = vi.hoisted(() => ({
+  postMessage: vi.fn(),
+}));
+
+vi.mock('../workers/live-track?worker', () => ({
+  default: class MockLiveTrackWorker {
+    onmessage: ((msg: MessageEvent) => void) | null = null;
+    postMessage = postMessage;
+  },
+}));
 
 describe('live-track-slice', () => {
-  beforeEach(() => {
-    vi.resetModules();
+  afterEach(() => {
+    postMessage.mockReset();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
-  it('setLiveData updates tracks and geojson in a single action', async () => {
-    const { reducer, setLiveData, selectGeojson, selectLiveTrackTotal } = await import('./live-track-slice');
+  it('setLiveData updates tracks and geojson in a single action', () => {
     const track: LiveTrack = {
       id: '1',
       name: 'Pilot 1',
@@ -38,14 +59,7 @@ describe('live-track-slice', () => {
   });
 
   it('updateTrackers fetches buckets in parallel and transfers ArrayBuffers without cloning tracks', async () => {
-    const postMessage = vi.fn();
-    vi.stubGlobal(
-      'Worker',
-      class {
-        onmessage = null;
-        postMessage = postMessage;
-      },
-    );
+    vi.stubGlobal('Worker', class {});
     const buffer1 = new ArrayBuffer(16);
     const buffer2 = new ArrayBuffer(8);
     const fetchMock = vi
@@ -54,31 +68,25 @@ describe('live-track-slice', () => {
       .mockResolvedValueOnce({ status: 200, arrayBuffer: async () => buffer2 });
     vi.stubGlobal('fetch', fetchMock);
 
-    try {
-      const { initLiveTracking, reducer, updateTrackers } = await import('./live-track-slice');
-      const dispatch = vi.fn();
-      initLiveTracking({ dispatch });
+    const dispatch = vi.fn();
+    initLiveTracking({ dispatch });
 
-      const initialState = reducer(undefined, { type: '@@INIT' });
-      const thunk = updateTrackers();
-      await thunk(dispatch, () => ({ liveTrack: initialState }) as any, undefined);
+    const initialState = reducer(undefined, { type: '@@INIT' });
+    const thunk = updateTrackers();
+    await thunk(dispatch, () => ({ liveTrack: initialState }) as any, undefined);
 
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-      expect(fetchMock.mock.calls[0][0]).toContain('bucket=h12');
-      expect(fetchMock.mock.calls[1][0]).toContain('bucket=m20');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][0]).toContain('bucket=h12');
+    expect(fetchMock.mock.calls[1][0]).toContain('bucket=m20');
 
-      expect(postMessage).toHaveBeenCalledTimes(1);
-      const [payload, transfer] = postMessage.mock.calls[0];
-      expect(payload).toEqual({
-        buffers: [buffer1, buffer2],
-        historySec: initialState.historySec,
-        isIncremental: false,
-      });
-      expect('tracks' in payload).toBe(false);
-      expect(transfer).toEqual([buffer1, buffer2]);
-    } finally {
-      vi.unstubAllGlobals();
-      vi.restoreAllMocks();
-    }
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    const [payload, transfer] = postMessage.mock.calls[0];
+    expect(payload).toEqual({
+      buffers: [buffer1, buffer2],
+      historySec: initialState.historySec,
+      isIncremental: false,
+    });
+    expect('tracks' in payload).toBe(false);
+    expect(transfer).toEqual([buffer1, buffer2]);
   });
 });
