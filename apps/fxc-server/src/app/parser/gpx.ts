@@ -4,6 +4,12 @@ import * as toGeoJSON from '@tmcw/togeojson';
 
 import { parseGeoJson } from './geojson';
 
+/**
+ * Parses GPX XML content into (non differential encoded) tracks.
+ *
+ * @param content - Raw GPX XML text.
+ * @returns Array of parsed tracks.
+ */
 export function parse(content: string): protos.Track[] {
   const doc = parseXmlDocument(content, { label: 'GPX' });
   if (!doc) {

@@ -10,6 +10,7 @@ import { lru } from 'tiny-lru';
 
 import { fetchResponse } from './fetch-timeout';
 import { DEG_TO_RAD } from './math';
+import type { TrackFixes } from './track';
 import { parallelTasksWithTimeout } from './util';
 
 // Sentinel value representing a missing ground altitude that has not been fetched yet.
@@ -137,10 +138,7 @@ export function createZoomConstants(zoom: number): ZoomConstants {
 /**
  * Generic coordinate sequence with latitude and longitude arrays.
  */
-export interface TrackCoordinates {
-  lat: ArrayLike<number>;
-  lon: ArrayLike<number>;
-}
+export type TrackCoordinates = Pick<TrackFixes, 'lat' | 'lon'>;
 
 /**
  * Result of an altitude query.

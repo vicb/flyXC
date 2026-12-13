@@ -1,7 +1,6 @@
 import { writeFileSync } from 'node:fs';
 
-import type { RuntimeTrack } from '@flyxc/common';
-import { createTrackId, protos, protoToRuntimeTrack, round } from '@flyxc/common';
+import { diffDecodeTrack, protos, round } from '@flyxc/common';
 import { getDatastore, retrieveTrackById } from '@flyxc/common-node';
 
 /**
@@ -21,7 +20,7 @@ export function formatUtcTime(timestampSec: number): string {
 /**
  * Creates default file name in the format: <pilot name>-YYYYMMDD.csv
  *
- * @param pilot - Pilot name (the `name` property of the runtime track).
+ * @param pilot - Pilot name (the `pilot` property of the decoded track).
  * @param timestampSec - Epoch time in seconds of the flight start.
  * @param fallbackDate - Fallback date if timestamp is missing.
  * @returns Generated file name.
@@ -48,47 +47,39 @@ export function createDefaultFileName(pilot?: string, timestampSec?: number, fal
 }
 
 /**
- * Decodes TrackGroup binary buffers into RuntimeTracks and converts all positions into CSV format.
+ * Decodes TrackGroup binary buffers into track fixes and converts all positions into CSV format.
  *
  * Header:
  * latitude,longitude,altitude,time,timestamp
  *
  * @param trackGroupBins - Raw binary TrackGroup protobuf buffer(s).
- * @param trackId - Track entity id(s).
  * @param fallbackDate - Fallback date for default file name generation.
  * @returns Formatted CSV string, default file name, and number of positions.
  */
 export function flightToCsv(
   trackGroupBins: (Uint8Array | Buffer)[] | Uint8Array | Buffer,
-  trackId: number | string | (number | string)[] = 0,
   fallbackDate?: Date,
 ): { csv: string; defaultFileName: string; numPositions: number } {
   const bins = Array.isArray(trackGroupBins) ? trackGroupBins : [trackGroupBins];
-  const ids = Array.isArray(trackId) ? trackId : [trackId];
   const lines: string[] = ['latitude,longitude,altitude,time,timestamp'];
   let defaultFileName = createDefaultFileName(undefined, undefined, fallbackDate);
   let numPositions = 0;
 
-  const runtimeTracks: RuntimeTrack[] = [];
+  const decodedTracks: protos.Track[] = [];
 
-  for (let groupIdx = 0; groupIdx < bins.length; groupIdx++) {
-    const bin = bins[groupIdx];
-    const baseId = ids[groupIdx] ?? ids[0] ?? groupIdx;
+  for (const bin of bins) {
     const trackGroup = protos.TrackGroup.fromBinary(new Uint8Array(bin));
-
-    for (let trackIdx = 0; trackIdx < trackGroup.tracks.length; trackIdx++) {
-      runtimeTracks.push(
-        protoToRuntimeTrack(createTrackId(Number(baseId), trackIdx), trackGroup.tracks[trackIdx], false),
-      );
+    for (const protoTrack of trackGroup.tracks) {
+      decodedTracks.push(diffDecodeTrack(protoTrack));
     }
   }
 
-  if (runtimeTracks.length > 0) {
-    const firstTrack = runtimeTracks[0];
-    defaultFileName = createDefaultFileName(firstTrack.name, firstTrack.minTimeSec, fallbackDate);
+  if (decodedTracks.length > 0) {
+    const firstTrack = decodedTracks[0];
+    defaultFileName = createDefaultFileName(firstTrack.pilot, firstTrack.timeSec[0], fallbackDate);
   }
 
-  for (const track of runtimeTracks) {
+  for (const track of decodedTracks) {
     const numPoints = track.lat.length;
 
     for (let i = 0; i < numPoints; i++) {
@@ -114,7 +105,7 @@ export function flightToCsv(
  * Retrieves Track entities from Datastore by ID(s), decodes them, and outputs a single aggregated CSV.
  *
  * If no output path is specified, saves to `<pilot name>-YYYYMMDD.csv` where pilot name
- * is the `name` property of the first runtime track.
+ * is the `pilot` property of the first decoded track.
  *
  * @param trackId - Datastore Track entity ID or array of IDs.
  * @param outputPath - Optional path to write CSV output to, or '-' for stdout.
@@ -147,7 +138,7 @@ export async function dumpTrack(
     }
   }
 
-  const { csv, defaultFileName, numPositions } = flightToCsv(trackGroupBins, ids, fallbackDate);
+  const { csv, defaultFileName, numPositions } = flightToCsv(trackGroupBins, fallbackDate);
 
   if (outputPath === '-') {
     console.log(csv);

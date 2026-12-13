@@ -16,10 +16,13 @@ import { parse as parseKml } from './kml';
 import { parse as parseTrk } from './trk';
 import { parse as parseXctsk } from './xctsk';
 
-// Returns a track given its url.
-// The track is either retrieved from the DB or parsed.
-//
-// Returns am encoded ProtoTrackGroup.
+/**
+ * Retrieves a `MetaTrackGroup` for `url` from Datastore or fetches and parses it.
+ *
+ * @param datastore - Datastore client instance.
+ * @param url - Remote track file URL.
+ * @returns Encoded `protos.MetaTrackGroup` (`id: -1` if fetching or parsing fails).
+ */
 export async function parseFromUrl(datastore: Datastore, url: string): Promise<protos.MetaTrackGroup> {
   // First check the cache.
   const metaGroup = await retrieveMetaTrackGroupByUrl(datastore, url);
@@ -41,10 +44,16 @@ export async function parseFromUrl(datastore: Datastore, url: string): Promise<p
   return { id: -1, numPostprocess: 0 };
 }
 
-// Parses the string `content` and try to find one or more tracks.
-//
-// When the cache is enabled, already processed content is returned immediately.
-// Otherwise we try to parse the content as any of the supported formats.
+/**
+ * Parses `content` (trying IGC, TRK, GPX, KML) into tracks, stores the encoded
+ * `TrackGroup` in Datastore (returning any cached `MetaTrackGroup` by MD5 hash first),
+ * and queues background post-processing.
+ *
+ * @param datastore - Datastore client instance.
+ * @param content - Raw track file content.
+ * @param srcUrl - Optional source URL to store on the entity.
+ * @returns Encoded `protos.MetaTrackGroup` (`id: -1` if no tracks could be parsed).
+ */
 export async function parse(
   datastore: Datastore,
   content: string,

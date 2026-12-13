@@ -1,3 +1,4 @@
+import type { TrackFixes } from '@flyxc/common';
 import {
   diffDecodeTrack,
   diffEncodeAirspaces,
@@ -24,7 +25,7 @@ export async function postProcessTrack(datastore: Datastore, trackId: number | s
     if (trackGroupBin) {
       // Retrieve the tracks.
       const trackGroup: protos.TrackGroup = protos.TrackGroup.fromBinary(new Uint8Array(trackGroupBin));
-      const tracks: protos.Track[] = trackGroup.tracks.map((t) => diffDecodeTrack(t));
+      const tracks: TrackFixes[] = trackGroup.tracks.map((t) => diffDecodeTrack(t));
 
       tracks.forEach((track) => {
         track.timeSec = track.timeSec.map((t) => Math.min(t, 2 ** 31 - 1));
@@ -77,8 +78,13 @@ export async function postProcessTrack(datastore: Datastore, trackId: number | s
   return trackEntity;
 }
 
-// Returns the location of the first fix in the track.
-async function getLocation(track: protos.Track): Promise<{ city: string; country: string }> {
+/**
+ * Returns the nearest city and country code for the first fix in the track.
+ *
+ * @param track - Decoded track fixes.
+ * @returns Resolved city and country code (empty strings if unavailable).
+ */
+async function getLocation(track: TrackFixes): Promise<{ city: string; country: string }> {
   const location = {
     city: '',
     country: '',

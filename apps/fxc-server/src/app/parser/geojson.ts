@@ -1,6 +1,11 @@
 import type { protos } from '@flyxc/common';
 
-// Parse a GeoJson track to a proto message.
+/**
+ * Parses a GeoJSON FeatureCollection into (non differential encoded) tracks.
+ *
+ * @param geojson - GeoJSON FeatureCollection object.
+ * @returns Array of parsed tracks.
+ */
 export function parseGeoJson(geojson: any): protos.Track[] {
   if (geojson.type != 'FeatureCollection') {
     return [];

@@ -11,6 +11,8 @@ import {
   findIndexes,
   lerp,
   lerpAngleDegree,
+  lerpLonDegree,
+  wrapDelta180,
 } from './math';
 
 describe('findIndexes', () => {
@@ -296,6 +298,22 @@ describe('findFirstIndex', () => {
 
     it('normalizes result to [0, 360)', () => {
       expect(lerpAngleDegree(350, 20, 0.5)).toBe(5);
+    });
+  });
+
+  describe('wrapDelta180 and lerpLonDegree', () => {
+    it('wraps angular deltas into [-180, 180)', () => {
+      expect(wrapDelta180(190)).toBe(-170);
+      expect(wrapDelta180(-190)).toBe(170);
+      expect(wrapDelta180(360)).toBe(0);
+      expect(wrapDelta180(-180)).toBe(-180);
+      expect(wrapDelta180(180)).toBe(-180);
+    });
+
+    it('interpolates longitudes along the shortest arc across +/-180', () => {
+      expect(lerpLonDegree(179.9, -179.9, 0.5)).toBeCloseTo(-180, 6);
+      expect(lerpLonDegree(179.9, -179.9, 0.75)).toBeCloseTo(-179.95, 6);
+      expect(lerpLonDegree(6.0, 6.2, 0.5)).toBe(6.1);
     });
   });
 

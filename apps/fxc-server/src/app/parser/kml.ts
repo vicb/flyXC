@@ -4,6 +4,12 @@ import * as toGeoJSON from '@tmcw/togeojson';
 
 import { parseGeoJson } from './geojson';
 
+/**
+ * Parses KML XML content into (non differential encoded) tracks.
+ *
+ * @param content - Raw KML XML text.
+ * @returns Array of parsed tracks.
+ */
 export function parse(content: string): protos.Track[] {
   const doc = parseXmlDocument(content, { label: 'KML' });
   if (!doc) {
