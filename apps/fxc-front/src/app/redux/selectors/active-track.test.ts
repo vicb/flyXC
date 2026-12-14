@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { selectActiveLiveTrack, selectIsLiveTrackSelected } from '../live-track-slice';
-import { selectActiveTrack, selectActiveTrackId, selectActiveTracks, selectTrackColor } from './active-track';
-import { createBaseState, createMockLiveTrack } from './test-helpers';
+import {
+  selectActiveTrack,
+  selectActiveTrackId,
+  selectActiveTracks,
+  selectAirspaceDate,
+  selectTrackColor,
+} from './active-track';
+import { createBaseState, createMockLiveTrack, createMockTrack } from './test-helpers';
 
 describe('active track selectors', () => {
   const { track, liveTrack, baseState } = createBaseState();
@@ -95,5 +101,48 @@ describe('active track selectors', () => {
     expect(activeLive1?.vx).toEqual([0, 0, 0]);
     expect(activeLive1?.vz).toEqual([3, -2, -2]);
     expect(activeLive1).toBe(activeLive2);
+  });
+
+  it('uses uploaded track start time for selectAirspaceDate and keeps the same Date reference when overrides are unchanged', () => {
+    const referenceTimeMs = new Date('2025-07-15T12:00:00Z').getTime();
+    const withRef = { ...baseState, airspace: { ...baseState.airspace, referenceTimeMs } };
+    expect(selectAirspaceDate(withRef).getTime()).toBe(1000 * 1000);
+
+    const stateWithLive = {
+      ...withRef,
+      liveTrack: {
+        ...withRef.liveTrack,
+        currentLiveId: '42',
+      },
+    };
+    const liveDate1 = selectAirspaceDate(stateWithLive);
+    expect(liveDate1.getTime()).toBe(referenceTimeMs);
+
+    // Same summer overrides 30 min later -> returns the exact same Date reference.
+    const liveDate2 = selectAirspaceDate({
+      ...stateWithLive,
+      airspace: { ...stateWithLive.airspace, referenceTimeMs: referenceTimeMs + 1800_000 },
+    });
+    expect(liveDate2).toBe(liveDate1);
+
+    // Crossing into winter overrides -> returns a new Date instance.
+    const winterMs = new Date('2025-01-15T12:00:00Z').getTime();
+    const winterDate = selectAirspaceDate({
+      ...stateWithLive,
+      airspace: { ...stateWithLive.airspace, referenceTimeMs: winterMs },
+    });
+    expect(winterDate).not.toBe(liveDate1);
+    expect(winterDate.getTime()).toBe(winterMs);
+
+    const emptyTrack = createMockTrack('empty', [], []);
+    const stateWithEmptyTrack = {
+      ...withRef,
+      track: {
+        ...withRef.track,
+        currentTrackId: 'empty',
+        tracks: { ids: ['empty'], entities: { empty: emptyTrack } },
+      },
+    };
+    expect(selectAirspaceDate(stateWithEmptyTrack).getTime()).toBe(referenceTimeMs);
   });
 });

@@ -6,6 +6,9 @@ import { createSelector, createSlice } from '@reduxjs/toolkit';
 import { DistanceUnit } from '../logic/units';
 import { selectAltitudeUnit } from './units-slice';
 
+// How often to refresh the fallback reference timestamp for time-dependent airspace overrides.
+export const UPDATE_REFERENCE_TIME_EVERY_MIN = 30;
+
 type AirspaceState = {
   maxAltitude: number;
   opacity: number;
@@ -14,6 +17,8 @@ type AirspaceState = {
   showTypes: Type[];
   showOpenClassE: boolean;
   use3d: boolean;
+  // Fallback reference timestamp (epoch ms) for airspace overrides when no recorded track is selected.
+  referenceTimeMs: number;
 };
 
 function readStorage<T>(key: string, fallback: T, parse: (raw: string) => T): T {
@@ -53,6 +58,7 @@ const initialState: AirspaceState = {
   showTypes: initFilter.types,
   showOpenClassE: initFilter.showOpenClassE,
   use3d: initUse3d,
+  referenceTimeMs: Date.now(),
 };
 
 const airspaceSlice = createSlice({
@@ -94,6 +100,10 @@ const airspaceSlice = createSlice({
     setUse3d: (state, action: PayloadAction<boolean>) => {
       state.use3d = action.payload;
     },
+    /** Refreshes the fallback reference timestamp used to evaluate airspace temporal overrides. */
+    updateReferenceTime: (state) => {
+      state.referenceTimeMs = Date.now();
+    },
   },
   selectors: {
     selectOpacity: (state) => state.opacity,
@@ -103,13 +113,24 @@ const airspaceSlice = createSlice({
     selectShowOpenClassE: (state) => state.showOpenClassE,
     selectMaxAltitude: (state) => state.maxAltitude,
     selectUse3d: (state) => state.use3d,
+    selectReferenceTimeMs: (state) => state.referenceTimeMs,
   },
 });
 
 export const reducer = airspaceSlice.reducer;
-export const { applyPreset, setMaxAltitude, setOpacity, setShow, setShowOpenClassE, showClasses, showTypes, setUse3d } =
-  airspaceSlice.actions;
 export const {
+  applyPreset,
+  updateReferenceTime,
+  setMaxAltitude,
+  setOpacity,
+  setShow,
+  setShowOpenClassE,
+  showClasses,
+  showTypes,
+  setUse3d,
+} = airspaceSlice.actions;
+export const {
+  selectReferenceTimeMs,
   selectOpacity,
   selectShowAirspaces,
   selectShowClasses,

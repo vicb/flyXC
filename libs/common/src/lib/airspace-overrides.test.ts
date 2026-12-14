@@ -8,6 +8,7 @@ import {
   AIRSPACE_OVERRIDE_ID_TO_NAME,
   AIRSPACE_OVERRIDES,
   applyOverrides,
+  getAirspaceOverrideKey,
   getAirspaceOverrides,
   matchAirspaceOverride,
   RESERVED_AIRSPACE_ID_MAX,
@@ -451,6 +452,29 @@ describe('Airspace overrides', () => {
       const summerResult = applyOverrides(nameless3dFeature, new TZDate('2026-07-15', 'Europe/Paris'));
       expect(summerResult.type).toBe(Type.Restricted);
       expect(summerResult).toEqual(nameless3dFeature);
+    });
+  });
+
+  describe('getAirspaceOverrideKey', () => {
+    it('returns identical keys when overrides do not change across hours and days', () => {
+      const morning = new TZDate('2025-07-15T08:00:00+02:00', 'Europe/Paris');
+      const evening = new TZDate('2025-07-15T20:00:00+02:00', 'Europe/Paris');
+      const nextDay = new TZDate('2025-07-16T14:00:00+02:00', 'Europe/Paris');
+
+      expect(getAirspaceOverrideKey(morning)).toBe(getAirspaceOverrideKey(evening));
+      expect(getAirspaceOverrideKey(morning)).toBe(getAirspaceOverrideKey(nextDay));
+    });
+
+    it('returns different keys across override boundaries', () => {
+      // Chambéry winter Monday transition at 11:00 UTC.
+      const before11 = new Date('2025-04-07T10:59:00Z');
+      const at11 = new Date('2025-04-07T11:00:00Z');
+      expect(getAirspaceOverrideKey(before11)).not.toBe(getAirspaceOverrideKey(at11));
+
+      // Summer vs winter.
+      const summer = new TZDate('2025-07-15T12:00:00+02:00', 'Europe/Paris');
+      const winter = new TZDate('2025-01-15T12:00:00+01:00', 'Europe/Paris');
+      expect(getAirspaceOverrideKey(summer)).not.toBe(getAirspaceOverrideKey(winter));
     });
   });
 });

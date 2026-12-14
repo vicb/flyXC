@@ -168,6 +168,7 @@ describe('buildAirspaceVectorTileStyle', () => {
 
 describe('FlatAirspace3dElement', () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -197,7 +198,7 @@ describe('FlatAirspace3dElement', () => {
     layer.destroy();
   });
 
-  it('updates opacity in-place and rebuilds VectorTileLayer on effectiveHour or filter changes', async () => {
+  it('updates opacity in-place and rebuilds VectorTileLayer only on filter or override changes', async () => {
     const layers: VectorTileLayer[] = [];
     const map = {
       add: vi.fn((l: VectorTileLayer) => layers.push(l)),
@@ -215,9 +216,9 @@ describe('FlatAirspace3dElement', () => {
     const showClasses = [Class.D];
     const showTypes = [Type.CTR];
     const makeState = (
-      track: { id: string; v: number } | undefined,
+      track: { id: string; v: number; minTimeSec: number; isLive?: boolean } | undefined,
       timeSec: number,
-      { opacity = 70, maxAltitude = 3000 } = {},
+      { opacity = 70, maxAltitude = 3000, referenceTimeMs = new Date('2025-07-15T12:00:00Z').getTime() } = {},
     ) =>
       ({
         ...base,
@@ -229,48 +230,88 @@ describe('FlatAirspace3dElement', () => {
           showTypes,
           showOpenClassE: false,
           opacity,
+          referenceTimeMs,
         },
         app: { ...base.app, timeSec },
         track: {
           ...base.track,
-          currentTrackId: track ? 't1' : undefined,
-          tracks: { ...base.track.tracks, entities: track ? { t1: track } : {} },
+          currentTrackId: track && !track.isLive ? track.id : undefined,
+          tracks: { ...base.track.tracks, entities: track && !track.isLive ? { [track.id]: track } : {} },
+        },
+        liveTrack: {
+          ...base.liveTrack,
+          currentLiveId: track?.isLive ? track.id : undefined,
+          tracks: { ...base.liveTrack.tracks, entities: track?.isLive ? { [track.id]: track } : {} },
         },
       }) as any;
 
     try {
-      element.stateChanged(makeState({ id: 't1', v: 1 }, 1_752_577_200, { opacity: 45 })); // 2025-07-15T11:00:00Z
+      const summerStartSec = Math.floor(new Date('2025-07-15T11:00:00Z').getTime() / 1000);
+      element.stateChanged(makeState({ id: 't1', v: 1, minTimeSec: summerStartSec }, summerStartSec, { opacity: 45 }));
       await element.updateComplete;
       expect(map.add).toHaveBeenCalledTimes(1);
       expect(layers[0].opacity).toBeCloseTo(0.75);
       expect((layers[0].style as any).layers[0].paint['fill-opacity']).toBeCloseTo(0.6);
 
       // Opacity change updates layer.opacity in place without recreating VectorTileLayer.
-      element.stateChanged(makeState({ id: 't1', v: 1 }, 1_752_577_200, { opacity: 30 }));
+      element.stateChanged(makeState({ id: 't1', v: 1, minTimeSec: summerStartSec }, summerStartSec, { opacity: 30 }));
       await element.updateComplete;
       expect(map.add).toHaveBeenCalledTimes(1);
       expect(layers[0].opacity).toBeCloseTo(0.5);
 
       // New track object reference at the same timeSec -> no layer rebuild.
-      element.stateChanged(makeState({ id: 't1', v: 2 }, 1_752_577_200, { opacity: 30 }));
+      element.stateChanged(makeState({ id: 't1', v: 2, minTimeSec: summerStartSec }, summerStartSec, { opacity: 30 }));
       await element.updateComplete;
       expect(map.add).toHaveBeenCalledTimes(1);
 
-      // Advancing timeSec within the same UTC hour -> no layer rebuild.
-      element.stateChanged(makeState({ id: 't1', v: 2 }, 1_752_577_200 + 1800, { opacity: 30 }));
+      // Scrubbing timeSec across UTC hours -> no layer rebuild.
+      element.stateChanged(
+        makeState({ id: 't1', v: 2, minTimeSec: summerStartSec }, summerStartSec + 3600, { opacity: 30 }),
+      );
       await element.updateComplete;
       expect(map.add).toHaveBeenCalledTimes(1);
 
-      // Crossing into the next UTC hour -> rebuilds VectorTileLayer.
-      element.stateChanged(makeState({ id: 't1', v: 2 }, 1_752_577_200 + 3600, { opacity: 30 }));
+      // Switching to a winter uploaded track with different overrides -> rebuilds VectorTileLayer.
+      const winterStartSec = Math.floor(new Date('2025-01-15T11:00:00Z').getTime() / 1000);
+      element.stateChanged(makeState({ id: 't2', v: 1, minTimeSec: winterStartSec }, winterStartSec, { opacity: 30 }));
       await element.updateComplete;
       expect(map.add).toHaveBeenCalledTimes(2);
+
+      // Switching to no track in Chambéry winter Monday transition window:
+      // 10:45 UTC -> 11:15 UTC crosses 11:00 UTC -> rebuilds; 11:45 UTC has no override change -> no rebuild.
+      element.stateChanged(
+        makeState(undefined, summerStartSec, {
+          opacity: 30,
+          referenceTimeMs: new Date('2025-04-07T10:45:00Z').getTime(),
+        }),
+      );
+      await element.updateComplete;
+      expect(map.add).toHaveBeenCalledTimes(3);
+
+      element.stateChanged(
+        makeState(undefined, summerStartSec, {
+          opacity: 30,
+          referenceTimeMs: new Date('2025-04-07T11:15:00Z').getTime(),
+        }),
+      );
+      await element.updateComplete;
+      expect(map.add).toHaveBeenCalledTimes(4);
+
+      element.stateChanged(
+        makeState(undefined, summerStartSec, {
+          opacity: 30,
+          referenceTimeMs: new Date('2025-04-07T11:45:00Z').getTime(),
+        }),
+      );
+      await element.updateComplete;
+      expect(map.add).toHaveBeenCalledTimes(4);
     } finally {
       element.remove();
     }
   });
 
-  it('opens popup with effective track date on click only when enabled, and current date when no track is loaded', async () => {
+  it('opens popup with uploaded track start date on click when enabled, and current date otherwise', async () => {
+    const referenceTimeMs = new Date('2025-01-15T12:00:00Z').getTime();
     const getListSpy = vi
       .spyOn(airspacesLogic, 'getAirspaceList')
       .mockResolvedValue([{ name: 'CTR', floorM: 0, topM: 1000 } as any]);
@@ -282,20 +323,20 @@ describe('FlatAirspace3dElement', () => {
     document.body.appendChild(element);
 
     const base = store.getState();
-    const makeState = (hasTrack: boolean, timeSec: number) =>
+    const makeState = (hasTrack: boolean, minTimeSec: number, timeSec: number) =>
       ({
         ...base,
-        airspace: { ...base.airspace, show: true, maxAltitude: 3000 },
+        airspace: { ...base.airspace, show: true, maxAltitude: 3000, referenceTimeMs },
         app: { ...base.app, timeSec },
         track: {
           ...base.track,
           currentTrackId: hasTrack ? 't1' : undefined,
-          tracks: { ...base.track.tracks, entities: hasTrack ? { t1: { id: 't1' } } : {} },
+          tracks: { ...base.track.tracks, entities: hasTrack ? { t1: { id: 't1', minTimeSec } } : {} },
         },
       }) as any;
 
     try {
-      element.stateChanged(makeState(false, 1_752_577_200));
+      element.stateChanged(makeState(false, 0, 1_752_577_200));
       await element.updateComplete;
 
       await element.handleClick({ lat: 45.5, lon: 6.1 }, scene);
@@ -304,21 +345,18 @@ describe('FlatAirspace3dElement', () => {
       element.enabled = true;
       await element.updateComplete;
 
-      const before = Date.now();
       await element.handleClick({ lat: 45.5, lon: 6.1 }, scene);
-      const after = Date.now();
       expect(getListSpy).toHaveBeenCalledTimes(1);
-      const wallClockDate = getListSpy.mock.calls[0][0].date as Date;
-      expect(wallClockDate.getTime()).toBeGreaterThanOrEqual(before);
-      expect(wallClockDate.getTime()).toBeLessThanOrEqual(after);
+      expect((getListSpy.mock.calls[0][0].date as Date).getTime()).toBe(referenceTimeMs);
       expect(scene.openPopup).toHaveBeenCalledTimes(1);
 
-      element.stateChanged(makeState(true, 1_752_577_200));
+      const startSec = 1_752_577_200;
+      element.stateChanged(makeState(true, startSec, startSec + 3600));
       await element.updateComplete;
 
       await element.handleClick({ lat: 45.5, lon: 6.1 }, scene);
       expect(getListSpy).toHaveBeenCalledTimes(2);
-      expect((getListSpy.mock.calls[1][0].date as Date).getTime()).toBe(1_752_577_200 * 1000);
+      expect((getListSpy.mock.calls[1][0].date as Date).getTime()).toBe(startSec * 1000);
       expect(scene.openPopup).toHaveBeenCalledTimes(2);
     } finally {
       element.remove();

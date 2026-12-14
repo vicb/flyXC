@@ -11,9 +11,8 @@ import { findMatching3dItem } from '../../logic/airspace3d-graphics';
 import * as meshModule from '../../logic/airspace3d-mesh';
 import type * as airspacesLogic from '../../logic/airspaces';
 import type * as airspaceSlice from '../../redux/airspace-slice';
-import type * as appSlice from '../../redux/app-slice';
 import type * as arcgisSlice from '../../redux/arcgis-slice';
-import type * as dashboardSelectors from '../../redux/selectors/dashboard';
+import type * as activeTrackSelectors from '../../redux/selectors/active-track';
 import { store } from '../../redux/store';
 import { Airspace3dElement, getVisibleTileCoverage, MIN_3D_ZOOM } from './airspace3d-element';
 
@@ -43,8 +42,7 @@ const hoisted = vi.hoisted(() => {
     filter: { classes: [] as Class[], types: [] as Type[], showOpenClassE: false },
     opacity: 70,
     multiplier: 1,
-    currentTrack: null as { id: string } | null,
-    timeSec: 1_752_577_200, // 2025-07-15T11:00:00Z
+    airspaceDateMs: new Date('2025-04-07T10:45:00Z').getTime(),
   };
 
   type WatchEntry = { getter: () => unknown; cb: (val: any) => void; removed: boolean };
@@ -150,19 +148,21 @@ vi.mock('../../redux/arcgis-slice', async (importOriginal) => {
   };
 });
 
-vi.mock('../../redux/app-slice', async (importOriginal) => {
-  const actual = await importOriginal<typeof appSlice>();
+vi.mock('../../redux/selectors/active-track', async (importOriginal) => {
+  const actual = await importOriginal<typeof activeTrackSelectors>();
+  let lastDate = new Date(hoisted.state.airspaceDateMs);
+  let lastKey = common.getAirspaceOverrideKey(lastDate);
   return {
     ...actual,
-    selectTimeSec: () => hoisted.state.timeSec,
-  };
-});
-
-vi.mock('../../redux/selectors/dashboard', async (importOriginal) => {
-  const actual = await importOriginal<typeof dashboardSelectors>();
-  return {
-    ...actual,
-    selectHasActiveTrack: () => hoisted.state.currentTrack != null,
+    selectAirspaceDate: () => {
+      const next = new Date(hoisted.state.airspaceDateMs);
+      const nextKey = common.getAirspaceOverrideKey(next);
+      if (nextKey !== lastKey) {
+        lastDate = next;
+        lastKey = nextKey;
+      }
+      return lastDate;
+    },
   };
 });
 
@@ -328,8 +328,7 @@ describe('Airspace3dElement', () => {
     hoisted.state.filter = { classes: [Class.C, Class.D], types: [Type.CTR, Type.Restricted], showOpenClassE: false };
     hoisted.state.opacity = 70;
     hoisted.state.multiplier = 1;
-    hoisted.state.currentTrack = null;
-    hoisted.state.timeSec = 1_752_577_200;
+    hoisted.state.airspaceDateMs = new Date('2025-04-07T10:45:00Z').getTime();
     hoisted.watchEntries.length = 0;
     hoisted.graphicsLayers.length = 0;
     hoisted.tilePayloads.clear();
@@ -539,7 +538,7 @@ describe('Airspace3dElement', () => {
     expect(hoisted.graphicsLayers[0].graphics).toHaveLength(0);
   });
 
-  it('passes active track date to applyOverrides when a track is loaded, and current date otherwise', async () => {
+  it('passes airspaceDateMs to applyOverrides and only rebuilds when overrideKey changes', async () => {
     const view = makeMockView(10, 6.0, 45.45, 6.02, 45.47);
     const props = makeAirspaceProps();
     hoisted.tilePayloads.set(1, [
@@ -553,27 +552,44 @@ describe('Airspace3dElement', () => {
     ]);
     hoisted.tilePayloads.set(2, hoisted.tilePayloads.get(1)!);
 
-    // Without track: uses wall-clock Date (2026+ or current Date.now()).
     element.map = mockMap;
     element.view = view;
     await element.updateComplete;
     await flushAsync();
 
     expect(common.applyOverrides).toHaveBeenCalled();
-    const firstDate = vi.mocked(common.applyOverrides).mock.calls[0][1];
-    expect(firstDate.getFullYear()).not.toBe(2025);
+    expect(vi.mocked(common.applyOverrides).mock.calls[0][1].getTime()).toBe(
+      new Date('2025-04-07T10:45:00Z').getTime(),
+    );
 
-    // With active track: uses new Date(timeSec * 1000) -> 2025-07-15.
+    // Crossing 11:00 UTC Chambéry boundary -> rebuilds with 11:15 UTC.
     vi.mocked(common.applyOverrides).mockClear();
-    hoisted.state.currentTrack = { id: 'track-1' };
-    hoisted.state.timeSec = 1_752_577_200;
+    hoisted.state.airspaceDateMs = new Date('2025-04-07T11:15:00Z').getTime();
+    store.dispatch({ type: 'TEST_TICK_1' });
+    await element.updateComplete;
+    await flushAsync();
+    expect(common.applyOverrides).toHaveBeenCalled();
+    expect(vi.mocked(common.applyOverrides).mock.calls[0][1].getTime()).toBe(
+      new Date('2025-04-07T11:15:00Z').getTime(),
+    );
+
+    // Advancing to 11:45 UTC without override change -> no rebuild.
+    vi.mocked(common.applyOverrides).mockClear();
+    hoisted.state.airspaceDateMs = new Date('2025-04-07T11:45:00Z').getTime();
+    store.dispatch({ type: 'TEST_TICK_2' });
+    await element.updateComplete;
+    await flushAsync();
+    expect(common.applyOverrides).not.toHaveBeenCalled();
+
+    // Switching to summer uploaded track date -> rebuilds.
+    vi.mocked(common.applyOverrides).mockClear();
+    hoisted.state.airspaceDateMs = 1_752_577_200 * 1000;
     store.dispatch({ type: 'TEST_TRACK' });
     await element.updateComplete;
     await flushAsync();
 
     expect(common.applyOverrides).toHaveBeenCalled();
-    const trackDate = vi.mocked(common.applyOverrides).mock.calls[0][1];
-    expect(trackDate.getTime()).toBe(1_752_577_200 * 1000);
+    expect(vi.mocked(common.applyOverrides).mock.calls[0][1].getTime()).toBe(1_752_577_200 * 1000);
   });
 
   it('debounces sampler changed events, skips unchanged terrain, and only rebuilds changed GND meshes', async () => {
@@ -761,9 +777,8 @@ describe('Airspace3dElement', () => {
     expect(hoisted.graphicsLayers[0].graphics.find((g: any) => g.attributes?.isAirspaceHighlight)).toBeUndefined();
     expect(scene.closePopup).toHaveBeenCalledTimes(1);
 
-    // Clicking with a track loaded passes effective track date to getAirspaceList.
-    hoisted.state.currentTrack = { id: 'track-1' };
-    hoisted.state.timeSec = 1_752_577_200;
+    // Clicking with an uploaded track loaded passes uploaded track start date to getAirspaceList.
+    hoisted.state.airspaceDateMs = 1_752_577_200 * 1000;
     store.dispatch({ type: 'TEST_POPUP_DATE' });
     await element.updateComplete;
 
@@ -1468,7 +1483,7 @@ describe('Airspace3dElement', () => {
     ].join(',');
     const { filter } = element as any;
     (element as any).lastQueryKey =
-      `${tilesKey}|${boundsKey}|1000|${filter.classes.join(',')}|${filter.types.join(',')}|${filter.showOpenClassE ? 1 : 0}|`;
+      `${tilesKey}|${boundsKey}|1000|${filter.classes.join(',')}|${filter.types.join(',')}|${filter.showOpenClassE ? 1 : 0}|${(element as any).airspaceDate.getTime()}`;
     // Pan +0.02° across -89° boundary so cullWindow changes (-90 -> -88) while tilesKey and boundsKey stay identical
     view.center = { longitude: -88.99, latitude: 40.0 };
     const workerSpy = vi.fn();

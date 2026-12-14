@@ -265,17 +265,13 @@ function isChamberyWinterWeekend(tzDate: TZDate): boolean {
 }
 
 /**
- * Returns the effective date for evaluating airspace temporal overrides:
- * the track timestamp when a track is loaded, or the current wall-clock date otherwise.
+ * Returns a deterministic signature string identifying the resolved override states
+ * for all overridable airspaces at `date`.
+ *
+ * Equal keys guarantee that {@link applyOverrides} and {@link getAirspaceOverrides}
+ * produce identical results, so renderers can skip rebuilding layers when the key is unchanged.
  */
-export function getEffectiveAirspaceDate(hasTrack: boolean, timeSec: number): Date {
-  return hasTrack && Number.isFinite(timeSec) ? new Date(timeSec * 1000) : new Date();
-}
-
-/**
- * Returns the UTC hour bucket for {@link getEffectiveAirspaceDate} so renderers
- * only rebuild across hourly override boundaries (e.g. Chambéry 11:00 UTC).
- */
-export function getEffectiveAirspaceHour(hasTrack: boolean, timeSec: number): number {
-  return Math.floor(getEffectiveAirspaceDate(hasTrack, timeSec).getTime() / 3_600_000);
+export function getAirspaceOverrideKey(date: Date): string {
+  const tzDate = new TZDate(date, 'Europe/Paris');
+  return AIRSPACE_OVERRIDES.map((spec) => spec.states.indexOf(spec.resolve(tzDate))).join(',');
 }
