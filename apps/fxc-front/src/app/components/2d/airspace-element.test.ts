@@ -5,8 +5,11 @@ import type * as AirspacesModule from '../../logic/airspaces';
 import type { AspMapType } from '../../logic/airspaces';
 import { getAirspaceList } from '../../logic/airspaces';
 import * as airspaces from '../../redux/airspace-slice';
-import { createMockLiveTrack } from '../../redux/selectors/test-helpers';
+import * as app from '../../redux/app-slice';
+import * as liveTrack from '../../redux/live-track-slice';
+import { createMockLiveTrack, createMockTrack } from '../../redux/selectors/test-helpers';
 import { store } from '../../redux/store';
+import * as trackSlice from '../../redux/track-slice';
 import type { AirspaceElement } from './airspace-element';
 
 vi.mock('../../logic/airspaces', async (importOriginal) => ({
@@ -64,6 +67,9 @@ describe('AirspaceElement', () => {
 
   afterEach(() => {
     store.dispatch(airspaces.setShow(false));
+    store.dispatch(trackSlice.setCurrentTrackId(undefined));
+    store.dispatch(liveTrack.setCurrentLiveId(undefined));
+    vi.useRealTimers();
     vi.restoreAllMocks();
     (globalThis as any).google = prevGoogle;
   });
@@ -204,6 +210,88 @@ describe('AirspaceElement', () => {
     await el.updateComplete;
 
     expect(setOpacitySpy).toHaveBeenCalledWith(30);
+    expect(mockMap.overlayMapTypes.removeAt).not.toHaveBeenCalled();
+    expect(mockMap.overlayMapTypes.push).not.toHaveBeenCalled();
+
+    el.remove();
+  });
+
+  it('does not remove or re-add overlays when scrubbing timeline across UTC hours for uploaded or live tracks', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2025-07-15T12:00:00Z'));
+    store.dispatch(airspaces.updateReferenceTime());
+
+    const mockMap = createMockMap(10);
+    const el = document.createElement('airspace-element') as AirspaceElement;
+    el.map = mockMap as any;
+    document.body.appendChild(el);
+
+    const startSec = Math.floor(new Date('2025-07-15T10:00:00Z').getTime() / 1000);
+    const uploaded = createMockTrack('1-0', [startSec, startSec + 7200], [1000, 1500]);
+    store.dispatch(trackSlice.fetchTrack.fulfilled([uploaded], 'req-scrub', { url: '/test' }));
+    store.dispatch(trackSlice.setCurrentTrackId(uploaded.id));
+    store.dispatch(app.setTimeSec(startSec));
+    store.dispatch(airspaces.setShow(true));
+    await el.updateComplete;
+
+    mockMap.overlayMapTypes.push.mockClear();
+    mockMap.overlayMapTypes.removeAt.mockClear();
+
+    // Scrubbing across UTC hours on an uploaded track does not remove/re-add the overlay.
+    store.dispatch(app.setTimeSec(startSec + 3600));
+    await el.updateComplete;
+    store.dispatch(app.setTimeSec(startSec + 7200));
+    await el.updateComplete;
+
+    expect(mockMap.overlayMapTypes.removeAt).not.toHaveBeenCalled();
+    expect(mockMap.overlayMapTypes.push).not.toHaveBeenCalled();
+
+    // Selecting a live track in the same summer period has identical overrides -> no overlay rebuild.
+    const live = createMockLiveTrack(42, [startSec, startSec + 7200], [1000, 1500]);
+    store.dispatch(liveTrack.setLiveData({ tracks: [live], geojson: { type: 'FeatureCollection', features: [] } }));
+    store.dispatch(liveTrack.setCurrentLiveId('42'));
+    await el.updateComplete;
+    store.dispatch(app.setTimeSec(startSec + 3600));
+    await el.updateComplete;
+
+    expect(mockMap.overlayMapTypes.removeAt).not.toHaveBeenCalled();
+    expect(mockMap.overlayMapTypes.push).not.toHaveBeenCalled();
+
+    el.remove();
+  });
+
+  it('refreshes wall-clock airspaces every 30 min only when overrides actually change', async () => {
+    vi.useFakeTimers();
+    // 2025-04-07 is a Monday in Chambéry winter period: 11:00 UTC transitions TMA/CTR.
+    vi.setSystemTime(new Date('2025-04-07T10:45:00Z'));
+    store.dispatch(airspaces.updateReferenceTime());
+
+    const mockMap = createMockMap(10);
+    const el = document.createElement('airspace-element') as AirspaceElement;
+    el.map = mockMap as any;
+    document.body.appendChild(el);
+
+    store.dispatch(trackSlice.setCurrentTrackId(undefined));
+    store.dispatch(liveTrack.setCurrentLiveId(undefined));
+    store.dispatch(airspaces.setShow(true));
+    await el.updateComplete;
+
+    mockMap.overlayMapTypes.push.mockClear();
+    mockMap.overlayMapTypes.removeAt.mockClear();
+
+    // 30 min tick crosses 11:00 UTC Chambéry boundary -> rebuilds overlay.
+    vi.setSystemTime(new Date('2025-04-07T11:15:00Z'));
+    store.dispatch(airspaces.updateReferenceTime());
+    await el.updateComplete;
+    expect(mockMap.overlayMapTypes.removeAt).toHaveBeenCalledTimes(1);
+    expect(mockMap.overlayMapTypes.push).toHaveBeenCalledTimes(1);
+
+    // Another 30 min tick (11:45 UTC): no override change -> no rebuild.
+    mockMap.overlayMapTypes.push.mockClear();
+    mockMap.overlayMapTypes.removeAt.mockClear();
+    vi.setSystemTime(new Date('2025-04-07T11:45:00Z'));
+    store.dispatch(airspaces.updateReferenceTime());
+    await el.updateComplete;
     expect(mockMap.overlayMapTypes.removeAt).not.toHaveBeenCalled();
     expect(mockMap.overlayMapTypes.push).not.toHaveBeenCalled();
 

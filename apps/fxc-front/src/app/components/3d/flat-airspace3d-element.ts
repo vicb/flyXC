@@ -14,8 +14,6 @@ import {
   FREE_FLIGHT_FILTER,
   getAirspaceOverrides,
   getAirspacePmtilesUrl,
-  getEffectiveAirspaceDate,
-  getEffectiveAirspaceHour,
   type LatLon,
   MAX_AIRSPACE_TILE_ZOOM,
   PROHIBITED_CLASSES,
@@ -38,8 +36,7 @@ import {
 } from '../../logic/airspaces';
 import { DistanceUnit } from '../../logic/units';
 import * as airspaces from '../../redux/airspace-slice';
-import * as app from '../../redux/app-slice';
-import { selectHasActiveTrack } from '../../redux/selectors/dashboard';
+import { selectAirspaceDate } from '../../redux/selectors/active-track';
 import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
 import { selectAltitudeUnit } from '../../redux/units-slice';
@@ -60,10 +57,8 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
   @state()
   private opacity = 70;
   @state()
-  private effectiveHour = 0;
+  private airspaceDate = new Date();
 
-  private hasTrack = false;
-  private timeSec = 0;
   private altitudeUnit = DistanceUnit.Meters;
   private layer?: VectorTileLayer;
 
@@ -72,12 +67,7 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
     this.showAirspace = airspaces.selectShowAirspaces(state);
     this.filter = airspaces.selectAirspaceFilter(state);
     this.opacity = airspaces.selectOpacity(state);
-    this.hasTrack = selectHasActiveTrack(state);
-    this.timeSec = app.selectTimeSec(state);
-    // Overrides depend at most on the UTC hour (e.g. Chambery 11:00 UTC transition),
-    // so bucketing by hour avoids tearing down the VectorTileLayer on every playback tick
-    // or unrelated track reference change.
-    this.effectiveHour = getEffectiveAirspaceHour(this.hasTrack, this.timeSec);
+    this.airspaceDate = selectAirspaceDate(state);
     this.altitudeUnit = selectAltitudeUnit(state);
   }
 
@@ -92,7 +82,7 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
       changedProps.has('showAirspace') ||
       changedProps.has('maxAltitude') ||
       changedProps.has('filter') ||
-      changedProps.has('effectiveHour');
+      changedProps.has('airspaceDate');
     if (stylePropsChanged || !this.layer) {
       this.setupLayer();
     } else if (changedProps.has('opacity')) {
@@ -119,7 +109,7 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
       latLon,
       altitude: this.maxAltitude,
       filter: this.filter,
-      date: getEffectiveAirspaceDate(this.hasTrack, this.timeSec),
+      date: this.airspaceDate,
     });
     if (airspaces.length > 0) {
       await openAirspacePopup(scene, latLon, getAirspaceListHtml(airspaces, this.altitudeUnit));
@@ -145,7 +135,7 @@ export class FlatAirspace3dElement extends connect(store)(LitElement) {
         maxAltitude: this.maxAltitude,
         filter: this.filter,
         opacity: BASE_FILL_OPACITY,
-        date: this.hasTrack ? new Date(this.effectiveHour * 3_600_000) : new Date(),
+        date: this.airspaceDate,
       }),
     });
     // `sourceNameToSource` is an internal ArcGIS property populated when the style loads.

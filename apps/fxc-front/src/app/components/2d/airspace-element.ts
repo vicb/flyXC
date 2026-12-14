@@ -8,7 +8,7 @@ import { AspMapType, getAirspaceList, getAirspaceListHtml } from '../../logic/ai
 import { DistanceUnit } from '../../logic/units';
 import * as airspaces from '../../redux/airspace-slice';
 import * as app from '../../redux/app-slice';
-import { selectActiveTrackWithoutMetrics } from '../../redux/selectors/active-track';
+import { selectActiveTrackWithoutMetrics, selectAirspaceDate } from '../../redux/selectors/active-track';
 import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
 import { selectAltitudeUnit } from '../../redux/units-slice';
@@ -31,7 +31,7 @@ export class AirspaceElement extends connect(store)(LitElement) {
   @state()
   private timeSec = 0;
   @state()
-  private effectiveHour = 0;
+  private airspaceDate = new Date();
 
   private overlay?: AspMapType;
   private info?: google.maps.InfoWindow;
@@ -66,7 +66,7 @@ export class AirspaceElement extends connect(store)(LitElement) {
     this.opacity = airspaces.selectOpacity(state);
     this.track = selectActiveTrackWithoutMetrics(state);
     this.timeSec = app.selectTimeSec(state);
-    this.effectiveHour = common.getEffectiveAirspaceHour(Boolean(this.track), this.timeSec);
+    this.airspaceDate = selectAirspaceDate(state);
     this.altitudeUnit = selectAltitudeUnit(state);
   }
 
@@ -77,7 +77,7 @@ export class AirspaceElement extends connect(store)(LitElement) {
         !changedProperties.has('show') &&
         (changedProperties.has('maxAltitude') ||
           changedProperties.has('filter') ||
-          changedProperties.has('effectiveHour'))
+          changedProperties.has('airspaceDate'))
       ) {
         this.removeOverlay();
         this.addOverlay();
@@ -96,7 +96,7 @@ export class AirspaceElement extends connect(store)(LitElement) {
         if (fix) {
           this.showAirspaceInfo(fix, {
             gndAlt: fix.gndAlt,
-            date: new Date(this.timeSec * 1000),
+            date: this.airspaceDate,
             alongTrack: fix.gndAlt != null,
           });
         }
@@ -117,8 +117,7 @@ export class AirspaceElement extends connect(store)(LitElement) {
 
   private async handleMapClick(latLng: google.maps.LatLng): Promise<void> {
     this.isMapClick = true;
-    const date = common.getEffectiveAirspaceDate(Boolean(this.track), this.timeSec);
-    this.showAirspaceInfo({ lat: latLng.lat(), lon: latLng.lng(), alt: this.maxAltitude }, { date });
+    this.showAirspaceInfo({ lat: latLng.lat(), lon: latLng.lng(), alt: this.maxAltitude }, { date: this.airspaceDate });
   }
 
   private async showAirspaceInfo(point: common.LatLonAlt, { gndAlt = 0, date = new Date(), alongTrack = false } = {}) {
@@ -155,12 +154,11 @@ export class AirspaceElement extends connect(store)(LitElement) {
     if (!this.overlay || !this.map?.overlayMapTypes) {
       return;
     }
-    const date = this.track ? new Date(this.effectiveHour * 3_600_000) : new Date();
     this.overlay.configure({
       altitude: this.maxAltitude,
       opacity: this.opacity,
       filter: this.filter,
-      date,
+      date: this.airspaceDate,
     });
     this.map.overlayMapTypes.push(this.overlay as any);
   }

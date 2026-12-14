@@ -21,8 +21,6 @@ import {
   FNV1A_OFFSET_BASIS,
   fnv1aMix,
   FREE_FLIGHT_FILTER,
-  getEffectiveAirspaceDate,
-  getEffectiveAirspaceHour,
   MAX_AIRSPACE_TILE_ZOOM,
   RESERVED_AIRSPACE_ID_MAX,
 } from '@flyxc/common';
@@ -60,9 +58,8 @@ import { AirspaceMeshCache } from '../../logic/airspace3d-mesh-cache';
 import { getAirspaceList, getAirspaceListHtml } from '../../logic/airspaces';
 import { DistanceUnit } from '../../logic/units';
 import * as airspaces from '../../redux/airspace-slice';
-import * as app from '../../redux/app-slice';
 import * as arcgis from '../../redux/arcgis-slice';
-import { selectHasActiveTrack } from '../../redux/selectors/dashboard';
+import { selectAirspaceDate } from '../../redux/selectors/active-track';
 import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
 import { selectAltitudeUnit } from '../../redux/units-slice';
@@ -82,7 +79,7 @@ const PAN_REFRESH_THROTTLE_MS = 350;
 // Debounce terrain DEM updates before re-extruding ground-referenced airspaces.
 const SAMPLER_REFRESH_DEBOUNCE_MS = 450;
 
-const FILTER_PROPS = ['map', 'view', 'enabled', 'showAirspace', 'maxAltitude', 'filter', 'effectiveHour'];
+const FILTER_PROPS = ['map', 'view', 'enabled', 'showAirspace', 'maxAltitude', 'filter', 'airspaceDate'];
 
 /**
  * Lit component managing 3D extruded airspace volumes in an ArcGIS SceneView when zoomed in >= {@link MIN_3D_ZOOM}.
@@ -109,11 +106,8 @@ export class Airspace3dElement extends connect(store)(LitElement) {
   @state()
   private multiplier = 1;
   @state()
-  private hasTrack = false;
-  @state()
-  private effectiveHour = 0;
+  private airspaceDate = new Date();
 
-  private timeSec = 0;
   private altitudeUnit = DistanceUnit.Meters;
   private graphicsLayer?: GraphicsLayer;
   private graphicsLayerView?: LayerView;
@@ -154,9 +148,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     this.filter = airspaces.selectAirspaceFilter(state);
     this.opacity = airspaces.selectOpacity(state);
     this.multiplier = arcgis.selectAltitudeMultiplier(state);
-    this.hasTrack = selectHasActiveTrack(state);
-    this.timeSec = app.selectTimeSec(state);
-    this.effectiveHour = getEffectiveAirspaceHour(this.hasTrack, this.timeSec);
+    this.airspaceDate = selectAirspaceDate(state);
     this.altitudeUnit = selectAltitudeUnit(state);
   }
 
@@ -316,7 +308,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
     }
 
     const clickSeq = ++this.clickSeq;
-    const date = getEffectiveAirspaceDate(this.hasTrack, this.timeSec);
+    const date = this.airspaceDate;
     const airspaces = new Map<number, AirspaceTyped>();
     let popupPoint: { lat: number; lon: number; z?: number; category?: AirspaceColorCategory } | undefined;
 
@@ -631,7 +623,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       return;
     }
 
-    const date = getEffectiveAirspaceDate(this.hasTrack, this.timeSec);
+    const dateMs = this.airspaceDate.getTime();
     const tilesKey = tiles.map((t) => `${t.z}/${t.x}/${t.y}`).join(',');
     const boundsKey = [
       Math.round(bounds.xmin * 5),
@@ -639,8 +631,8 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       Math.round(bounds.xmax * 5),
       Math.round(bounds.ymax * 5),
     ].join(',');
-    const dateKey = this.hasTrack ? String(this.effectiveHour) : '';
-    const queryKey = `${tilesKey}|${boundsKey}|${this.maxAltitude}|${this.filter.classes.join(',')}|${this.filter.types.join(',')}|${this.filter.showOpenClassE ? 1 : 0}|${dateKey}`;
+    const queryKey = `${tilesKey}|${boundsKey}|${this.maxAltitude}|${this.filter.classes.join(',')}|${this.filter.types.join(',')}|${this.filter.showOpenClassE ? 1 : 0}|${dateMs}`;
+
     if (queryKey === this.lastQueryKey && this.graphicsLayer) {
       if (this.currentAirspaces.some((i) => this.getCullWindow(i.polygon.extent)?.cullKey !== i.cullKey)) {
         this.rebuildMeshes('all');
@@ -671,7 +663,7 @@ export class Airspace3dElement extends connect(store)(LitElement) {
       bounds,
       maxAltitude: this.maxAltitude,
       filter: this.filter,
-      dateMs: date.getTime(),
+      dateMs,
       tileServer: import.meta.env.VITE_AIRSPACE_SERVER,
       ...(knownIds ? { knownIds, cacheGeneration: this.workerCacheGeneration } : {}),
     };
