@@ -93,6 +93,8 @@ export function signedAreaFlat(coords: ArrayLike<number>, start: number, end: nu
   return sum;
 }
 
+const scratchPolyEnds: number[] = [];
+
 /**
  * Classifies flat polygon rings into exterior boundaries and interior holes,
  * returning the end indices in `ringEnds` for each polygon.
@@ -111,10 +113,12 @@ export function classifyRingsFlat(coords: ArrayLike<number>, ringEnds: ArrayLike
     return new Uint32Array(0);
   }
   if (len === 1) {
-    return new Uint32Array([1]);
+    const out = new Uint32Array(1);
+    out[0] = 1;
+    return out;
   }
 
-  const ends: number[] = [];
+  let count = 0;
   let ccw: boolean | undefined;
   let hasPolygon = false;
   let start = 0;
@@ -128,7 +132,7 @@ export function classifyRingsFlat(coords: ArrayLike<number>, ringEnds: ArrayLike
       }
       if (ccw === area < 0) {
         if (hasPolygon) {
-          ends.push(i);
+          scratchPolyEnds[count++] = i;
         }
         hasPolygon = true;
       }
@@ -137,8 +141,12 @@ export function classifyRingsFlat(coords: ArrayLike<number>, ringEnds: ArrayLike
   }
 
   if (hasPolygon) {
-    ends.push(len);
+    scratchPolyEnds[count++] = len;
   }
 
-  return new Uint32Array(ends);
+  const out = new Uint32Array(count);
+  for (let i = 0; i < count; i++) {
+    out[i] = scratchPolyEnds[i];
+  }
+  return out;
 }
