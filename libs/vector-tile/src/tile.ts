@@ -1,10 +1,8 @@
-import { BinaryReader } from '@protobuf-ts/runtime';
+import { BinaryReader } from '@bufbuild/protobuf/wire';
 
 import { TileTag, WIRE_TYPE_MASK } from './constants.js';
 import { Layer } from './layer.js';
 import type { LongType, PropValues } from './types.js';
-
-let textDecoder: TextDecoder | undefined;
 
 /**
  * Represents a decoded Mapbox Vector Tile (MVT).
@@ -22,10 +20,7 @@ export class VectorTile {
    * @param longType - How to decode 64-bit integers (`"number"`, `"string"`, or `"bigint"`). Defaults to `"number"`.
    */
   constructor(bytes: Uint8Array, longType: LongType = 'number') {
-    const reader = new BinaryReader(
-      bytes,
-      textDecoder || (textDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })),
-    );
+    const reader = new BinaryReader(bytes);
     const end = reader.len;
     while (reader.pos < end) {
       const tag = reader.uint32();

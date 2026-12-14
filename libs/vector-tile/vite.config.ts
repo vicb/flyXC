@@ -11,7 +11,7 @@ export default defineConfig({
       fileName: () => 'index.js',
     },
     rolldownOptions: {
-      external: ['@protobuf-ts/runtime', '@types/geojson'],
+      external: [/^@bufbuild\/protobuf(\/.*)?$/, '@types/geojson'],
       output: {
         preserveModules: true,
         entryFileNames: '[name].js',
