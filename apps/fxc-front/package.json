@@ -5,7 +5,7 @@
   "private": true,
   "dependencies": {
     "@alenaksu/json-viewer": "^2.1.2",
-    "@arcgis/core": "^5.2.9",
+    "@arcgis/core": "^5.2.13",
     "@arcgis/map-components": "catalog:",
     "@esri/arcgis-rest-geocoding": "^5.0.0",
     "@esri/arcgis-rest-request": "catalog:",
