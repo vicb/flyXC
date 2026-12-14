@@ -12,7 +12,7 @@ It is based on [`@mapbox/vector-tile`](https://www.npmjs.com/package/@mapbox/vec
 - **Runtime `FeatureType`**: Exposes `FeatureType` as both a runtime object (`FeatureType.POLYGON === 3`) and TypeScript type.
 - **Convenience Geometry Accessors**: Built-in `asPoints()`, `asLines()`, and `asPolygons()` with support for inline coordinate transform callbacks `(x, y) => T`.
 - **Iterable Layers**: `Layer` implements `Iterable<Feature>` for natural `for (const feature of layer)` loops.
-- **Uses `@protobuf-ts/runtime`**: High-performance protobuf decoding.
+- **Uses `@bufbuild/protobuf/wire`**: High-performance protobuf decoding.
 - **Pure ESM**: Built with Vite and tested with Vitest.
 
 ## Install

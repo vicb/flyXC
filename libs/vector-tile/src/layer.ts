@@ -1,4 +1,4 @@
-import type { BinaryReader, PbLong, PbULong } from '@protobuf-ts/runtime';
+import type { BinaryReader } from '@bufbuild/protobuf/wire';
 
 import { LayerTag, ValueTag, WIRE_TYPE_MASK } from './constants.js';
 import { Feature } from './feature.js';
@@ -41,9 +41,9 @@ export class Layer<P = Record<string, PropValues>> implements Iterable<Feature<P
         this.featureOffsets.push(featLenPos);
         reader.pos = featLen + reader.pos;
       } else if (tag == LayerTag.Name) {
-        this.name = reader.string();
+        this.name = reader.string(true);
       } else if (tag == LayerTag.Keys) {
-        this.keys.push(reader.string());
+        this.keys.push(reader.string(true));
       } else if (tag == LayerTag.Values) {
         this.values.push(this.decodeValue());
       } else if (tag == LayerTag.Extent) {
@@ -94,7 +94,7 @@ export class Layer<P = Record<string, PropValues>> implements Iterable<Feature<P
       const tag = reader.uint32();
       switch (tag) {
         case ValueTag.String:
-          value = reader.string();
+          value = reader.string(true);
           break;
         case ValueTag.Float:
           value = reader.float();
@@ -124,14 +124,14 @@ export class Layer<P = Record<string, PropValues>> implements Iterable<Feature<P
     return value;
   }
 
-  private convertLong(long: PbULong | PbLong): string | number | bigint {
+  private convertLong(long: bigint | string): string | number | bigint {
     switch (this.longType) {
       case 'number':
-        return long.toNumber();
+        return Number(long);
       case 'string':
-        return long.toString();
+        return String(long);
       case 'bigint':
-        return long.toBigInt();
+        return BigInt(long);
     }
   }
 }

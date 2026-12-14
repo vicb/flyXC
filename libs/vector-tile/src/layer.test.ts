@@ -1,4 +1,4 @@
-import { BinaryWriter } from '@protobuf-ts/runtime';
+import { BinaryWriter, WireType } from '@bufbuild/protobuf/wire';
 import { describe, expect, it } from 'vitest';
 
 import { FeatureType } from './feature';
@@ -106,17 +106,17 @@ describe('Layer', () => {
 
     // float (tag 21)
     const floatWriter = new BinaryWriter();
-    floatWriter.tag(2, 5).float(1.5);
+    floatWriter.tag(2, WireType.Bit32).float(1.5);
     expect(makeValueTile(Array.from(floatWriter.finish()))).toMatchObject({ prop: 1.5 });
 
     // double (tag 25)
     const doubleWriter = new BinaryWriter();
-    doubleWriter.tag(3, 1).double(1234.5678);
+    doubleWriter.tag(3, WireType.Bit64).double(1234.5678);
     expect(makeValueTile(Array.from(doubleWriter.finish()))).toMatchObject({ prop: 1234.5678 });
 
     // int64 (tag 32)
     const intWriter = new BinaryWriter();
-    intWriter.tag(4, 0).int64(-42);
+    intWriter.tag(4, WireType.Varint).int64(-42);
     const intBytes = Array.from(intWriter.finish());
     expect(makeValueTile(intBytes, 'number').prop).toBe(-42);
     expect(makeValueTile(intBytes, 'string').prop).toBe('-42');
@@ -124,7 +124,7 @@ describe('Layer', () => {
 
     // uint64 (tag 40)
     const uintWriter = new BinaryWriter();
-    uintWriter.tag(5, 0).uint64(9007199254740991);
+    uintWriter.tag(5, WireType.Varint).uint64(9007199254740991);
     const uintBytes = Array.from(uintWriter.finish());
     expect(makeValueTile(uintBytes, 'number').prop).toBe(9007199254740991);
     expect(makeValueTile(uintBytes, 'string').prop).toBe('9007199254740991');
@@ -132,11 +132,16 @@ describe('Layer', () => {
 
     // sint64 (tag 48)
     const sintWriter = new BinaryWriter();
-    sintWriter.tag(6, 0).sint64(-100);
+    sintWriter.tag(6, WireType.Varint).sint64(-100);
     const sintBytes = Array.from(sintWriter.finish());
     expect(makeValueTile(sintBytes, 'number').prop).toBe(-100);
     expect(makeValueTile(sintBytes, 'string').prop).toBe('-100');
     expect(makeValueTile(sintBytes, 'bigint').prop).toBe(-100n);
+  });
+
+  it('throws on invalid UTF-8 in layer names, keys, and string values', () => {
+    const invalidUtf8Tile = new Uint8Array(lenField(3, lenField(1, [0xff, 0xfe])));
+    expect(() => new VectorTile(invalidUtf8Tile)).toThrow();
   });
 
   it('throws on unknown-only Value messages while preserving values with extension fields', () => {

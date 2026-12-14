@@ -798,9 +798,9 @@ importers:
 
   libs/vector-tile:
     dependencies:
-      '@protobuf-ts/runtime':
-        specifier: ^2.11.1
-        version: 2.11.1
+      '@bufbuild/protobuf':
+        specifier: ^2.17.0
+        version: 2.17.0
       '@types/geojson':
         specifier: ^7946.0.16
         version: 7946.0.16
@@ -1579,6 +1579,9 @@ packages:
 
   '@bufbuild/protobuf@2.14.1':
     resolution: {integrity: sha512-agRJn3+EJDUe8AvxTx/LnHA/GErvLE62pSaSk7+MwFOtOv8eWBu/qCq2qoZjBjVZ3C2aiFJCveuSs17KMkYGOw==}
+
+  '@bufbuild/protobuf@2.17.0':
+    resolution: {integrity: sha512-hcPkSz6D7MiTU/5VBBhK+kxaYDoOdQ6yJRFJ3kS8Nydp+VZXfg1vrpABKPNod8bXMufsVCmiUJVIKFzCzta4uw==}
 
   '@bufbuild/protoplugin@2.14.1':
     resolution: {integrity: sha512-oddqHkmUlBSo1TgswPW6hzrP/3nxMIdKUMcB6/NSY/oUkepDV7SealCZlE0ZxhLRIgmvDSuNWOb0HEKfsWPJww==}
@@ -10221,6 +10224,8 @@ snapshots:
   '@bcoe/v8-coverage@1.0.2': {}
 
   '@bufbuild/protobuf@2.14.1': {}
+
+  '@bufbuild/protobuf@2.17.0': {}
 
   '@bufbuild/protoplugin@2.14.1(supports-color@8.1.1)':
     dependencies:

@@ -1,4 +1,4 @@
-import type { BinaryReader } from '@protobuf-ts/runtime';
+import type { BinaryReader } from '@bufbuild/protobuf/wire';
 import type { Feature as GeoJSONFeature, Geometry as GeoJSONGeometry, Position } from 'geojson';
 
 import { classifyRingsFlat, signedAreaFlat } from './classify.js';
