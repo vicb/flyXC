@@ -415,9 +415,6 @@ importers:
       '@reduxjs/toolkit':
         specifier: 'catalog:'
         version: 2.16.0(@types/react@19.3.3)(react-redux@9.3.0(@types/react@19.3.3)(react@19.2.3)(redux@5.0.1))(react@19.2.3)
-      '@stencil/core':
-        specifier: ^4.45.6
-        version: 4.45.6
       d3-array:
         specifier: ^3.2.5
         version: 3.2.5

@@ -37,6 +37,7 @@ import { defineCustomElement as defineRadioGroup } from '@ionic/core/components/
 import { defineCustomElement as defineRange } from '@ionic/core/components/ion-range.js';
 import { defineCustomElement as defineRippleEffect } from '@ionic/core/components/ion-ripple-effect.js';
 import { defineCustomElement as defineRoute } from '@ionic/core/components/ion-route.js';
+import { defineCustomElement as defineRouter } from '@ionic/core/components/ion-router.js';
 import { defineCustomElement as defineRouterOutlet } from '@ionic/core/components/ion-router-outlet.js';
 import { defineCustomElement as defineRow } from '@ionic/core/components/ion-row.js';
 import { defineCustomElement as defineSearchbar } from '@ionic/core/components/ion-searchbar.js';
@@ -51,8 +52,6 @@ import { defineCustomElement as defineTitle } from '@ionic/core/components/ion-t
 import { defineCustomElement as defineToast } from '@ionic/core/components/ion-toast.js';
 import { defineCustomElement as defineToggle } from '@ionic/core/components/ion-toggle.js';
 import { defineCustomElement as defineToolbar } from '@ionic/core/components/ion-toolbar.js';
-
-import { defineCustomElement as defineRouter } from './ion-router';
 
 // Note: defineHeader in ion-header.js is named defineHeader (or defineCustomElement)
 const customElements = [

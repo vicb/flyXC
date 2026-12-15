@@ -15,7 +15,6 @@
     "@googlemaps/js-api-loader": "^2.1.3",
     "@ionic/core": "catalog:",
     "@reduxjs/toolkit": "catalog:",
-    "@stencil/core": "^4.45.6",
     "d3-array": "^3.2.5",
     "d3-delaunay": "catalog:",
     "earcut": "catalog:",

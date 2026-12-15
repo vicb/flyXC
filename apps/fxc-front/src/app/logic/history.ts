@@ -11,7 +11,7 @@ export enum ParamNames {
 }
 // Pushes the current URL on the stack to create a checkpoint.
 export function pushCurrentState(): void {
-  history.pushState({}, '', getCurrentUrl().href);
+  history.pushState(history.state, '', getCurrentUrl().href);
 }
 
 // Returns whether the URL contains any track or route.
@@ -24,37 +24,41 @@ export function hasTrackOrRoute(): boolean {
 
 // Returns the list of values of an URL search parameter.
 export function getUrlParamValues(name: string): string[] {
-  const url = getCurrentUrl();
-  const params = getSearchParams(url);
-  const values = params.getAll(name);
-  updateUrl(url);
-  return values;
+  return getSearchParams().getAll(name);
 }
 
 // Deletes all the values for the given parameter.
 export function deleteUrlParam(name: string): void {
   const url = getCurrentUrl();
   const params = getSearchParams(url);
-  params.delete(name);
-  updateUrl(url);
+  if (params.has(name)) {
+    params.delete(name);
+    updateUrl(url);
+  }
 }
 
-// Adds a value to the list of values for this parameter.
-//
-// Note: the value is not added if already present.
+// Adds a value to the list of values for this parameter (if not already present).
 export function addUrlParamValue(name: string, value: string): void {
+  addUrlParamValues(name, [value]);
+}
+
+// Adds multiple values for the given parameter (skipping duplicates).
+export function addUrlParamValues(name: string, values: Array<string | number>): void {
   const url = getCurrentUrl();
   const params = getSearchParams(url);
-  const values = params.getAll(name);
-  if (values.indexOf(value) == -1) {
-    params.append(name, value);
+  const existing = new Set(params.getAll(name));
+  let added = false;
+  for (const v of values) {
+    const str = String(v);
+    if (!existing.has(str)) {
+      existing.add(str);
+      params.append(name, str);
+      added = true;
+    }
   }
-  updateUrl(url);
-}
-
-// Adds multiple values for the given parameter.
-export function addUrlParamValues(name: string, values: Array<string | number>): void {
-  values.map((v) => addUrlParamValue(name, String(v)));
+  if (added) {
+    updateUrl(url);
+  }
 }
 
 // Sets the value of an URL parameter.
@@ -81,7 +85,9 @@ export function deleteUrlParamValue(name: string, value: string): boolean {
       params.append(name, v);
     }
   });
-  updateUrl(url);
+  if (deleted) {
+    updateUrl(url);
+  }
   return deleted;
 }
 
@@ -97,5 +103,5 @@ export function getSearchParams(url: URL = getCurrentUrl()): URLSearchParams {
 
 // Update the current URL without pushing a new state.
 function updateUrl(url: URL) {
-  history.replaceState({}, '', url.href);
+  history.replaceState(history.state, '', url.href);
 }

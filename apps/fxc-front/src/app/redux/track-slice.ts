@@ -10,7 +10,6 @@ import {
 import type { EntityState, PayloadAction } from '@reduxjs/toolkit';
 import { createAction, createAsyncThunk, createEntityAdapter, createSelector, createSlice } from '@reduxjs/toolkit';
 
-import { addUrlParamValue, ParamNames } from '../logic/history';
 import * as msg from '../logic/messages';
 import { getUniqueColor } from '../styles/track';
 import type { Response } from '../workers/track';
@@ -92,8 +91,6 @@ export const fetchTrack = createAsyncThunk('track/fetch', async (params: FetchTr
   }
 
   for (const track of tracks) {
-    const groupId = extractGroupId(track.id);
-    addUrlParamValue(ParamNames.groupId, String(groupId));
     // Trigger the worker post-processing (pass only the Request fields).
     getTrackWorker(api.dispatch as AppDispatch).postMessage({
       id: track.id,
