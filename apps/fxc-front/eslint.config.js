@@ -29,7 +29,6 @@ export default [
             'vitest',
             'vite-plugin-pwa',
             'workbox-build',
-            `@stencil/core`,
             `workbox-core`,
             `workbox-window`,
             'jsonc-eslint-parser',

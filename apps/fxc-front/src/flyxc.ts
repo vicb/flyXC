@@ -36,10 +36,12 @@ import {
 } from './app/logic/history';
 import * as msg from './app/logic/messages';
 import { handleServiceWorkerReload } from './app/logic/pwa-lifecycle';
+import type { LeagueCode } from './app/logic/score/league/leagues';
 import { downloadTracksByGroupIds, downloadTracksByUrls, uploadTracks } from './app/logic/track';
 import type * as units from './app/logic/units';
 import * as airspaces from './app/redux/airspace-slice';
 import * as app from './app/redux/app-slice';
+import { withUrlSyncPaused } from './app/redux/listeners/url-sync';
 import * as liveTrack from './app/redux/live-track-slice';
 import * as planner from './app/redux/planner-slice';
 import { selectActiveTrackId } from './app/redux/selectors/active-track';
@@ -84,7 +86,7 @@ export class FlyXc extends connect(store)(LitElement) {
 
   constructor() {
     super();
-    // Add or remove tracks when the url changes.
+    // Sync tracks, view, and planner state when browser history changes.
     window.addEventListener('popstate', () => this.handlePopState());
     // Handle dropping tracks.
     document.body.ondrop = async (e: DragEvent): Promise<void> => await this.handleDrop(e);
@@ -93,13 +95,15 @@ export class FlyXc extends connect(store)(LitElement) {
     // Download initial tracks.
     Promise.allSettled([
       downloadTracksByGroupIds(getUrlParamValues(ParamNames.groupId)),
-      downloadTracksByUrls(getUrlParamValues(ParamNames.trackUrl)),
+      downloadTracksByUrls(getUrlParamValues(ParamNames.trackUrl)).then((ids) =>
+        addUrlParamValues(ParamNames.groupId, ids),
+      ),
     ]).then(() => {
       store.dispatch(track.setTrackLoaded(true));
       const numTracks = track.selectTrackTotal(store.getState());
       store.dispatch(track.setDisplayLabels(numTracks > 1));
       store.dispatch(liveTrack.setDisplayLabels(numTracks === 0));
-      // Remove the track urls as they will be replaced with ids.
+      // Remove the track urls now that they have been replaced with ids.
       deleteUrlParam(ParamNames.trackUrl);
     });
   }
@@ -131,7 +135,7 @@ export class FlyXc extends connect(store)(LitElement) {
             .beforeEnter=${this.beforeDevices}
           ></ion-route>
           <ion-route url="/arc" component="archives-page" .beforeEnter=${this.beforeArchives}></ion-route>
-          <ion-route url="*" .beforeEnter=${() => ({ redirect: '/' })} component="x-301"></ion-route>
+          <ion-route url="*" .beforeEnter=${this.beforeFallback} component="x-301"></ion-route>
         </ion-router>
         <ion-router-outlet .animated=${false}></ion-router-outlet>
       </ion-app>
@@ -183,22 +187,31 @@ export class FlyXc extends connect(store)(LitElement) {
     return true;
   }
 
-  private async before2d(): Promise<NavigationHookResult> {
+  private before2d = async (): Promise<NavigationHookResult> => {
     const params = getSearchParams();
     if (params.has(ParamNames.view3d)) {
       params.delete(ParamNames.view3d);
-      return { redirect: `/3d?${params.toString()}` };
+      // Stock ion-router does not run beforeEnter on redirect targets (ionic-framework#23135).
+      await this.before3d();
+      const qs = params.toString();
+      return { redirect: qs ? `/3d?${qs}` : '/3d' };
     }
     await import('./app/components/2d/map-element');
     store.dispatch(app.setView3d(false));
     return true;
-  }
+  };
 
-  private async before3d(): Promise<NavigationHookResult> {
+  private before3d = async (): Promise<NavigationHookResult> => {
     await import('./app/components/3d/map3d-element');
     store.dispatch(app.setView3d(true));
     return true;
-  }
+  };
+
+  // Stock ion-router does not run beforeEnter on redirect targets (ionic-framework#23135).
+  private beforeFallback = async (): Promise<NavigationHookResult> => {
+    const result = await this.before2d();
+    return result === true ? { redirect: '/' } : result;
+  };
 
   protected firstUpdated(props: PropertyValues): void {
     super.firstUpdated(props);
@@ -216,20 +229,26 @@ export class FlyXc extends connect(store)(LitElement) {
     // Handle added and removed tracks.
     const nextGroupIds = new Set(getUrlParamValues(ParamNames.groupId).map((txt) => Number(txt)));
     const currentGroupIds = track.selectGroupIds(store.getState());
-    // Close all the tracks that have been removed.
     const removedTrackGroups = [...currentGroupIds].filter((id) => !nextGroupIds.has(id));
-    if (removedTrackGroups.length) {
-      store.dispatch(track.removeTracksByGroupIds(removedTrackGroups));
-      app.updateAppTime(store);
-      msg.trackGroupsRemoved.emit(removedTrackGroups);
-    }
+    withUrlSyncPaused(() => {
+      // Close all the tracks that have been removed.
+      if (removedTrackGroups.length) {
+        store.dispatch(track.removeTracksByGroupIds(removedTrackGroups));
+        app.updateAppTime(store);
+        msg.trackGroupsRemoved.emit(removedTrackGroups);
+      }
+      store.dispatch(app.setView3d(getCurrentUrl().pathname == '/3d'));
+
+      // Update the route, speed, and league.
+      store.dispatch(planner.setRoute(getUrlParamValues(ParamNames.route)[0] ?? ''));
+      store.dispatch(planner.setSpeedKmh(planner.parseSpeedParam(getUrlParamValues(ParamNames.speed)[0])));
+      const league = getUrlParamValues(ParamNames.league)[0];
+      if (league) {
+        store.dispatch(planner.setLeague(league as LeagueCode));
+      }
+    });
     // Load all the tracks that have been added.
     downloadTracksByGroupIds([...nextGroupIds].filter((id) => !currentGroupIds.has(id)));
-    store.dispatch(app.setView3d(getCurrentUrl().pathname == '/3d'));
-
-    // Update the route and speed.
-    store.dispatch(planner.setRoute(getUrlParamValues(ParamNames.route)[0] ?? ''));
-    store.dispatch(planner.setSpeedKmh(planner.parseSpeedParam(getUrlParamValues(ParamNames.speed)[0])));
   }
 
   // Load tracks dropped on the map.
@@ -244,8 +263,10 @@ export class FlyXc extends connect(store)(LitElement) {
     const actualFiles = files.filter((file) => file != null) as File[];
     if (actualFiles.length) {
       const ids = await uploadTracks(actualFiles);
-      pushCurrentState();
-      addUrlParamValues(ParamNames.groupId, ids);
+      if (ids.length > 0) {
+        pushCurrentState();
+        addUrlParamValues(ParamNames.groupId, ids);
+      }
     }
   }
 }

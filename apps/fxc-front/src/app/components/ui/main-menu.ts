@@ -507,9 +507,8 @@ export class ViewItems extends connect(store)(LitElement) {
   }
 
   render(): TemplateResult {
-    const href = `${this.view3d ? '/' : '/3d'}${location.search}`;
     const icon = this.view3d ? 'la-map' : 'la-globe';
-    return html`<ion-item button href=${href} @click=${this.handleSwitch} lines="none" .detail=${false}>
+    return html`<ion-item button @click=${this.handleSwitch} lines="none" .detail=${false}>
         <i class=${`las la-2x ${icon}`}></i>
         View in ${this.view3d ? '2d' : '3d'}
       </ion-item>
@@ -577,6 +576,7 @@ export class ViewItems extends connect(store)(LitElement) {
   private async handleSwitch() {
     store.dispatch(app.setApiLoading(true));
     await maybeHideSidePane();
+    await document.querySelector('ion-router')?.push(`${this.view3d ? '/' : '/3d'}${location.search}`);
   }
 
   protected createRenderRoot(): HTMLElement {
@@ -692,8 +692,10 @@ export class TrackItems extends connect(store)(LitElement) {
           files.push(input.files[i]);
         }
         const ids = await uploadTracks(files);
-        pushCurrentState();
-        addUrlParamValues(ParamNames.groupId, ids);
+        if (ids.length > 0) {
+          pushCurrentState();
+          addUrlParamValues(ParamNames.groupId, ids);
+        }
         input.value = '';
       }
     }
