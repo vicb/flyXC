@@ -214,9 +214,14 @@ export function initGeolocation(): void {
       if (prevMode === 'off') {
         requestCurrentPosition(true);
       } else {
-        // Transitioned from 'follow' (e.g. map drag): invalidate any pending one-shot and downgrade watch.
+        // Transitioned from 'follow' (e.g. map drag): invalidate any pending centering request,
+        // and keep non-centering acquisition active if permission is not yet granted.
         cancelPendingRequest();
-        syncWatches();
+        if (permissionState === 'granted') {
+          syncWatches();
+        } else {
+          requestCurrentPosition(false);
+        }
       }
       return;
     }
@@ -242,7 +247,7 @@ export function initGeolocation(): void {
       handlePermissionDenied();
       return;
     }
-    if (selectLocationMode(store.getState()) !== 'off') {
+    if (requestToken === 0 && selectLocationMode(store.getState()) !== 'off') {
       requestCurrentPosition(false);
     }
   });

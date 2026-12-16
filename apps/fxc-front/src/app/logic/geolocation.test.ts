@@ -333,4 +333,53 @@ describe('geolocation', () => {
 
     unsubGeo();
   });
+
+  it('keeps non-centering acquisition active after drag from follow when permission is unknown', async () => {
+    Object.defineProperty(navigator, 'permissions', {
+      configurable: true,
+      value: undefined,
+    });
+    const geoSpy = vi.fn();
+    const unsubGeo = msg.geoLocation.subscribe(geoSpy);
+
+    initGeolocation();
+    await flushMicrotasks();
+
+    // User enters follow before initial position resolves, then drags map to show
+    store.dispatch(setLocationMode('follow'));
+    store.dispatch(setLocationMode('show'));
+
+    // 1: startup, 2: follow, 3: non-centering requestCurrentPosition(false) after drag
+    expect(getCurrentPositionMock).toHaveBeenCalledTimes(3);
+    const [dragSuccess] = getCurrentPositionMock.mock.calls[2] as [SuccessCb, ErrorCb, PositionOptions];
+    dragSuccess(makePosition(45.2, 6.2));
+
+    expect(geoSpy).toHaveBeenCalledWith({ lat: 45.2, lon: 6.2 }, false);
+    expect(selectGeolocation(store.getState())).toEqual({ lat: 45.2, lon: 6.2 });
+    expect(watchCallbacks.size).toBe(1);
+
+    unsubGeo();
+  });
+
+  it('does not replace a user-initiated request with the startup lookup', async () => {
+    store.dispatch(setLocationMode('off'));
+    initGeolocation();
+
+    // User selects show before queryPermission() resolves -> starts user-initiated request
+    store.dispatch(setLocationMode('show'));
+    expect(getCurrentPositionMock).toHaveBeenCalledTimes(1);
+
+    await flushMicrotasks();
+
+    // Startup continuation must not fire a second (non-user-initiated) request
+    expect(getCurrentPositionMock).toHaveBeenCalledTimes(1);
+
+    const geoSpy = vi.fn();
+    const unsubGeo = msg.geoLocation.subscribe(geoSpy);
+    const [userSuccess] = getCurrentPositionMock.mock.calls[0] as [SuccessCb, ErrorCb, PositionOptions];
+    userSuccess(makePosition(45.3, 6.3));
+
+    expect(geoSpy).toHaveBeenCalledWith({ lat: 45.3, lon: 6.3 }, true);
+    unsubGeo();
+  });
 });
