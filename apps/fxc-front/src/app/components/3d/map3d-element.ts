@@ -1,6 +1,8 @@
+import '../location-ctrl-element';
 import './airspace3d-element';
 import './controls3d-element';
 import './flat-airspace3d-element';
+import './location3d-element';
 import './skyways3d-element';
 import './track3d-element';
 import './tracking3d-element';
@@ -51,10 +53,12 @@ import { selectCountry, selectIsFromFfvl, selectIsSmallScreen } from '../../redu
 import { setCurrentLiveId } from '../../redux/live-track-slice';
 import {
   selectLocation,
+  selectLocationMode,
   selectStartLocation,
   selectZoom,
   setCurrentLocation,
   setCurrentZoom,
+  setLocationMode,
 } from '../../redux/location-slice';
 import { selectActiveTrackId } from '../../redux/selectors/active-track';
 import { selectChartMaxTimeSec, selectChartMinTimeSec, selectHasChartTrack } from '../../redux/selectors/chart';
@@ -254,7 +258,11 @@ export class Map3dElement extends connect(store)(LitElement) {
     });
 
     this.graphicsLayer = new GraphicsLayer({ elevationInfo: { mode: 'absolute-height' } });
-    this.gndGraphicsLayer = new GraphicsLayer({ elevationInfo: { mode: 'on-the-ground' } });
+    this.gndGraphicsLayer = new GraphicsLayer({
+      elevationInfo: { mode: 'on-the-ground' },
+      // Keep ground icons (e.g. location dot) at a constant pixel size across zoom levels.
+      screenSizePerspectiveEnabled: false,
+    });
     this.map.addMany([this.graphicsLayer, this.gndGraphicsLayer]);
   }
 
@@ -384,6 +392,13 @@ export class Map3dElement extends connect(store)(LitElement) {
         void this.airspace?.handleClick(hitPoints, scene);
       } else if (e.mapPoint) {
         void this.flatAirspace?.handleClick({ lat: e.mapPoint.latitude ?? 0, lon: e.mapPoint.longitude ?? 0 }, scene);
+      }
+    });
+
+    // Unlock follow mode when the user drags the 3D scene.
+    view.on('drag', () => {
+      if (selectLocationMode(store.getState()) === 'follow') {
+        store.dispatch(setLocationMode('show'));
       }
     });
 
@@ -536,6 +551,10 @@ export class Map3dElement extends connect(store)(LitElement) {
           align-items: flex-end;
           gap: 10px;
         }
+        .top-right-controls location-ctrl-element {
+          --location-ctrl-size: 32px;
+          --location-ctrl-radius: 0px;
+        }
         .ad {
           position: absolute;
           box-shadow: none;
@@ -570,6 +589,7 @@ export class Map3dElement extends connect(store)(LitElement) {
           </select>
           <arcgis-compass></arcgis-compass>
           <arcgis-navigation-toggle></arcgis-navigation-toggle>
+          <location-ctrl-element></location-ctrl-element>
         </div>
         ${when(
           this.country === 'FR' && !this.isFromFfvl,
@@ -595,7 +615,8 @@ export class Map3dElement extends connect(store)(LitElement) {
       ${when(
         this.graphicsLayer != null && this.apiLoaded,
         () =>
-          html`<tracking3d-element
+          html`<location3d-element .gndLayer=${this.gndGraphicsLayer}></location3d-element>
+            <tracking3d-element
               .layer=${this.graphicsLayer}
               .gndLayer=${this.gndGraphicsLayer}
               .sampler=${this.elevationSampler}

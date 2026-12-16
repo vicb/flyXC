@@ -16,10 +16,12 @@ import { selectTimeSec, setApiLoading } from '../../redux/app-slice';
 import { selectCountry, selectIsFromFfvl, selectIsFullscreen, selectIsSmallScreen } from '../../redux/browser-slice';
 import {
   selectLocation,
+  selectLocationMode,
   selectStartLocation,
   selectZoom,
   setCurrentLocation,
   setCurrentZoom,
+  setLocationMode,
 } from '../../redux/location-slice';
 import { selectIsFreeDrawing, setIsFreeDrawing, setRoute } from '../../redux/planner-slice';
 import { selectTrackLatLonAlt } from '../../redux/selectors/position';
@@ -33,8 +35,10 @@ import {
   selectLockOnPilot,
   selectTracksExtent,
 } from '../../redux/track-slice';
+import { LocationCtrlElement } from '../location-ctrl-element';
 import { ControlsElement } from './controls-element';
 import { LineElement } from './line-element';
+import { LocationElement } from './location-element';
 import { MarkerElement } from './marker-element';
 import { PlannerElement } from './planner-element';
 import { SegmentsElement } from './segments-element';
@@ -46,6 +50,8 @@ export {
   ControlsElement,
   MarkerElement as GmMarkerElement,
   LineElement,
+  LocationCtrlElement,
+  LocationElement,
   PlannerElement,
   SegmentsElement,
   TopoFrance,
@@ -214,6 +220,16 @@ export class MapElement extends connect(store)(LitElement) {
       controls.map = this.map;
       this.map.controls[google.maps.ControlPosition.TOP_LEFT].push(controls);
 
+      const locationCtrl = document.createElement('location-ctrl-element') as LocationCtrlElement;
+      locationCtrl.style.margin = '0 10px 10px 0';
+      this.map.controls[google.maps.ControlPosition.RIGHT_BOTTOM].push(locationCtrl);
+
+      this.map.addListener('dragstart', () => {
+        if (selectLocationMode(store.getState()) === 'follow') {
+          store.dispatch(setLocationMode('show'));
+        }
+      });
+
       this.map.addListener('click', (e: google.maps.MapMouseEvent) => {
         const latLng = e.latLng as google.maps.LatLng;
         handleMapClick(store.dispatch, store.getState(), latLng.lat(), latLng.lng());
@@ -343,6 +359,7 @@ export class MapElement extends connect(store)(LitElement) {
             <topo-france .map=${this.map}></topo-france>
             <topo-otm .map=${this.map}></topo-otm>
             <segments-element .map=${this.map} .query=${document.location.search}></segments-element>
+            <location-element .map=${this.map}></location-element>
             ${repeat(
               this.tracks,
               (track) => track.id,

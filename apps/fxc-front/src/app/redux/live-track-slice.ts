@@ -38,9 +38,6 @@ export type LiveTrackState = {
   geojson: any;
   currentLiveId?: string;
   displayLabels: boolean;
-  // Whether the map should be centered on the current location.
-  // Only used when the live modal is opened.
-  centerOnLocation: boolean;
   historySec: number;
 };
 
@@ -49,7 +46,6 @@ const initialState: LiveTrackState = {
   tracks: liveTrackAdapter.getInitialState(),
   geojson: { type: 'FeatureCollection', features: [] },
   displayLabels: true,
-  centerOnLocation: false,
   historySec: LiveTrackDurationSec.H12,
 };
 
@@ -59,9 +55,6 @@ const liveTrackSlice = createSlice({
   name: 'liveTrack',
   initialState,
   reducers: {
-    setCenterOnLocation: (state, action: PayloadAction<boolean>) => {
-      state.centerOnLocation = action.payload;
-    },
     setDisplayLabels: (state, action: PayloadAction<boolean>) => {
       state.displayLabels = action.payload;
     },
@@ -96,7 +89,6 @@ const liveTrackSlice = createSlice({
   selectors: {
     selectCurrentLiveId: (state) => state.currentLiveId,
     selectDisplayLabels: (state) => state.displayLabels,
-    selectCenterOnLocation: (state) => state.centerOnLocation,
     selectHistorySec: (state) => state.historySec,
     selectFetchMillis: (state) => state.fetchMillis,
     selectGeojson: (state) => state.geojson,
@@ -191,24 +183,11 @@ export function handleVisibility(store?: { dispatch: (action: any) => void }): v
 }
 
 export const reducer = liveTrackSlice.reducer;
-export const {
-  setReturnUrl,
-  setCurrentLiveId,
-  setDisplayLabels,
-  setCenterOnLocation,
-  setFetchMillis,
-  setHistorySec,
-  setLiveData,
-} = liveTrackSlice.actions;
+export const { setReturnUrl, setCurrentLiveId, setDisplayLabels, setFetchMillis, setHistorySec, setLiveData } =
+  liveTrackSlice.actions;
 
-export const {
-  selectCurrentLiveId,
-  selectDisplayLabels,
-  selectCenterOnLocation,
-  selectHistorySec,
-  selectFetchMillis,
-  selectGeojson,
-} = liveTrackSlice.selectors;
+export const { selectCurrentLiveId, selectDisplayLabels, selectHistorySec, selectFetchMillis, selectGeojson } =
+  liveTrackSlice.selectors;
 
 export type LivePilot = {
   id: string;

@@ -179,3 +179,20 @@ html {
 .searchbar-has-value.searchbar-should-show-clear.sc-ion-searchbar-ios-h .searchbar-input.sc-ion-searchbar-ios {
   padding-inline-end: 1.3rem;
 }
+
+.fxc-location-dot {
+  display: block;
+  width: 20px;
+  height: 20px;
+  /* AdvancedMarkerElement anchors at bottom-center; shift down by half height to center on the coordinate. */
+  transform: translateY(50%);
+  pointer-events: none;
+}
+
+.fxc-location-dot svg {
+  display: block;
+}
+
+.fxc-location-dot-core {
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.3));
+}

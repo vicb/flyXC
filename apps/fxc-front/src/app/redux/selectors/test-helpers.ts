@@ -98,7 +98,6 @@ export function createBaseState(): {
       geojson: {},
       refreshTimer: null,
       displayLabels: true,
-      centerOnLocation: false,
       historySec: 3600,
     },
     app: {
