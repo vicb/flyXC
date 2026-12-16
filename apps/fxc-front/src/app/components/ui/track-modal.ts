@@ -34,7 +34,7 @@ export class TrackModal extends connect(store)(LitElement) {
     return html`
       <ion-header>
         <ion-toolbar color="light">
-          <ion-title>Select / Close</ion-title>
+          <ion-title>Tracks</ion-title>
         </ion-toolbar>
       </ion-header>
       <ion-content>
@@ -49,13 +49,17 @@ export class TrackModal extends connect(store)(LitElement) {
               >
                 <i class="las la-user-astronaut la-2x" style=${`color: ${selectTrackColor(this.state)(track)}`}></i
                 >${track.name}
-                <i
+                <ion-button
                   slot="end"
-                  title="close"
-                  class="la la-times-circle la-2x"
-                  style="cursor:pointer"
+                  fill="clear"
+                  color="dark"
+                  title="Close track"
+                  aria-label="Close track"
+                  style="--padding-start: 4px; --padding-end: 0; margin: 0;"
                   @click=${(e: Event) => this.handleClose(e, track)}
-                ></i>
+                >
+                  <i class="la la-times-circle la-2x"></i>
+                </ion-button>
               </ion-item>`,
           )}
         </ion-list>

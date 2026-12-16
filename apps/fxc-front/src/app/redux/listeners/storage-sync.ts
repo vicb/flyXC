@@ -10,7 +10,7 @@ import {
 } from '../airspace-slice';
 import { setPwaInstallCancelled } from '../app-slice';
 import { RETURN_URL_KEY, setReturnUrl } from '../live-track-slice';
-import { setGeolocation } from '../location-slice';
+import { setGeolocation, setLocationMode } from '../location-slice';
 import { setLeague } from '../planner-slice';
 import type { AppStartListening } from '../store';
 import { setLockOnPilot } from '../track-slice';
@@ -58,8 +58,18 @@ export function setupStorageSyncListener(startListening: AppStartListening): voi
   startListening({
     actionCreator: setGeolocation,
     effect: (action) => {
-      localStorage.setItem('init.lat', String(action.payload.lat));
-      localStorage.setItem('init.lon', String(action.payload.lon));
+      if (action.payload) {
+        localStorage.setItem('init.lat', String(action.payload.lat));
+        localStorage.setItem('init.lon', String(action.payload.lon));
+      }
+    },
+  });
+
+  // Persist 'off' vs 'show' (never restore 'follow' on cold load).
+  startListening({
+    actionCreator: setLocationMode,
+    effect: (action) => {
+      localStorage.setItem('location.mode', action.payload === 'off' ? 'off' : 'show');
     },
   });
 

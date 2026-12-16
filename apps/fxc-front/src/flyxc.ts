@@ -24,7 +24,7 @@ import type { ChartTrack } from './app/components/chart-types';
 import { ChartYAxis } from './app/components/chart-types';
 import type { PWAInstallComponent } from './app/components/pwa-install';
 import { ionicInit } from './app/components/ui/ionic';
-import { requestCurrentPosition } from './app/logic/geolocation';
+import { initGeolocation } from './app/logic/geolocation';
 import {
   addUrlParamValues,
   deleteUrlParam,
@@ -401,7 +401,7 @@ export class MapsElement extends connect(store)(LitElement) {
   }
 }
 
-requestCurrentPosition(false);
+initGeolocation();
 
 ionicInit();
 

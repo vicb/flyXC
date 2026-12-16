@@ -1,9 +1,9 @@
 import type * as common from '@flyxc/common';
-import { modalController, toastController } from '@ionic/core/components';
+import { modalController } from '@ionic/core/components';
 import { getDistance } from 'geolib';
-import type { TemplateResult } from 'lit';
+import type { PropertyValues, TemplateResult } from 'lit';
 import { html, LitElement } from 'lit';
-import { customElement, state } from 'lit/decorators.js';
+import { customElement, queryAll, state } from 'lit/decorators.js';
 import { when } from 'lit/directives/when.js';
 import { connect } from 'pwa-helpers';
 
@@ -38,53 +38,42 @@ export class LiveModal extends connect(store)(LitElement) {
   @state()
   private units!: units.Units;
   @state()
-  private centerOnLocation = false;
-  @state()
   private location!: common.LatLon;
   @state()
   private currentLiveId?: string;
   @state()
   private filter = '';
 
-  private watchLocationId = 0;
+  @queryAll('ion-fab-button[aria-pressed]')
+  private sortButtons?: NodeListOf<HTMLElement>;
 
   stateChanged(state: RootState): void {
     this.pilots = liveTrack.getLivePilots(state);
     this.location = location.selectLocation(state);
     this.units = unitsSlice.selectUnits(state);
-    this.centerOnLocation = liveTrack.selectCenterOnLocation(state);
     this.currentLiveId = liveTrack.selectCurrentLiveId(state);
-  }
-
-  connectedCallback(): void {
-    super.connectedCallback();
-    this.watchLocation(this.centerOnLocation);
-  }
-
-  disconnectedCallback(): void {
-    this.watchLocation(false);
   }
 
   render(): TemplateResult {
     return html`
       <ion-header>
         <ion-toolbar color="light">
-          <ion-title>Fly to</ion-title>
+          <ion-title>Live Tracks</ion-title>
           <ion-buttons slot="end">
             <ion-fab-button
               size="small"
-              color=${this.centerOnLocation ? 'primary' : 'light'}
-              @click=${this.handleCenter}
-              ><i class="la la-crosshairs la-2x"></i
-            ></ion-fab-button>
-            <ion-fab-button
-              size="small"
+              title="Order by time"
+              aria-label="Order by time"
+              aria-pressed=${this.orderBy == OrderBy.Time}
               color=${this.orderBy == OrderBy.Time ? 'primary' : 'light'}
               @click=${() => (this.orderBy = OrderBy.Time)}
               ><i class="la la-clock la-2x"></i
             ></ion-fab-button>
             <ion-fab-button
               size="small"
+              title="Order by distance"
+              aria-label="Order by distance"
+              aria-pressed=${this.orderBy == OrderBy.Distance}
               color=${this.orderBy == OrderBy.Distance ? 'primary' : 'light'}
               @click=${() => (this.orderBy = OrderBy.Distance)}
               ><i class="la la-ruler la-2x"></i
@@ -108,54 +97,23 @@ export class LiveModal extends connect(store)(LitElement) {
     `;
   }
 
+  protected updated(changedProps: PropertyValues): void {
+    super.updated(changedProps);
+    // ion-fab-button only copies aria-* to its shadow button on componentWillLoad; keep aria-pressed synced.
+    this.sortButtons?.forEach((fab) => {
+      const pressed = fab.getAttribute('aria-pressed');
+      if (pressed != null) {
+        fab.shadowRoot?.querySelector('button')?.setAttribute('aria-pressed', pressed);
+      }
+    });
+  }
+
   protected createRenderRoot(): HTMLElement {
     return this;
   }
 
-  private async handleCenter(): Promise<void> {
-    const watch = !this.centerOnLocation;
-    await this.watchLocation(watch);
-    store.dispatch(liveTrack.setCenterOnLocation(watch));
-  }
-
   private filterPilots(e: CustomEvent): void {
     this.filter = e.detail.value;
-  }
-
-  private async watchLocation(watch: boolean): Promise<void> {
-    if ('geolocation' in navigator) {
-      if (watch) {
-        this.watchLocationId = navigator.geolocation.watchPosition(
-          (p: GeolocationPosition) => {
-            const { latitude: lat, longitude: lon } = p.coords;
-            msg.centerMap.emit({ lat, lon, alt: 0 });
-            store.dispatch(location.setCurrentLocation({ lat, lon }));
-          },
-          () => {
-            store.dispatch(liveTrack.setCenterOnLocation(false));
-            this.watchLocation(false);
-          },
-          {
-            enableHighAccuracy: true,
-            timeout: 60 * 1000,
-          },
-        );
-
-        const toast = await toastController.create({
-          message: 'Keeps the map centered on your current location',
-          duration: 3000,
-          buttons: [
-            {
-              text: 'Close',
-              role: 'cancel',
-            },
-          ],
-        });
-        await toast.present();
-      } else {
-        navigator.geolocation.clearWatch(this.watchLocationId);
-      }
-    }
   }
 
   private async handleFlyTo(pilot: LivePilot) {
@@ -251,15 +209,19 @@ export class LiveModal extends connect(store)(LitElement) {
           <span class="nobr">${sub}</span>
           <span class="nobr">
             <i class="la la-arrows-alt-v"></i>${units.formatUnit(pilot.position.alt, this.units.altitude)}
-            ${pilot.gndAlt == null
-              ? ''
-              : `(${units.formatUnit(Math.max(pilot.position.alt - pilot.gndAlt, 0), this.units.altitude)} AGL)`}
+            ${
+              pilot.gndAlt == null
+                ? ''
+                : `(${units.formatUnit(Math.max(pilot.position.alt - pilot.gndAlt, 0), this.units.altitude)} AGL)`
+            }
           </span>
-          ${pilot.speed == null
-            ? ''
-            : html`<span class="nobr">
-                <i class="la la-tachometer-alt"></i> ${units.formatUnit(pilot.speed, this.units.speed)}
-              </span>`}
+          ${
+            pilot.speed == null
+              ? ''
+              : html`<span class="nobr">
+                  <i class="la la-tachometer-alt"></i> ${units.formatUnit(pilot.speed, this.units.speed)}
+                </span>`
+          }
         </p>
         ${when(
           pilot.message,

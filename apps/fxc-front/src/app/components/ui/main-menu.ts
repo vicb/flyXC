@@ -18,7 +18,6 @@ import { connect } from 'pwa-helpers';
 
 import { maybeHideSidePane } from '../../../flyxc';
 import { getApiKeyAndHost } from '../../apikey';
-import { requestCurrentPosition } from '../../logic/geolocation';
 import { addUrlParamValues, ParamNames, pushCurrentState } from '../../logic/history';
 import * as msg from '../../logic/messages';
 import { uploadTracks } from '../../logic/track';
@@ -47,15 +46,12 @@ export class MainMenu extends connect(store)(LitElement) {
   @state()
   private plannerEnabled = false;
   @state()
-  private requestingLocation = false;
-  @state()
   private sunEnabled = false;
 
   stateChanged(state: RootState): void {
     this.view3d = app.selectView3d(state);
     this.exaggeration = arcgis.selectAltitudeMultiplier(state);
     this.plannerEnabled = planner.selectEnabled(state);
-    this.requestingLocation = locationSlice.selectRequestingLocation(state);
     this.sunEnabled = arcgis.selectUseSunLighting(state);
   }
 
@@ -73,7 +69,7 @@ export class MainMenu extends connect(store)(LitElement) {
             />flyXC</ion-title
           >
           <ion-buttons slot="end">
-            <ion-button @click=${this.closeSplitPane} shape="round">
+            <ion-button @click=${this.closeSplitPane} shape="round" title="Close menu" aria-label="Close menu">
               <i class="las la-times"></i>
             </ion-button>
           </ion-buttons>
@@ -122,16 +118,6 @@ export class MainMenu extends connect(store)(LitElement) {
                 </ion-item>`,
           )}
           <fullscreen-items></fullscreen-items>
-          <ion-item
-            button
-            @click=${() => requestCurrentPosition(true)}
-            .disabled=${this.requestingLocation}
-            .detail=${false}
-            lines="full"
-          >
-            <i class=${`las la-2x ${this.requestingLocation ? 'la-circle-notch spinner' : 'la-crosshairs'}`}></i>Center
-            on my location
-          </ion-item>
           <ion-item button @click=${this.handleSounding} lines="full" .detail=${false}>
             <i class="las la-chart-line la-2x" style="transform: rotate(90deg)"></i>Sounding</ion-item
           >
@@ -305,6 +291,7 @@ export class AirspaceItems extends connect(store)(LitElement) {
               <ion-button
                 slot="end"
                 fill="clear"
+                title="Customize airspaces"
                 aria-label="Customize airspaces"
                 style="--padding-start: 4px; --padding-end: 0; margin: 0;"
                 @click=${this.openAirspaceModal}
