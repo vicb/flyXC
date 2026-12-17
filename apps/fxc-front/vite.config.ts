@@ -100,6 +100,7 @@ export default defineConfig(({ mode }) => {
       VitePWA(getPwaConfig(mode)),
       Icons({
         compiler: 'raw',
+        collectionsNodeResolvePath: import.meta.dirname,
         defaultClass: 'la-icon',
         iconCustomizer(_collection, _icon, props) {
           props['aria-hidden'] = 'true';
