@@ -144,6 +144,7 @@ export class ChartElement extends LitElement {
   // Throttle timestamp updates.
   private nextTimestampUpdate = 0;
   private sizeListener = () => this.updateSize();
+  private resizeObserver?: ResizeObserver;
 
   // Bounds default to the values derived from `tracks` when not provided by the parent.
   private get computedMinY(): number {
@@ -294,20 +295,16 @@ export class ChartElement extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
-    window.addEventListener('resize', this.sizeListener);
     if (typeof ResizeObserver !== 'undefined') {
-      new ResizeObserver(this.sizeListener).observe(this);
-    }
-    // Sometimes the SVG has a 0x0 size when opened in a new window.
-    if (document.visibilityState != 'visible') {
-      document.addEventListener('visibilitychange', () => setTimeout(this.sizeListener, 500));
+      this.resizeObserver = new ResizeObserver(this.sizeListener);
+      this.resizeObserver.observe(this);
     }
   }
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
-    window.removeEventListener('resize', this.sizeListener);
-    document.removeEventListener('visibilitychange', this.sizeListener);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = undefined;
     this.stopPlayback();
   }
 
