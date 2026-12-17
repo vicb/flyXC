@@ -66,20 +66,33 @@ export class MarkerElement extends connect(store)(LitElement) {
       if (changedProps.has('map')) {
         this.marker.map = this.map;
       }
+      this.applyMarkerUpdates(data, changedProps.has('color') || changedProps.has('active'));
+      return false;
+    }
+    return true;
+  }
+
+  private applyMarkerUpdates(
+    data: NonNullable<ReturnType<MarkerElement['computeMarkerData']>>,
+    updateColors: boolean,
+  ): void {
+    if (this.marker) {
       this.marker.position = { lat: data.lat, lng: data.lon };
       this.marker.zIndex = data.zIndex;
       this.marker.title = data.label;
-      if (changedProps.has('color') || changedProps.has('active')) {
+    }
+    if (this.pathEl) {
+      if (updateColors) {
         this.pathEl.setAttribute('fill', this.color);
         this.pathEl.setAttribute('stroke', this.active ? '#000' : '#555');
         this.pathEl.setAttribute('opacity', String(this.active ? 1 : INACTIVE_OPACITY));
       }
       this.pathEl.setAttribute('transform', `scale(${data.transformScale})`);
       this.pathEl.setAttribute('stroke-width', String(data.strokeWidth));
-      this.labelEl.textContent = data.label;
-      return false;
     }
-    return true;
+    if (this.labelEl) {
+      this.labelEl.textContent = data.label;
+    }
   }
 
   private computeMarkerData() {
@@ -129,8 +142,11 @@ export class MarkerElement extends connect(store)(LitElement) {
   }
 
   override updated(): void {
-    if (this.labelEl) {
-      this.labelEl.textContent = this.computeMarkerData()?.label ?? '';
+    const data = this.computeMarkerData();
+    if (data) {
+      this.applyMarkerUpdates(data, true);
+    } else if (this.labelEl) {
+      this.labelEl.textContent = '';
     }
   }
 
