@@ -510,7 +510,9 @@ export class ViewItems extends connect(store)(LitElement) {
   @state()
   private view3d = false;
 
+  private pendingSearchQuery = '';
   private lastSearchQuery = '';
+  private lastSearchAtMs = 0;
   private searchRequestId = 0;
 
   stateChanged(state: RootState): void {
@@ -542,13 +544,20 @@ export class ViewItems extends connect(store)(LitElement) {
     const query = place.trim();
     if (query.length < 2) {
       this.searchRequestId++;
+      this.pendingSearchQuery = '';
       this.lastSearchQuery = '';
       return;
     }
-    if (!force && query === this.lastSearchQuery) {
+    const now = Date.now();
+    if (
+      !force &&
+      (query === this.pendingSearchQuery || (query === this.lastSearchQuery && now - this.lastSearchAtMs < 1000))
+    ) {
       return;
     }
+    this.pendingSearchQuery = query;
     this.lastSearchQuery = query;
+    this.lastSearchAtMs = now;
     const requestId = ++this.searchRequestId;
 
     const { lat, lon } = locationSlice.selectLocation(store.getState());
@@ -599,6 +608,10 @@ export class ViewItems extends connect(store)(LitElement) {
         this.lastSearchQuery = '';
       }
       console.error('Geocoding error:', e);
+    } finally {
+      if (requestId === this.searchRequestId) {
+        this.pendingSearchQuery = '';
+      }
     }
   }
 
