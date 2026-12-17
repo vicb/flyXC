@@ -276,6 +276,7 @@ export class AirspaceItems extends connect(store)(LitElement) {
   }
 
   disconnectedCallback(): void {
+    super.disconnectedCallback();
     for (const sub of this.subscriptions) {
       sub();
     }
