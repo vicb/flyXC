@@ -49,6 +49,44 @@ chart-element.has-tracks {
   white-space: pre;
 }
 
+.waypoint-extension,
+.waypoint-extension-line,
+.waypoint-extension-button {
+  position: absolute;
+}
+
+.waypoint-extension-line {
+  border-top: 1px dashed #172338;
+  pointer-events: none;
+  transform-origin: left center;
+}
+
+.waypoint-extension-button {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: copy;
+}
+
+.waypoint-extension-button::before {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border: 1px solid #646464;
+  border-radius: inherit;
+  background: #fff;
+}
+
+.waypoint-extension-button[data-dragging] {
+  cursor: grabbing;
+}
+
 @font-face {
   font-family: 'Line Awesome Free';
   font-style: normal;
