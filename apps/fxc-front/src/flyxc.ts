@@ -75,16 +75,11 @@ export async function maybeHideSidePane() {
   }
 }
 @customElement('fly-xc')
-export class FlyXc extends connect(store)(LitElement) {
+export class FlyXc extends LitElement {
   @query('pwa-install')
   private pwaInstallComponent?: PWAInstallComponent;
 
   private showPwaInstall = false;
-
-  stateChanged(): void {
-    // TODO(vicb): install screen is confusing
-    // this.showPwaInstall = !state.app.pwaInstallCancelled && !state.browser.isInIframe;
-  }
 
   constructor() {
     super();
