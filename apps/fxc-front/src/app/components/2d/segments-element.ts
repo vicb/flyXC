@@ -1,3 +1,4 @@
+import { decodePolyline } from '@flyxc/common';
 import { LitElement } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 
@@ -14,7 +15,7 @@ export class SegmentsElement extends LitElement {
   private addTask(): void {
     if (this.query) {
       const params = new URLSearchParams(this.query);
-      const paths = params.getAll('seg').map(google.maps.geometry.encoding.decodePath);
+      const paths = params.getAll('seg').map(decodePolyline);
       const colors = params.getAll('segcol');
 
       paths.forEach((path, i) => {

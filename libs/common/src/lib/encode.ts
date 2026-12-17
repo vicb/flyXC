@@ -24,7 +24,7 @@ export function encodeDeltas(numbers: number[], stride: number, factor = 1e5): s
     lastNumbers[d] = 0;
   }
 
-  for (let i = 0, ii = numbers.length; i < ii; ) {
+  for (let i = 0, ii = numbers.length; i < ii;) {
     for (d = 0; d < stride; ++d, ++i) {
       const num = numbers[i];
       const delta = num - lastNumbers[d];
@@ -59,7 +59,7 @@ export function decodeDeltas(encoded: string, stride: number, factor = 1e5): num
 
   const numbers = decodeFloats(encoded, factor);
 
-  for (let i = 0, ii = numbers.length; i < ii; ) {
+  for (let i = 0, ii = numbers.length; i < ii;) {
     for (d = 0; d < stride; ++d, ++i) {
       lastNumbers[d] += numbers[i];
 
@@ -195,4 +195,34 @@ export function encodeUnsignedInteger(num: number): string {
   value = num + 63;
   encoded += String.fromCharCode(value);
   return encoded;
+}
+
+/**
+ * Encodes a sequence of coordinates using the Google Encoded Polyline Algorithm.
+ */
+export function encodePolyline(points: ReadonlyArray<{ lat: number; lon?: number; lng?: number }>): string {
+  const flat = new Array<number>(points.length * 2);
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    flat[i * 2] = Math.round(p.lat * 1e5);
+    flat[i * 2 + 1] = Math.round((p.lon ?? p.lng ?? 0) * 1e5);
+  }
+  return encodeDeltas(flat, 2, 1);
+}
+
+/**
+ * Decodes a Google Encoded Polyline string into `{ lat, lng }` coordinates.
+ */
+export function decodePolyline(encoded: string): Array<{ lat: number; lng: number }> {
+  const flat = decodeDeltas(encoded, 2);
+  const len = Math.floor(flat.length / 2);
+  const points: Array<{ lat: number; lng: number }> = [];
+  for (let i = 0; i < len; i++) {
+    const lat = flat[i * 2];
+    const lng = flat[i * 2 + 1];
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      points.push({ lat, lng });
+    }
+  }
+  return points;
 }
