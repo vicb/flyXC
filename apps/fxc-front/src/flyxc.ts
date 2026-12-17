@@ -21,6 +21,7 @@ import { when } from 'lit/directives/when.js';
 import { connect } from 'pwa-helpers';
 import { registerSW } from 'virtual:pwa-register';
 
+import type { ChartElement } from './app/components/chart-element';
 import type { ChartTrack } from './app/components/chart-types';
 import { ChartYAxis } from './app/components/chart-types';
 import type { PWAInstallComponent } from './app/components/pwa-install';
@@ -309,7 +310,15 @@ export class MapsElement extends connect(store)(LitElement) {
   @state()
   private airspaceFilter: AirspaceFilter = FREE_FLIGHT_FILTER;
 
+  @query('chart-element')
+  private chartElement?: ChartElement;
+
   private chartElementLoaded = false;
+
+  private readonly handleChartMove = (e: CustomEvent) => store.dispatch(app.setTimeSec(e.detail.timeSec));
+  private readonly handleChartPin = (e: CustomEvent) => this.centerAt(e.detail.timeSec);
+  private readonly handleChartZoom = (e: CustomEvent) => this.centerAt(e.detail.timeSec, e.detail.deltaY);
+  private readonly handleChartSelectY = (e: CustomEvent) => store.dispatch(app.setChartYAxis(e.detail.y));
 
   /**
    * Responds to Redux state updates, synchronizing chart properties and airspace settings.
@@ -339,6 +348,16 @@ export class MapsElement extends connect(store)(LitElement) {
     this.airspaceFilter = airspaces.selectAirspaceFilter(state);
   }
 
+  protected shouldUpdate(changedProps: PropertyValues): boolean {
+    if (changedProps.has('timeSec')) {
+      if (this.chartElement) {
+        this.chartElement.timeSec = this.timeSec;
+      }
+      changedProps.delete('timeSec');
+    }
+    return changedProps.size > 0;
+  }
+
   render(): TemplateResult {
     const clMap = classMap({ 'has-tracks': this.hasTrack });
 
@@ -361,10 +380,10 @@ export class MapsElement extends connect(store)(LitElement) {
                 .maxY=${this.maxY}
                 .units=${this.units}
                 .airspaceFilter=${this.airspaceFilter}
-                @move=${(e: CustomEvent) => store.dispatch(app.setTimeSec(e.detail.timeSec))}
-                @pin=${(e: CustomEvent) => this.centerAt(e.detail.timeSec)}
-                @zoom=${(e: CustomEvent) => this.centerAt(e.detail.timeSec, e.detail.deltaY)}
-                @select-y=${(e: CustomEvent) => store.dispatch(app.setChartYAxis(e.detail.y))}
+                @move=${this.handleChartMove}
+                @pin=${this.handleChartPin}
+                @zoom=${this.handleChartZoom}
+                @select-y=${this.handleChartSelectY}
               ></chart-element>`,
           )}
         </ion-content>
