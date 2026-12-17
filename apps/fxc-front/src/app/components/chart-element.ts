@@ -1,12 +1,12 @@
 import type { AirspaceFilter } from '@flyxc/common';
 import {
   clamp,
+  findIndexes,
   Flags,
   FREE_FLIGHT_FILTER,
   isAirspaceVisible,
   isGroundAltitudeValid,
   lerp,
-  sampleTrackGndAlt,
 } from '@flyxc/common';
 import { ticks } from 'd3-array';
 import type { CSSResult, PropertyValues, SVGTemplateResult, TemplateResult } from 'lit';
@@ -134,8 +134,12 @@ export class ChartElement extends LitElement {
   private playbackTimeSec = 0;
   private lastDispatchedRoundedSec = 0;
 
+  @query('#chart')
+  private chartElement?: SVGSVGElement;
   @query('#thumb')
-  private thumbElement?: SVGLineElement;
+  private thumbElement?: HTMLDivElement;
+
+  private chartRect?: DOMRect;
 
   // Throttle timestamp updates.
   private nextTimestampUpdate = 0;
@@ -227,9 +231,15 @@ export class ChartElement extends LitElement {
           paint-order: stroke fill;
         }
         #thumb {
-          stroke: gray;
-          fill: none;
-          stroke-width: 1.5px;
+          position: absolute;
+          top: 0;
+          bottom: 0;
+          left: 0;
+          width: 1.5px;
+          background: gray;
+          pointer-events: none;
+          will-change: transform;
+          transform: translateX(0px);
         }
         path {
           stroke-linecap: round;
@@ -284,6 +294,7 @@ export class ChartElement extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
+    window.addEventListener('resize', this.sizeListener);
     if (typeof ResizeObserver !== 'undefined') {
       new ResizeObserver(this.sizeListener).observe(this);
     }
@@ -322,13 +333,11 @@ export class ChartElement extends LitElement {
   }
 
   /**
-   * Moves the thumb line to the X coordinate of the current `timeSec`.
+   * Moves the thumb indicator to the X coordinate of the current `timeSec`.
    */
   private positionThumb(): void {
     if (this.thumbElement) {
-      const x = String(this.getXAtTimeSec(this.timeSec));
-      this.thumbElement.setAttribute('x1', x);
-      this.thumbElement.setAttribute('x2', x);
+      this.thumbElement.style.transform = `translateX(${this.getXAtTimeSec(this.timeSec)}px)`;
     }
   }
 
@@ -391,8 +400,8 @@ export class ChartElement extends LitElement {
           () => svg`<g class="axis">${this.axis()}</g>
         <g class="ticks">${this.yTexts()}${this.xTexts()}</g>`,
         )}
-        <line id="thumb" x1="0" x2="0" y2="100%"></line>
       </svg>
+      <div id="thumb"></div>
       <div id="ct">
         <select @change=${this.handleYChange}>
           <option value=${ChartYAxis.Altitude} ?selected=${this.chartYAxis === ChartYAxis.Altitude}>Altitude</option>
@@ -612,7 +621,10 @@ export class ChartElement extends LitElement {
     refGnd: number,
     clampTo: { minAlt: number; maxAlt: number },
   ): Array<[number, number]> {
-    if (!refGnd || !track.gndAlt) {
+    const times = track.timeSec;
+    const len = times.length;
+    const gndAlts = track.gndAlt;
+    if (!refGnd || !gndAlts || len === 0) {
       return [
         [startSec, alt],
         [endSec, alt],
@@ -626,11 +638,20 @@ export class ChartElement extends LitElement {
     const startX = this.getXAtTimeSec(startSec);
     const endX = this.getXAtTimeSec(endSec);
     const points: Array<[number, number]> = [];
+    let idx = findIndexes(times, this.getTimeSecAtX(startX)).beforeIndex;
 
     for (let x = startX; x < endX; x++) {
       const timeSec = this.getTimeSecAtX(x);
-      // Airspaces are only drawn when `gndAlt` matches the track: sampling always returns a value.
-      const gndAlt = sampleTrackGndAlt(track, timeSec)!;
+      while (idx + 1 < len && times[idx + 1] <= timeSec) {
+        idx++;
+      }
+      const nextIdx = idx + 1 < len && timeSec > times[idx] ? idx + 1 : idx;
+      const t1 = times[idx];
+      const t2 = times[nextIdx];
+      const w = t1 === t2 ? 0 : (timeSec - t1) / (t2 - t1);
+      const gBefore = isGroundAltitudeValid(gndAlts[idx]) ? gndAlts[idx] : track.alt[idx];
+      const gAfter = isGroundAltitudeValid(gndAlts[nextIdx]) ? gndAlts[nextIdx] : track.alt[nextIdx];
+      const gndAlt = lerp(gBefore, gAfter, w);
       let altitude = alt + gndAlt;
       altitude = Math.min(clampTo.maxAlt, altitude);
       altitude = Math.max(clampTo.minAlt, altitude);
@@ -736,6 +757,7 @@ export class ChartElement extends LitElement {
   private updateSize(): void {
     this.width = this.clientWidth;
     this.height = this.clientHeight;
+    this.chartRect = this.chartElement?.getBoundingClientRect();
   }
 
   /**
@@ -891,7 +913,7 @@ export class ChartElement extends LitElement {
    */
   private getCoordinatesFromEvent(e: MouseEvent): { x: number; y: number; timeSec: number } {
     // The event target could be any of the children of the element with the listener.
-    const { left, top } = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const { left, top } = this.chartRect ?? (e.currentTarget as HTMLElement).getBoundingClientRect();
     const x = e.clientX - left;
     const y = e.clientY - top;
     const timeSec = clamp(this.getTimeSecAtX(x), this.computedMinTimeSec, this.computedMaxTimeSec);
