@@ -2,6 +2,7 @@
 /// <reference types="vite-plugin-pwa/vanillajs" />
 /// <reference types="vite-plugin-pwa/info" />
 /// <reference types="google.maps" />
+/// <reference types="unplugin-icons/types/raw" />
 
 import type { AirspaceServer } from '@flyxc/common';
 

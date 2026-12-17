@@ -7,6 +7,16 @@ import {
   isValidFix,
 } from '@flyxc/common';
 
+import arrowsAltVIcon from '~icons/la/arrows-alt-v';
+import batteryEmptyIcon from '~icons/la/battery-empty';
+import clockIcon from '~icons/la/clock';
+import exclamationCircleIcon from '~icons/la/exclamation-circle';
+import firstAidIcon from '~icons/la/first-aid';
+import mapMarkedIcon from '~icons/la/map-marked';
+import satelliteDishIcon from '~icons/la/satellite-dish';
+import smsIcon from '~icons/la/sms';
+import tachometerAltIcon from '~icons/la/tachometer-alt';
+
 import { liveTrackSelectors } from '../redux/live-track-slice';
 import { store } from '../redux/store';
 import type { Units } from './units';
@@ -40,36 +50,36 @@ export function popupContent(
   const date = new Date(track.timeSec[index] * 1000);
 
   const content: string[] = [
-    `<i class="las la-clock"></i> ${date.toLocaleDateString()} ${date.toLocaleTimeString()}`,
-    `<i class="las la-arrows-alt-v"></i> ${formatUnit(alt, units.altitude)} ${
+    `${clockIcon} ${date.toLocaleDateString()} ${date.toLocaleTimeString()}`,
+    `${arrowsAltVIcon} ${formatUnit(alt, units.altitude)} ${
       gndAlt == null ? '' : `(${formatUnit(Math.max(0, alt - gndAlt), units.altitude)} AGL)`
     }`,
   ];
   if (speed != null) {
-    content.push(`<i class="las la-tachometer-alt"></i> ${formatUnit(speed, units.speed)}`);
+    content.push(`${tachometerAltIcon} ${formatUnit(speed, units.speed)}`);
   }
   content.push(
-    `<i class="las la-map-marked"></i> <a href=${`https://www.google.com/maps/search/?api=1&query=${track.lat[index]},${track.lon[index]}`} target="_blank">Directions</a> to ${
+    `${mapMarkedIcon} <a href=${`https://www.google.com/maps/search/?api=1&query=${track.lat[index]},${track.lon[index]}`} target="_blank">Directions</a> to ${
       track.lat[index]
     }, ${track.lon[index]}`,
   );
   if (message != null) {
-    content.push(`<i class="las la-sms"></i> “${escapeHtml(message)}”`);
+    content.push(`${smsIcon} “${escapeHtml(message)}”`);
   }
   if (isEmergencyFix(flags)) {
-    content.push('<i class="las la-first-aid"></i> <strong>Emergency</strong>');
+    content.push(`${firstAidIcon} <strong>Emergency</strong>`);
   }
   if (isLowBatFix(flags)) {
-    content.push('<i class="las la-battery-empty"></i> Low Battery.');
+    content.push(`${batteryEmptyIcon} Low Battery.`);
   }
   if (!isValidFix(flags)) {
     content.push(
-      '<i class="las la-exclamation-circle"></i> <strong>Warning</strong>',
+      `${exclamationCircleIcon} <strong>Warning</strong>`,
       'The GPS fix is reported as invalid.',
       'The actual location might be different.',
     );
   }
-  content.push(`<i class="las la-satellite-dish"></i> ${getTrackerDisplayName(flags)}`);
+  content.push(`${satelliteDishIcon} ${getTrackerDisplayName(flags)}`);
 
   return {
     title: track.name || 'unknown',

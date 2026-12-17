@@ -6,6 +6,14 @@ import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 import { when } from 'lit/directives/when.js';
 import { connect } from 'pwa-helpers';
 
+import broomIcon from '~icons/la/broom';
+import cloudDownloadAltIcon from '~icons/la/cloud-download-alt';
+import penIcon from '~icons/la/pen';
+import redoAltIcon from '~icons/la/redo-alt';
+import shareIcon from '~icons/la/share';
+import timesCircleIcon from '~icons/la/times-circle';
+import trophyIcon from '~icons/la/trophy';
+
 import type { LeagueCode } from '../../logic/score/league/leagues';
 import * as units from '../../logic/units';
 import { selectIsSmallScreen } from '../../redux/browser-slice';
@@ -14,6 +22,7 @@ import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
 import { selectCurrentTrack } from '../../redux/track-slice';
 import { selectUnits } from '../../redux/units-slice';
+import { svgIcon } from '../icons';
 
 const ICON_MINUS =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJAQMAAADaX5RTAAAABlBMVEX///9xe4e/5menAAAAE0lEQVQImWP438DQAEP7kNj/GwCK4wo9HA2mvgAAAABJRU5ErkJggg==';
@@ -130,10 +139,6 @@ export class PlannerElement extends connect(store)(LitElement) {
       return html``;
     }
     return html`
-      <link
-        rel="stylesheet"
-        href="https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/css/line-awesome.min.css"
-      />
       <style>
         .collapsible {
           display: ${this.hideDetails ? 'none' : 'block'};
@@ -147,7 +152,7 @@ export class PlannerElement extends connect(store)(LitElement) {
       </style>
       <div class="control">
         <div @click=${this.closeHandler} class="hoverable">
-          <div><i class="las la-times-circle"></i> Close</div>
+          <div>${svgIcon(timesCircleIcon)} Close</div>
         </div>
         <div>
           <div>${this.score.circuitType}</div>
@@ -198,9 +203,10 @@ export class PlannerElement extends connect(store)(LitElement) {
         </div>
         ${when(
           this.hasCurrentTrack && this.league != 'none',
-          () => html` <div class="collapsible hoverable" @click=${this.scoreHandler}>
-            <span><i class="las la-trophy"></i>Score track</span>
-          </div>`,
+          () =>
+            html` <div class="collapsible hoverable" @click=${this.scoreHandler}>
+              <span>${svgIcon(trophyIcon)}Score track</span>
+            </div>`,
         )}
         <div
           @click=${this.drawHandler}
@@ -210,25 +216,27 @@ export class PlannerElement extends connect(store)(LitElement) {
             () => 'hoverable',
           )}
         >
-          <div><i class="las la-pen"></i> Free draw</div>
+          <div>${svgIcon(penIcon)} Free draw</div>
         </div>
         <div class="collapsible hoverable" @click=${this.closeFlightHandler}>
-          <div><i class="las la-redo-alt"></i> Close flight</div>
+          <div>${svgIcon(redoAltIcon)} Close flight</div>
         </div>
         <div class="collapsible hoverable" @click=${this.shareHandler}>
-          <div><i class="las la-share"></i> Share</div>
+          <div>${svgIcon(shareIcon)} Share</div>
         </div>
         <div class="collapsible hoverable" @click=${this.downloadHandler}>
-          <div><i class="las la-cloud-download-alt"></i> Download</div>
+          <div>${svgIcon(cloudDownloadAltIcon)} Download</div>
         </div>
         <div class="collapsible hoverable" @click=${this.resetHandler}>
-          <div><i class="las la-broom"></i> Reset</div>
+          <div>${svgIcon(broomIcon)} Reset</div>
         </div>
         <div @click=${() => (this.hideDetails = !this.hideDetails)} class="hoverable">
           <div>
-            ${this.hideDetails
-              ? html` <img height="5" width="8" src=${ICON_EXPAND} /> `
-              : html` <img height="5" width="8" src=${ICON_COLLAPSE} /> `}
+            ${
+              this.hideDetails
+                ? html` <img height="5" width="8" src=${ICON_EXPAND} /> `
+                : html` <img height="5" width="8" src=${ICON_COLLAPSE} /> `
+            }
           </div>
         </div>
       </div>

@@ -5,7 +5,10 @@ import { html, LitElement } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import { when } from 'lit/directives/when.js';
 
+import searchIcon from '~icons/la/search';
+
 import { getApiKeyAndHost } from '../apikey';
+import { svgIcon } from '../components/icons';
 
 const NUM_TRACKS = 30;
 const IMG_SIZE = 200;
@@ -46,10 +49,6 @@ export class ArchivesPage extends LitElement {
           display: block;
         }
       </style>
-      <link
-        rel="stylesheet"
-        href="https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/css/line-awesome.min.css"
-      />
       <ion-header>
         <ion-toolbar color="primary">
           <ion-title>Track Archives</ion-title>
@@ -78,8 +77,8 @@ export class ArchivesPage extends LitElement {
                             target="_blank"
                             @mouseenter=${(e: any) => this.showPopup(e.target, i)}
                             @mouseleave=${this.hidePopup}
-                            ><i class="las la-search"></i
-                          ></a>
+                            >${svgIcon(searchIcon)}</a
+                          >
                         </h2>
                         <p>uploaded on ${date.toLocaleDateString()} ${date.toLocaleTimeString()}</p>
                       </ion-label>

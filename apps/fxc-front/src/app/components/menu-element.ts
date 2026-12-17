@@ -2,7 +2,10 @@ import type { CSSResult, TemplateResult } from 'lit';
 import { css, html, LitElement } from 'lit';
 import { customElement } from 'lit/decorators.js';
 
+import barsIcon from '~icons/la/bars';
+
 import { controlStyle } from '../styles/control-style';
+import { svgIcon } from './icons';
 
 @customElement('menu-ctrl-element')
 export class MenuElement extends LitElement {
@@ -48,12 +51,8 @@ export class MenuElement extends LitElement {
 
   protected render(): TemplateResult {
     return html`
-      <link
-        rel="stylesheet"
-        href="https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/css/line-awesome.min.css"
-      />
       <button type="button" title="Open menu" aria-label="Open menu" @click=${this.openMenu}>
-        <i class="la la-bars la-2x"></i>
+        ${svgIcon(barsIcon, { size: '2x' })}
       </button>
     `;
   }

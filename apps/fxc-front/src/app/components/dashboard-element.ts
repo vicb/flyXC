@@ -74,10 +74,6 @@ export class DashboardElement extends LitElement {
     const date = new Date(timeSec * 1000);
 
     return html`
-      <link
-        rel="stylesheet"
-        href="https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/css/line-awesome.min.css"
-      />
       <ul style="cursor: pointer" @click=${this.handlePreferences}>
         <li>${units.formatUnit(alt, currentUnits.altitude)} [Alt]</li>
         ${when(

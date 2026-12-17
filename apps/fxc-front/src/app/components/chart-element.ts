@@ -14,9 +14,15 @@ import { css, html, LitElement, svg } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 import { guard } from 'lit/directives/guard.js';
 
+import chevronDownIcon from '~icons/la/chevron-down';
+import chevronUpIcon from '~icons/la/chevron-up';
+import pauseIcon from '~icons/la/pause';
+import playIcon from '~icons/la/play';
+
 import * as units from '../logic/units';
 import type { ChartTrack } from './chart-types';
 import { ChartYAxis, getChartMaxTimeSec, getChartMaxY, getChartMinTimeSec, getChartMinY } from './chart-types';
+import { svgIcon } from './icons';
 
 export { type ChartTrack, ChartYAxis };
 
@@ -328,10 +334,6 @@ export class ChartElement extends LitElement {
 
   protected render(): TemplateResult {
     return html`
-      <link
-        rel="stylesheet"
-        href="https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/css/line-awesome.min.css"
-      />
       <svg
         id="chart"
         xmlns="http://www.w3.org/2000/svg"
@@ -398,18 +400,18 @@ export class ChartElement extends LitElement {
           <option value=${ChartYAxis.Vario} ?selected=${this.chartYAxis === ChartYAxis.Vario}>Vario</option>
         </select>
         <div class="control">
-          <i
-            class="la la-2x la-chevron-down"
+          <span
             @click=${() => (this.playSpeed = Math.max(MIN_SPEED_FACTOR, this.playSpeed / 2))}
             style=${`visibility: ${this.playSpeed == MIN_SPEED_FACTOR ? 'hidden' : 'visible'}`}
-          ></i>
+            >${svgIcon(chevronDownIcon, { size: '2x' })}</span
+          >
           <span class="hidden-mobile" style="vertical-align: .3em;">${this.playSpeed}x</span>
-          <i
-            class="la la-2x la-chevron-up"
+          <span
             @click=${() => (this.playSpeed = Math.min(MAX_SPEED_FACTOR, this.playSpeed * 2))}
             style=${`visibility: ${this.playSpeed == MAX_SPEED_FACTOR ? 'hidden' : 'visible'}`}
-          ></i>
-          <i class=${`la la-2x ${this.playTimer ? 'la-pause' : 'la-play'}`} @click="${this.handlePlay}"></i>
+            >${svgIcon(chevronUpIcon, { size: '2x' })}</span
+          >
+          <span @click="${this.handlePlay}">${svgIcon(this.playTimer ? pauseIcon : playIcon, { size: '2x' })}</span>
         </div>
       </div>
     `;

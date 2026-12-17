@@ -10,6 +10,12 @@ import { customElement, queryAll, state } from 'lit/decorators.js';
 import { when } from 'lit/directives/when.js';
 import { Binder, field } from 'vaadin-dom';
 
+import calculatorIcon from '~icons/la/calculator';
+import linkIcon from '~icons/la/link';
+import unlinkIcon from '~icons/la/unlink';
+import userCogIcon from '~icons/la/user-cog';
+
+import { svgIcon } from '../components/icons';
 import { setFetchMillis } from '../redux/live-track-slice';
 import type { TrackerPanel } from './admin-elements';
 
@@ -97,10 +103,6 @@ export class SettingsPage extends LitElement {
 
     return html`
       <ion-content>
-        <link
-          rel="stylesheet"
-          href="https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/css/line-awesome.min.css"
-        />
         <style>
           .block {
             display: block;
@@ -111,7 +113,7 @@ export class SettingsPage extends LitElement {
             <ion-col size="12" size-lg="6">
               <ion-card class="ion-padding-bottom">
                 <ion-card-header color="secondary">
-                  <ion-card-title><i class="las la-user-cog"></i> General</ion-card-title>
+                  <ion-card-title>${svgIcon(userCogIcon)} General</ion-card-title>
                 </ion-card-header>
                 <flow-ion-check
                   label="Tracking is enabled. Your live positions will be displayed on the map for up to 24h."
@@ -127,22 +129,23 @@ export class SettingsPage extends LitElement {
             </ion-col>
             ${when(
               model.enabled.valueOf(),
-              () => html` <ion-col size="12" size-lg="6">
-                <device-card
-                  .tracker=${'inreach'}
-                  .binder=${this.binder}
-                  .hint=${html`<ion-text class="ion-padding-horizontal ion-padding-top block">
-                    Visit
-                    <a href="https://explore.garmin.com/Social" target="_blank"> your InReach social profile</a>
-                    and copy your MapShare address in the field below (it should look like
-                    <strong>https://share.garmin.com/username</strong> or
-                    <strong>https://share.garmin.com/Feed/Share/username</strong>).
-                  </ion-text>`}
-                  label="MapShare URL"
-                  inputmode="url"
-                >
-                </device-card>
-              </ion-col>`,
+              () =>
+                html` <ion-col size="12" size-lg="6">
+                  <device-card
+                    .tracker=${'inreach'}
+                    .binder=${this.binder}
+                    .hint=${html`<ion-text class="ion-padding-horizontal ion-padding-top block">
+                      Visit
+                      <a href="https://explore.garmin.com/Social" target="_blank"> your InReach social profile</a>
+                      and copy your MapShare address in the field below (it should look like
+                      <strong>https://share.garmin.com/username</strong> or
+                      <strong>https://share.garmin.com/Feed/Share/username</strong>).
+                    </ion-text>`}
+                    label="MapShare URL"
+                    inputmode="url"
+                  >
+                  </device-card>
+                </ion-col>`,
             )}
           </ion-row>
           ${when(
@@ -228,7 +231,7 @@ export class SettingsPage extends LitElement {
               <ion-col size=12 size-lg=6>
                 <ion-card class="ion-padding-bottom">
                   <ion-card-header color="secondary">
-                    <ion-card-title><i class="las la-calculator"></i> zoleo</ion-card-title>
+                    <ion-card-title>${svgIcon(calculatorIcon)} zoleo</ion-card-title>
                   </ion-card-header>
                   <flow-ion-check label="Enabled" labelOff="Disabled" ...=${field(
                     this.binder.model.zoleo.enabled,
@@ -246,16 +249,18 @@ export class SettingsPage extends LitElement {
                       </ion-text>
                       ${when(
                         this.binder.model.zoleo.device_id.valueOf().length == 0,
-                        () => html`<ion-item lines="full">
-                          <ion-button size="default" @click=${async () => await this.openZoleoWebWidget()}
-                            ><i class="las la-link la-lg"></i> Link a device</ion-button
-                          >
-                        </ion-item>`,
-                        () => html`<ion-item lines="full">
-                          <ion-button size="default" @click=${async () => await this.unlinkZoleo()}
-                            ><i class="las la-unlink la-lg"></i>Unlink your device</ion-button
-                          >
-                        </ion-item>`,
+                        () =>
+                          html`<ion-item lines="full">
+                            <ion-button size="default" @click=${async () => await this.openZoleoWebWidget()}
+                              >${svgIcon(linkIcon, { size: 'lg' })} Link a device</ion-button
+                            >
+                          </ion-item>`,
+                        () =>
+                          html`<ion-item lines="full">
+                            <ion-button size="default" @click=${async () => await this.unlinkZoleo()}
+                              >${svgIcon(unlinkIcon, { size: 'lg' })}Unlink your device</ion-button
+                            >
+                          </ion-item>`,
                       )}
                     `,
                   )}

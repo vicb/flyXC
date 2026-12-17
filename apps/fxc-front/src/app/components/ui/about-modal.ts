@@ -4,7 +4,10 @@ import type { TemplateResult } from 'lit';
 import { html, LitElement } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
+import cookieBiteIcon from '~icons/la/cookie-bite';
+
 import { version } from '../../../../package.json';
+import { svgIcon } from '../icons';
 
 @customElement('about-modal')
 export class AboutModal extends LitElement {
@@ -46,7 +49,7 @@ export class AboutModal extends LitElement {
         </p>
 
         <ion-button @click=${this.handleCookieSettings}
-          ><i class="las la-cookie-bite la-2x"></i> Cookie settings</ion-button
+          >${svgIcon(cookieBiteIcon, { size: '2x' })} Cookie settings</ion-button
         >
 
         <ion-text color="medium">
