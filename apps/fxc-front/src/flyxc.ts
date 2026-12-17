@@ -6,6 +6,7 @@ import '@ionic/core/css/padding.css';
 import '@ionic/core/css/structure.css';
 import '@ionic/core/css/text-alignment.css';
 import '@ionic/core/css/typography.css';
+import './app/components/2d/map-element';
 import './app/components/loader-element';
 import './app/components/ui/main-menu';
 
@@ -196,7 +197,6 @@ export class FlyXc extends connect(store)(LitElement) {
       const qs = params.toString();
       return { redirect: qs ? `/3d?${qs}` : '/3d' };
     }
-    await import('./app/components/2d/map-element');
     store.dispatch(app.setView3d(false));
     return true;
   };
