@@ -106,9 +106,7 @@ export class MainMenu extends connect(store)(LitElement) {
             () =>
               html`<ion-item button lines="full" .detail=${false}>
                 <ion-toggle .checked=${this.plannerEnabled} @ionChange=${this.handlePlanner}
-                  >${svgIcon(draftingCompassIcon, { size: '2x' })}<span class="val-mid"
-                    >XC planning</span
-                  ></ion-toggle
+                  >${svgIcon(draftingCompassIcon, { size: '2x' })}<span class="val-mid">XC planning</span></ion-toggle
                 >
               </ion-item>`,
           )}
@@ -135,9 +133,7 @@ export class MainMenu extends connect(store)(LitElement) {
                 </ion-item>
                 <ion-item button lines="full" .detail=${false}>
                   <ion-toggle .checked=${this.sunEnabled} @ionChange=${this.handleSun}
-                    >${svgIcon(sunIcon, { size: '2x' })}<span class="val-mid"
-                      >Sun lighting</span
-                    ></ion-toggle
+                    >${svgIcon(sunIcon, { size: '2x' })}<span class="val-mid">Sun lighting</span></ion-toggle
                   >
                 </ion-item>`,
           )}
@@ -286,9 +282,7 @@ export class AirspaceItems extends connect(store)(LitElement) {
   render(): TemplateResult {
     return html`<ion-item lines=${this.show ? 'none' : 'full'} button .detail=${false}>
         <ion-toggle .checked=${this.show} @ionChange=${this.handleShow}
-          >${svgIcon(fighterJetIcon, { size: '2x' })}<span class="val-mid"
-            >Airspaces</span
-          ></ion-toggle
+          >${svgIcon(fighterJetIcon, { size: '2x' })}<span class="val-mid">Airspaces</span></ion-toggle
         >
       </ion-item>
       ${when(
@@ -516,6 +510,9 @@ export class ViewItems extends connect(store)(LitElement) {
   @state()
   private view3d = false;
 
+  private lastSearchQuery = '';
+  private searchRequestId = 0;
+
   stateChanged(state: RootState): void {
     this.view3d = app.selectView3d(state);
   }
@@ -532,7 +529,8 @@ export class ViewItems extends connect(store)(LitElement) {
           .detail=${false}
           debounce="800"
           @keydown=${(e: KeyboardEvent) =>
-            e.key === 'Enter' && this.handleSearch(e.target ? ((e.target as HTMLIonSearchbarElement).value ?? '') : '')}
+            e.key === 'Enter' &&
+            this.handleSearch(e.target ? ((e.target as HTMLIonSearchbarElement).value ?? '') : '', true)}
           @ionChange=${(e: SearchbarCustomEvent) => this.handleSearch(e.detail.value ?? '')}
           @ionInput=${(e: SearchbarCustomEvent) => this.handleSearch(e.detail.value ?? '')}
         >
@@ -540,11 +538,20 @@ export class ViewItems extends connect(store)(LitElement) {
       </ion-item> `;
   }
 
-  private async handleSearch(place: string) {
-    const { lat, lon } = locationSlice.selectLocation(store.getState());
-    if (place.trim().length < 2) {
+  private async handleSearch(place: string, force = false) {
+    const query = place.trim();
+    if (query.length < 2) {
+      this.searchRequestId++;
+      this.lastSearchQuery = '';
       return;
     }
+    if (!force && query === this.lastSearchQuery) {
+      return;
+    }
+    this.lastSearchQuery = query;
+    const requestId = ++this.searchRequestId;
+
+    const { lat, lon } = locationSlice.selectLocation(store.getState());
     const { key } = getApiKeyAndHost('ARCGIS');
     if (!key) {
       return;
@@ -554,15 +561,18 @@ export class ViewItems extends connect(store)(LitElement) {
         import('@esri/arcgis-rest-geocoding'),
         import('@esri/arcgis-rest-request'),
       ]);
+      if (requestId !== this.searchRequestId) {
+        return;
+      }
       const { candidates } = await geocode({
-        singleLine: place,
+        singleLine: query,
         authentication: ApiKeyManager.fromKey(key),
         params: {
           location: `${lon},${lat}`,
           maxLocations: 1,
         },
       });
-      if (candidates.length === 0) {
+      if (requestId !== this.searchRequestId || candidates.length === 0) {
         return;
       }
       const { address, score } = candidates[0];
@@ -578,10 +588,16 @@ export class ViewItems extends connect(store)(LitElement) {
             },
           ],
         });
+        if (requestId !== this.searchRequestId) {
+          return;
+        }
         msg.centerMap.emit({ lat: y, lon: x, alt: 0 });
         await toast.present();
       }
     } catch (e) {
+      if (requestId === this.searchRequestId) {
+        this.lastSearchQuery = '';
+      }
       console.error('Geocoding error:', e);
     }
   }
