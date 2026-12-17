@@ -1,0 +1,17 @@
+/static/js/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/static/wasm/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/static/css/*-*.css
+  Cache-Control: public, max-age=31536000, immutable
+
+/static/css/*.woff2
+  Cache-Control: public, max-age=31536000, immutable
+
+/sw.js
+  Cache-Control: no-cache
+
+/sw.mjs
+  Cache-Control: no-cache
