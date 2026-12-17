@@ -15,6 +15,9 @@ import { store } from '../redux/store';
 import * as unitsSlice from '../redux/units-slice';
 import { controlStyle } from '../styles/control-style';
 
+const timeFormatter = new Intl.DateTimeFormat([], { timeStyle: 'medium' });
+const dateFormatter = new Intl.DateTimeFormat();
+
 /**
  * Presentational component displaying the flight dashboard metrics (Alt, AGL, Vz, Vx, time, date).
  *
@@ -70,14 +73,9 @@ export class DashboardElement extends LitElement {
     const gndAlt = this.data ? this.data.gndAlt : this.gndAlt;
     const vz = this.data ? this.data.vz : this.vz;
     const vx = this.data ? this.data.vx : this.vx;
-    const timeSec = this.data ? this.data.timeSec : (this.timeSec ?? 0);
-    const date = new Date(timeSec * 1000);
+    const timeMs = (this.data ? this.data.timeSec : (this.timeSec ?? 0)) * 1000;
 
     return html`
-      <link
-        rel="stylesheet"
-        href="https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/css/line-awesome.min.css"
-      />
       <ul style="cursor: pointer" @click=${this.handlePreferences}>
         <li>${units.formatUnit(alt, currentUnits.altitude)} [Alt]</li>
         ${when(
@@ -86,8 +84,8 @@ export class DashboardElement extends LitElement {
         )}
         ${when(vz != null, () => html`<li>${units.formatUnit(vz!, currentUnits.vario)} [Vz]</li>`)}
         ${when(vx != null, () => html`<li>${units.formatUnit(vx!, currentUnits.speed)} [Vx]</li>`)}
-        <li>${date.toLocaleTimeString()}</li>
-        <li>${date.toLocaleDateString()}</li>
+        <li>${timeFormatter.format(timeMs)}</li>
+        <li>${dateFormatter.format(timeMs)}</li>
       </ul>
     `;
   }

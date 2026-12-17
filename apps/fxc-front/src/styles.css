@@ -49,38 +49,6 @@ chart-element.has-tracks {
   white-space: pre;
 }
 
-@font-face {
-  font-family: 'Line Awesome Free';
-  font-style: normal;
-  font-weight: 900;
-  font-display: auto;
-  src: url('https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/fonts/la-solid-900.eot');
-  src:
-    url('https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/fonts/la-solid-900.eot?#iefix')
-      format('embedded-opentype'),
-    url('https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/fonts/la-solid-900.woff2') format('woff2'),
-    url('https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/fonts/la-solid-900.woff') format('woff'),
-    url('https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/fonts/la-solid-900.ttf') format('truetype'),
-    url('https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/fonts/la-solid-900.svg#lineawesome')
-      format('svg');
-}
-
-@font-face {
-  font-family: 'Line Awesome Brands';
-  font-style: normal;
-  font-weight: normal;
-  font-display: auto;
-  src: url('https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/fonts/la-brands-400.eot');
-  src:
-    url('https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/fonts/la-brands-400.eot?#iefix')
-      format('embedded-opentype'),
-    url('https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/fonts/la-brands-400.woff2') format('woff2'),
-    url('https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/fonts/la-brands-400.woff') format('woff'),
-    url('https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/fonts/la-brands-400.ttf') format('truetype'),
-    url('https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/fonts/la-brands-400.svg#lineawesome')
-      format('svg');
-}
-
 .nobr {
   white-space: nowrap;
 }
@@ -161,7 +129,7 @@ main-menu ion-menu {
   height: 100%;
 }
 
-ion-item i.las {
+ion-item .la-icon {
   margin-right: 5px;
 }
 

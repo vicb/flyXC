@@ -28,6 +28,8 @@ export default [
             'vite',
             'vitest',
             'vite-plugin-pwa',
+            'unplugin-icons',
+            '@iconify-json/la',
             'workbox-build',
             `workbox-core`,
             `workbox-window`,

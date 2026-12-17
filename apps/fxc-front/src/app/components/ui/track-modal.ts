@@ -6,6 +6,9 @@ import { html, LitElement } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import { connect } from 'pwa-helpers';
 
+import timesCircleIcon from '~icons/la/times-circle';
+import userAstronautIcon from '~icons/la/user-astronaut';
+
 import { maybeHideSidePane } from '../../../flyxc';
 import { pushCurrentState } from '../../logic/history';
 import * as msg from '../../logic/messages';
@@ -14,6 +17,7 @@ import { selectTrackColor } from '../../redux/selectors/active-track';
 import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
 import * as trackSlice from '../../redux/track-slice';
+import { svgIcon } from '../icons';
 
 @customElement('track-modal')
 export class TrackModal extends connect(store)(LitElement) {
@@ -47,8 +51,10 @@ export class TrackModal extends connect(store)(LitElement) {
                 color=${track.id == this.currentTrackId ? 'primary' : ''}
                 @click=${() => this.handleSelect(track)}
               >
-                <i class="las la-user-astronaut la-2x" style=${`color: ${selectTrackColor(this.state)(track)}`}></i
-                >${track.name}
+                ${svgIcon(userAstronautIcon, {
+                  size: '2x',
+                  style: `color: ${selectTrackColor(this.state)(track)}`,
+                })}${track.name}
                 <ion-button
                   slot="end"
                   fill="clear"
@@ -58,7 +64,7 @@ export class TrackModal extends connect(store)(LitElement) {
                   style="--padding-start: 4px; --padding-end: 0; margin: 0;"
                   @click=${(e: Event) => this.handleClose(e, track)}
                 >
-                  <i class="la la-times-circle la-2x"></i>
+                  ${svgIcon(timesCircleIcon, { size: '2x' })}
                 </ion-button>
               </ion-item>`,
           )}

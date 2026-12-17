@@ -1,6 +1,7 @@
 import '../ui/waypoint-modal';
 
 import type { LatLon, Track } from '@flyxc/common';
+import { decodePolyline, encodePolyline } from '@flyxc/common';
 import { CircuitType } from '@flyxc/optimizer/src/lib/api';
 import type { ScoringResult } from '@flyxc/optimizer/src/lib/optimizer';
 import { modalController, toastController } from '@ionic/core/components';
@@ -118,9 +119,9 @@ export class PathElement extends connect(store)(LitElement) {
     } else {
       const path = this.line.getPath();
       path.clear();
-      const coords = google.maps.geometry.encoding.decodePath(this.encodedRoute);
-      coords.forEach((latLon) => {
-        path.push(latLon);
+      const coords = decodePolyline(this.encodedRoute);
+      coords.forEach(({ lat, lng }) => {
+        path.push(new google.maps.LatLng(lat, lng));
       });
     }
     this.doNotSyncState = false;
@@ -302,7 +303,9 @@ export class PathElement extends connect(store)(LitElement) {
     const path = this.line.getPath();
     if (!this.doNotSyncState) {
       pushCurrentState();
-      store.dispatch(plannerSlice.setRoute(google.maps.geometry.encoding.encodePath(path)));
+      store.dispatch(
+        plannerSlice.setRoute(encodePolyline(path.getArray().map((p) => ({ lat: p.lat(), lng: p.lng() })))),
+      );
     }
     let distanceM = 0;
     const latlonPath = path.getArray().map((latLng: google.maps.LatLng) => ({ lat: latLng.lat(), lon: latLng.lng() }));
@@ -396,11 +399,7 @@ export class PathElement extends connect(store)(LitElement) {
       const lastTimeSec = this.currentTrack.timeSec.at(-1)!;
       const durationS = lastTimeSec - this.currentTrack.timeSec[0];
       store.dispatch(plannerSlice.setSpeedKmh((result.lengthKm / durationS) * 3600));
-      store.dispatch(
-        plannerSlice.setRoute(
-          google.maps.geometry.encoding.encodePath(result.path.map(({ lat, lon }) => ({ lat, lng: lon }))),
-        ),
-      );
+      store.dispatch(plannerSlice.setRoute(encodePolyline(result.path)));
     }
   }
 

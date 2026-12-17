@@ -18,6 +18,7 @@ export abstract class WMTSOverlayElement extends LitElement {
   abstract get bounds(): number[][] | null;
 
   disconnectedCallback(): void {
+    super.disconnectedCallback();
     const els = this.map.controls[google.maps.ControlPosition.BOTTOM_RIGHT];
     for (let i = 0; i < els.getLength(); i++) {
       if (els.getAt(i) == this.copyrightEl) {
@@ -165,6 +166,7 @@ export abstract class WMTSInterpolatingOverlayElement extends WMTSOverlayElement
 
     const div = ownerDocument.createElement('div') as HTMLDivElement;
     const img = ownerDocument.createElement('img') as HTMLImageElement;
+    img.decoding = 'async';
     div.classList.add('fxc-tile');
     img.classList.add('fxc-tile');
     div.appendChild(img);
@@ -207,7 +209,7 @@ export abstract class WMTSInterpolatingOverlayElement extends WMTSOverlayElement
     const img = tile.childNodes[0] as HTMLImageElement;
     if (img && img.tagName == 'IMG') {
       img.onload = null;
-      img.setAttribute('src', '');
+      img.removeAttribute('src');
     }
   }
 

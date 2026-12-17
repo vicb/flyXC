@@ -1,5 +1,5 @@
 import type { LatLon, Track } from '@flyxc/common';
-import { getPixelCoordinates, simplifyPath } from '@flyxc/common';
+import { encodePolyline, getPixelCoordinates, simplifyPath } from '@flyxc/common';
 import * as gMapLoader from '@googlemaps/js-api-loader';
 import type { PropertyValues, TemplateResult } from 'lit';
 import { html, LitElement, svg } from 'lit';
@@ -74,11 +74,7 @@ function loadGMaps(): Promise<void> {
         key,
         v: 'weekly',
       });
-      Promise.all([
-        gMapLoader.importLibrary('maps'),
-        gMapLoader.importLibrary('marker'),
-        gMapLoader.importLibrary('geometry'),
-      ]).then((): void => {
+      Promise.all([gMapLoader.importLibrary('maps'), gMapLoader.importLibrary('marker')]).then((): void => {
         resolve();
       });
     };
@@ -413,10 +409,11 @@ export class MapElement extends connect(store)(LitElement) {
       const topRight = proj.fromLatLngToPoint(bounds.getNorthEast()) as google.maps.Point;
       const bottomLeft = proj.fromLatLngToPoint(bounds.getSouthWest()) as google.maps.Point;
       const scale = Math.pow(2, this.map.getZoom() as number);
-      encodedRoute = google.maps.geometry.encoding.encodePath(
+      encodedRoute = encodePolyline(
         this.pathPoints.map(([x, y]) => {
           const worldPoint = new google.maps.Point(x / scale + bottomLeft.x, y / scale + topRight.y);
-          return proj.fromPointToLatLng(worldPoint) as google.maps.LatLng;
+          const latLng = proj.fromPointToLatLng(worldPoint) as google.maps.LatLng;
+          return { lat: latLng.lat(), lng: latLng.lng() };
         }),
       );
     }

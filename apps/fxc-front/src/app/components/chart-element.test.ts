@@ -115,13 +115,12 @@ describe('ChartElement', () => {
     (el as any).width = 400;
     await el.updateComplete;
 
-    const thumb = el.shadowRoot?.querySelector('#thumb');
-    expect(thumb?.getAttribute('x1')).toBe('200');
+    const thumb = el.shadowRoot?.querySelector('#thumb') as HTMLElement | null;
+    expect(thumb?.style.transform).toBe('translateX(200px)');
 
     el.maxTimeSec = 500;
     await el.updateComplete;
-    expect(thumb?.getAttribute('x1')).toBe('100');
-    expect(thumb?.getAttribute('x2')).toBe('100');
+    expect(thumb?.style.transform).toBe('translateX(100px)');
 
     document.body.removeChild(el);
   });

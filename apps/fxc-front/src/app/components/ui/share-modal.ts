@@ -7,6 +7,11 @@ import { html, LitElement } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { renderSVG } from 'uqr';
 
+import copyIcon from '~icons/la/copy';
+import externalLinkAltIcon from '~icons/la/external-link-alt';
+
+import { svgIcon } from '../icons';
+
 @customElement('share-modal')
 export class ShareModal extends LitElement {
   @property({ attribute: false })
@@ -35,11 +40,11 @@ export class ShareModal extends LitElement {
       <ion-content>
         <ion-item button @click=${this.handleCopy} lines="full">
           <ion-input readonly value=${this.link} color="medium" label="Link"></ion-input>
-          <ion-label slot="end"><i class="la la-copy la-2x"></i></ion-label>
+          <ion-label slot="end">${svgIcon(copyIcon, { size: '2x' })}</ion-label>
         </ion-item>
 
         <ion-item button target="_blank" href=${this.createXcTrackLink()} lines="full">
-          <i class="las la-external-link-alt la-2x"></i>Open with XcTrack
+          ${svgIcon(externalLinkAltIcon, { size: '2x' })}Open with XcTrack
         </ion-item>
 
         <ion-item lines="none">
@@ -53,9 +58,11 @@ export class ShareModal extends LitElement {
           </ion-segment>
         </ion-item>
         <ion-item lines="full">
-          ${qrDataUrl
-            ? html`<img width="200" height="200" src=${qrDataUrl} style="margin: 0 auto" />`
-            : html`<ion-text color="medium" style="margin: 0 auto">Too many waypoints for a QR code</ion-text>`}
+          ${
+            qrDataUrl
+              ? html`<img width="200" height="200" src=${qrDataUrl} style="margin: 0 auto" />`
+              : html`<ion-text color="medium" style="margin: 0 auto">Too many waypoints for a QR code</ion-text>`
+          }
         </ion-item>
       </ion-content>
       <ion-footer>

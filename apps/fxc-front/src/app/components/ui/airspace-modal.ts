@@ -6,9 +6,12 @@ import { html, LitElement } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import { connect } from 'pwa-helpers';
 
+import checkIcon from '~icons/la/check';
+
 import * as airspaces from '../../redux/airspace-slice';
 import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
+import { svgIcon } from '../icons';
 
 const CLASSES: readonly Class[] = [Class.A, Class.B, Class.C, Class.D, Class.E, Class.F, Class.G];
 const TYPES: readonly Type[] = [
@@ -102,7 +105,7 @@ export class AirspaceModal extends connect(store)(LitElement) {
                 class=${selected ? 'asp-chip selected' : 'asp-chip'}
                 @click=${() => this.toggleClass(icaoClass)}
               >
-                ${selected ? html`<i class="las la-check"></i>` : ''}
+                ${selected ? svgIcon(checkIcon) : ''}
                 <ion-label>${getClassName(icaoClass)}</ion-label>
               </ion-chip>`;
             })}
@@ -118,7 +121,7 @@ export class AirspaceModal extends connect(store)(LitElement) {
                 class=${selected ? 'asp-chip selected' : 'asp-chip'}
                 @click=${() => this.toggleType(type)}
               >
-                ${selected ? html`<i class="las la-check"></i>` : ''}
+                ${selected ? svgIcon(checkIcon) : ''}
                 <ion-label>${type === Type.Other ? 'Other' : getTypeName(type)}</ion-label>
               </ion-chip>`;
             })}

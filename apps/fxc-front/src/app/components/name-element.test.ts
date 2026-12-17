@@ -64,7 +64,7 @@ describe('NameElement', () => {
     const text = el.shadowRoot?.textContent;
     expect(text).toContain('John Doe');
 
-    const icon = el.shadowRoot?.querySelector('i.las');
+    const icon = el.shadowRoot?.querySelector('.la-icon');
     expect(icon?.getAttribute('style')).toContain('color: rgb(255, 0, 0)');
     el.remove();
   });

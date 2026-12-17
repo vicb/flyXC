@@ -7,6 +7,7 @@ import { literalsHtmlCssMinifier } from '@literals/rollup-plugin-html-css-minifi
 import { nxReadySignal } from '@nx/vite/plugins/nx-ready-signal.plugin';
 import { format } from 'date-fns';
 import { visualizer } from 'rollup-plugin-visualizer';
+import Icons from 'unplugin-icons/vite';
 import { checker } from 'vite-plugin-checker';
 import { VitePWA } from 'vite-plugin-pwa';
 import { defineConfig } from 'vitest/config';
@@ -97,6 +98,15 @@ export default defineConfig(({ mode }) => {
         },
       },
       VitePWA(getPwaConfig(mode)),
+      Icons({
+        compiler: 'raw',
+        collectionsNodeResolvePath: import.meta.dirname,
+        defaultClass: 'la-icon',
+        iconCustomizer(_collection, _icon, props) {
+          props['aria-hidden'] = 'true';
+          props.style = 'display:inline-block;vertical-align:middle;flex-shrink:0;';
+        },
+      }),
       ...(isTest
         ? []
         : [

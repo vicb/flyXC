@@ -8,6 +8,18 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 import { when } from 'lit/directives/when.js';
 
+import calculatorIcon from '~icons/la/calculator';
+import cloudUploadAltIcon from '~icons/la/cloud-upload-alt';
+import filterIcon from '~icons/la/filter';
+import forwardIcon from '~icons/la/forward';
+import heartbeatIcon from '~icons/la/heartbeat';
+import mountainIcon from '~icons/la/mountain';
+import planeIcon from '~icons/la/plane';
+import syncIcon from '~icons/la/sync';
+import tableIcon from '~icons/la/table';
+
+import { svgIcon } from '../components/icons';
+
 const REFRESH_MIN = 10;
 
 const GQL_URL = `https://console.cloud.google.com/datastore/entities;kind=LiveTrack;ns=__$DEFAULT$__/query/gql;gql=SELECT%2520*%2520FROM%2520LiveTrack%2520WHERE%2520{name}.enabled%253Dtrue?project=fly-xc`;
@@ -185,13 +197,19 @@ export class DashSummary extends LitElement {
     if (this.link) {
       this.link.href = `data:image/svg+xml;base64,${btoa(FAVICON_SVG(numTrackerM20))}`;
     }
-    return html`<link
-        rel="stylesheet"
-        href="https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/css/line-awesome.min.css"
-      />
+    return html`<style>
+        @keyframes la-spin {
+          to {
+            transform: rotate(360deg);
+          }
+        }
+        .la-spin {
+          animation: la-spin 1s linear infinite;
+        }
+      </style>
       <ion-card>
         <ion-card-header color="secondary">
-          <ion-card-title><i class="las la-heartbeat"></i> Fetcher</ion-card-title>
+          <ion-card-title>${svgIcon(heartbeatIcon)} Fetcher</ion-card-title>
         </ion-card-header>
         ${singleLineItem(
           'Trackers',
@@ -273,7 +291,7 @@ export class DashTracker extends LitElement {
     return html`
       <ion-card>
         <ion-card-header color="secondary">
-          <ion-card-title><i class="las la-calculator"></i> ${this.label}</ion-card-title>
+          <ion-card-title>${svgIcon(calculatorIcon)} ${this.label}</ion-card-title>
         </ion-card-header>
 
         ${singleLineItem('Trackers', number, GQL_URL.replace('{name}', this.name))}
@@ -324,7 +342,7 @@ export class DashFleet extends LitElement {
     return html`
       <ion-card>
         <ion-card-header color="secondary">
-          <ion-card-title><i class="las la-plane"></i> ${this.label}</ion-card-title>
+          <ion-card-title>${svgIcon(planeIcon)} ${this.label}</ion-card-title>
         </ion-card-header>
 
         ${item('Duration (sec)', durations.join(', '))} ${item('Devices updated', numUpdates.join(', '))}
@@ -385,7 +403,7 @@ export class DashElevation extends LitElement {
   render(): TemplateResult {
     return html`<ion-card>
       <ion-card-header color="secondary">
-        <ion-card-title><i class="las la-mountain"></i> Elevation</ion-card-title>
+        <ion-card-title>${svgIcon(mountainIcon)} Elevation</ion-card-title>
       </ion-card-header>
 
       ${item('Duration (sec)', (this.values[common.Keys.elevationDurationSec] ?? []).join(', '))}
@@ -409,7 +427,7 @@ export class DashFilter extends LitElement {
   render(): TemplateResult {
     return html`<ion-card>
       <ion-card-header color="secondary">
-        <ion-card-title><i class="las la-filter"></i> Filter Outliers</ion-card-title>
+        <ion-card-title>${svgIcon(filterIcon)} Filter Outliers</ion-card-title>
       </ion-card-header>
 
       ${(this.values[common.Keys.fetcherFilteredTracks] ?? []).map((e: string) => item(formatLogEntry(e)))}
@@ -429,7 +447,7 @@ export class DashProxy extends LitElement {
   render(): TemplateResult {
     return html`<ion-card>
       <ion-card-header color="secondary">
-        <ion-card-title><i class="las la-forward"></i> Proxy</ion-card-title>
+        <ion-card-title>${svgIcon(forwardIcon)} Proxy</ion-card-title>
       </ion-card-header>
 
       ${this.values[common.Keys.proxyInreach].map((e: string) => item(formatLogEntry(e)))}
@@ -455,7 +473,7 @@ export class DashSync extends LitElement {
   render(): TemplateResult {
     return html`<ion-card>
       <ion-card-header color="secondary">
-        <ion-card-title><i class="las la-sync"></i> Sync and Export</ion-card-title>
+        <ion-card-title>${svgIcon(syncIcon)} Sync and Export</ion-card-title>
       </ion-card-header>
 
       <ion-item-divider color="light">
@@ -503,18 +521,15 @@ export class DashSync extends LitElement {
         <ion-button
           .disabled=${this.btnLoading[common.Keys.fetcherCmdSyncFull]}
           @click=${async () => await this.sendCommand(common.Keys.fetcherCmdSyncFull)}
-          ><i class=${`la la-sync ${when(this.btnLoading[common.Keys.fetcherCmdSyncFull], () => 'la-spin')}`}></i>
+          >${svgIcon(syncIcon, { className: this.btnLoading[common.Keys.fetcherCmdSyncFull] ? 'la-spin' : undefined })}
           Sync</ion-button
         >
         <ion-button
           .disabled=${this.btnLoading[common.Keys.fetcherCmdExportFile]}
           @click=${async () => await this.sendCommand(common.Keys.fetcherCmdExportFile)}
-          ><i
-            class=${`la la-cloud-upload-alt ${when(
-              this.btnLoading[common.Keys.fetcherCmdExportFile],
-              () => 'la-spin',
-            )}`}
-          ></i>
+          >${svgIcon(cloudUploadAltIcon, {
+            className: this.btnLoading[common.Keys.fetcherCmdExportFile] ? 'la-spin' : undefined,
+          })}
           Export</ion-button
         >
       </ion-item>
@@ -577,18 +592,24 @@ export class StateExplorer extends LitElement {
     const state: any = filterState(this.fetcherState, STATE_MAX_PILOT, this.filter);
     const numMatchingPilots = state.numMatchingPilots ?? 0;
 
-    return html` <link
-        rel="stylesheet"
-        href="https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/css/line-awesome.min.css"
-      />
+    return html` <style>
+        @keyframes la-spin {
+          to {
+            transform: rotate(360deg);
+          }
+        }
+        .la-spin {
+          animation: la-spin 1s linear infinite;
+        }
+      </style>
 
       <ion-card>
         <ion-card-header color="secondary">
-          <ion-card-title><i class="las la-table"></i> State Explorer</ion-card-title>
+          <ion-card-title>${svgIcon(tableIcon)} State Explorer</ion-card-title>
         </ion-card-header>
         <ion-item lines="none">
           <ion-button .disabled=${this.isLoading} @click=${async () => await this.fetchState()}
-            ><i class=${`la la-sync ${when(this.isLoading, () => 'la-spin')}`}></i> Sync</ion-button
+            >${svgIcon(syncIcon, { className: this.isLoading ? 'la-spin' : undefined })} Sync</ion-button
           >
         </ion-item>
         ${when(

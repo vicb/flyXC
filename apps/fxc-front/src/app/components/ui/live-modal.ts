@@ -7,6 +7,13 @@ import { customElement, queryAll, state } from 'lit/decorators.js';
 import { when } from 'lit/directives/when.js';
 import { connect } from 'pwa-helpers';
 
+import arrowsAltVIcon from '~icons/la/arrows-alt-v';
+import clockIcon from '~icons/la/clock';
+import rulerIcon from '~icons/la/ruler';
+import smsIcon from '~icons/la/sms';
+import tachometerAltIcon from '~icons/la/tachometer-alt';
+import userAstronautIcon from '~icons/la/user-astronaut';
+
 import { maybeHideSidePane } from '../../../flyxc';
 import * as msg from '../../logic/messages';
 import * as units from '../../logic/units';
@@ -17,6 +24,7 @@ import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
 import * as unitsSlice from '../../redux/units-slice';
 import { getUniqueContrastColor } from '../../styles/track';
+import { svgIcon } from '../icons';
 
 // Maximum number of pilots to list.
 const MAX_PILOTS = 200;
@@ -67,8 +75,8 @@ export class LiveModal extends connect(store)(LitElement) {
               aria-pressed=${this.orderBy == OrderBy.Time}
               color=${this.orderBy == OrderBy.Time ? 'primary' : 'light'}
               @click=${() => (this.orderBy = OrderBy.Time)}
-              ><i class="la la-clock la-2x"></i
-            ></ion-fab-button>
+              >${svgIcon(clockIcon, { size: '2x' })}</ion-fab-button
+            >
             <ion-fab-button
               size="small"
               title="Order by distance"
@@ -76,8 +84,8 @@ export class LiveModal extends connect(store)(LitElement) {
               aria-pressed=${this.orderBy == OrderBy.Distance}
               color=${this.orderBy == OrderBy.Distance ? 'primary' : 'light'}
               @click=${() => (this.orderBy = OrderBy.Distance)}
-              ><i class="la la-ruler la-2x"></i
-            ></ion-fab-button>
+              >${svgIcon(rulerIcon, { size: '2x' })}</ion-fab-button
+            >
           </ion-buttons>
         </ion-toolbar>
         <ion-toolbar color="light">
@@ -152,10 +160,10 @@ export class LiveModal extends connect(store)(LitElement) {
     if (this.orderBy == OrderBy.Time) {
       return pilots.map((pilot: LivePilot) => {
         const note = `-${units.formatDurationMin((nowSec - pilot.timeSec) / 60)}`;
-        const sub = html`<i class="la la-ruler"></i>${units.formatDistance(
-            distances.get(pilot.id) as number,
-            this.units.distance,
-          )}`;
+        const sub = html`${svgIcon(rulerIcon)}${units.formatDistance(
+          distances.get(pilot.id) as number,
+          this.units.distance,
+        )}`;
         return this.getPilotItem(pilot, note, sub, nowSec);
       });
     }
@@ -166,7 +174,7 @@ export class LiveModal extends connect(store)(LitElement) {
 
     pilots.forEach((pilot) => {
       const note = units.formatDistance(distances.get(pilot.id) as number, this.units.distance);
-      const sub = html`<i class="la la-clock"></i>-${units.formatDurationMin((nowSec - pilot.timeSec) / 60)}`;
+      const sub = html`${svgIcon(clockIcon)}-${units.formatDurationMin((nowSec - pilot.timeSec) / 60)}`;
       const item = this.getPilotItem(pilot, note, sub, nowSec);
 
       if (pilot.timeSec < recentTimeSec) {
@@ -202,13 +210,17 @@ export class LiveModal extends connect(store)(LitElement) {
       lines="full"
       color=${pilot.isEmergency ? 'warning' : pilot.id == this.currentLiveId ? 'primary' : ''}
     >
-      <i slot="start" class="las la-user-astronaut la-2x" style=${`color: ${getUniqueContrastColor(pilot.id)}`}></i>
+      ${svgIcon(userAstronautIcon, {
+        size: '2x',
+        slot: 'start',
+        style: `color: ${getUniqueContrastColor(pilot.id)}`,
+      })}
       <ion-label class="ion-text-wrap">
         <h2>${pilot.name}</h2>
         <p>
           <span class="nobr">${sub}</span>
           <span class="nobr">
-            <i class="la la-arrows-alt-v"></i>${units.formatUnit(pilot.position.alt, this.units.altitude)}
+            ${svgIcon(arrowsAltVIcon)}${units.formatUnit(pilot.position.alt, this.units.altitude)}
             ${
               pilot.gndAlt == null
                 ? ''
@@ -219,7 +231,7 @@ export class LiveModal extends connect(store)(LitElement) {
             pilot.speed == null
               ? ''
               : html`<span class="nobr">
-                  <i class="la la-tachometer-alt"></i> ${units.formatUnit(pilot.speed, this.units.speed)}
+                  ${svgIcon(tachometerAltIcon)} ${units.formatUnit(pilot.speed, this.units.speed)}
                 </span>`
           }
         </p>
@@ -227,7 +239,7 @@ export class LiveModal extends connect(store)(LitElement) {
           pilot.message,
           () =>
             html`<p>
-              <i class="las la-sms"></i>“${pilot.message!.text}”
+              ${svgIcon(smsIcon)}“${pilot.message!.text}”
               (${units.formatDurationMin((nowSec - pilot.message!.timeSec) / 60)} ago)
             </p>`,
         )}

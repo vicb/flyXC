@@ -3,6 +3,7 @@ import {
   addAirspaces,
   addGroundAltitude,
   createTrackId,
+  encodePolyline,
   extractGroupId,
   metaGroupsToTracks,
   protos,
@@ -82,11 +83,11 @@ export const fetchTrack = createAsyncThunk('track/fetch', async (params: FetchTr
   }
 
   if (route && route.alt.length > 0) {
-    const coords = [];
+    const coords = new Array<{ lat: number; lon: number }>(route.alt.length);
     for (let i = 0; i < route.alt.length; i++) {
-      coords.push(new google.maps.LatLng(route.lat[i], route.lon[i]));
+      coords[i] = { lat: route.lat[i], lon: route.lon[i] };
     }
-    api.dispatch(setRoute(google.maps.geometry.encoding.encodePath(coords)));
+    api.dispatch(setRoute(encodePolyline(coords)));
     api.dispatch(setEnabled(true));
   }
 

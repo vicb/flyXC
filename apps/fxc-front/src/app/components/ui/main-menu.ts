@@ -16,6 +16,26 @@ import { when } from 'lit/directives/when.js';
 import type { UnsubscribeHandle } from 'micro-typed-events';
 import { connect } from 'pwa-helpers';
 
+import adjustIcon from '~icons/la/adjust';
+import chartLineIcon from '~icons/la/chart-line';
+import cogIcon from '~icons/la/cog';
+import compressIcon from '~icons/la/compress';
+import draftingCompassIcon from '~icons/la/drafting-compass';
+import expandIcon from '~icons/la/expand';
+import facebookIcon from '~icons/la/facebook';
+import fighterJetIcon from '~icons/la/fighter-jet';
+import githubIcon from '~icons/la/github';
+import globeIcon from '~icons/la/globe';
+import handHoldingUsdIcon from '~icons/la/hand-holding-usd';
+import infoIcon from '~icons/la/info';
+import mapIcon from '~icons/la/map';
+import mountainIcon from '~icons/la/mountain';
+import roadIcon from '~icons/la/road';
+import routeIcon from '~icons/la/route';
+import satelliteDishIcon from '~icons/la/satellite-dish';
+import sunIcon from '~icons/la/sun';
+import timesIcon from '~icons/la/times';
+
 import { maybeHideSidePane } from '../../../flyxc';
 import { getApiKeyAndHost } from '../../apikey';
 import { addUrlParamValues, ParamNames, pushCurrentState } from '../../logic/history';
@@ -36,6 +56,7 @@ import type { RootState } from '../../redux/store';
 import { store } from '../../redux/store';
 import * as track from '../../redux/track-slice';
 import * as unitsSlice from '../../redux/units-slice';
+import { svgIcon } from '../icons';
 
 @customElement('main-menu')
 export class MainMenu extends connect(store)(LitElement) {
@@ -70,7 +91,7 @@ export class MainMenu extends connect(store)(LitElement) {
           >
           <ion-buttons slot="end">
             <ion-button @click=${this.closeSplitPane} shape="round" title="Close menu" aria-label="Close menu">
-              <i class="las la-times"></i>
+              ${svgIcon(timesIcon)}
             </ion-button>
           </ion-buttons>
         </ion-toolbar>
@@ -85,8 +106,7 @@ export class MainMenu extends connect(store)(LitElement) {
             () =>
               html`<ion-item button lines="full" .detail=${false}>
                 <ion-toggle .checked=${this.plannerEnabled} @ionChange=${this.handlePlanner}
-                  ><i class="las la-drafting-compass la-2x val-mid"></i
-                  ><span class="val-mid">XC planning</span></ion-toggle
+                  >${svgIcon(draftingCompassIcon, { size: '2x' })}<span class="val-mid">XC planning</span></ion-toggle
                 >
               </ion-item>`,
           )}
@@ -95,7 +115,7 @@ export class MainMenu extends connect(store)(LitElement) {
           ${when(
             this.view3d,
             () =>
-              html`<ion-item lines="none"><i class="las la-mountain la-2x"></i>Altitude exaggeration</ion-item>
+              html`<ion-item lines="none">${svgIcon(mountainIcon, { size: '2x' })}Altitude exaggeration</ion-item>
                 <ion-item @ionChange=${this.handleExaggeration}>
                   <ion-range
                     min="1"
@@ -113,22 +133,22 @@ export class MainMenu extends connect(store)(LitElement) {
                 </ion-item>
                 <ion-item button lines="full" .detail=${false}>
                   <ion-toggle .checked=${this.sunEnabled} @ionChange=${this.handleSun}
-                    ><i class="las la-sun la-2x val-mid"></i><span class="val-mid">Sun lighting</span></ion-toggle
+                    >${svgIcon(sunIcon, { size: '2x' })}<span class="val-mid">Sun lighting</span></ion-toggle
                   >
                 </ion-item>`,
           )}
           <fullscreen-items></fullscreen-items>
           <ion-item button @click=${this.handleSounding} lines="full" .detail=${false}>
-            <i class="las la-chart-line la-2x" style="transform: rotate(90deg)"></i>Sounding</ion-item
+            ${svgIcon(chartLineIcon, { size: '2x', style: 'transform: rotate(90deg)' })}Sounding</ion-item
           >
           <ion-item button @click=${this.handlePreferences} lines="full" .detail=${true}>
-            <i class="las la-cog la-2x"></i>Preferences</ion-item
+            ${svgIcon(cogIcon, { size: '2x' })}Preferences</ion-item
           >
           <ion-item button @click=${this.handleAbout} lines="full" .detail=${false}>
-            <i class="las la-info la-2x"></i>About</ion-item
+            ${svgIcon(infoIcon, { size: '2x' })}About</ion-item
           >
           <ion-item button @click=${this.handleSupport} lines="full" .detail=${true}>
-            <i class="las la-hand-holding-usd la-2x"></i>Support flyXC</ion-item
+            ${svgIcon(handHoldingUsdIcon, { size: '2x' })}Support flyXC</ion-item
           >
           <ion-item @lines="full" .detail=${false} class="social">
             <a
@@ -137,16 +157,16 @@ export class MainMenu extends connect(store)(LitElement) {
               title="Find us on facebook"
               slot="start"
               rel="external"
-              ><i class="lab la-facebook la-2x"></i
-            ></a>
+              >${svgIcon(facebookIcon, { size: '2x' })}</a
+            >
             <a
               href="https://github.com/vicb/flyxc"
               target="_blank"
               title="Find us on github"
               slot="start"
               rel="external"
-              ><i class="lab la-github la-2x"></i
-            ></a>
+              >${svgIcon(githubIcon, { size: '2x' })}</a
+            >
           </ion-item>
         </ion-list>
       </ion-content>
@@ -252,6 +272,7 @@ export class AirspaceItems extends connect(store)(LitElement) {
   }
 
   disconnectedCallback(): void {
+    super.disconnectedCallback();
     for (const sub of this.subscriptions) {
       sub();
     }
@@ -261,7 +282,7 @@ export class AirspaceItems extends connect(store)(LitElement) {
   render(): TemplateResult {
     return html`<ion-item lines=${this.show ? 'none' : 'full'} button .detail=${false}>
         <ion-toggle .checked=${this.show} @ionChange=${this.handleShow}
-          ><i class="las la-fighter-jet la-2x val-mid"></i><span class="val-mid">Airspaces</span></ion-toggle
+          >${svgIcon(fighterJetIcon, { size: '2x' })}<span class="val-mid">Airspaces</span></ion-toggle
         >
       </ion-item>
       ${when(
@@ -296,7 +317,7 @@ export class AirspaceItems extends connect(store)(LitElement) {
                 style="--padding-start: 4px; --padding-end: 0; margin: 0;"
                 @click=${this.openAirspaceModal}
               >
-                <i class="las la-cog" style="font-size: 1.5rem"></i>
+                ${svgIcon(cogIcon, { style: 'font-size: 1.5rem' })}
               </ion-button>
             </ion-item>
             <ion-item lines="none">
@@ -325,8 +346,8 @@ export class AirspaceItems extends connect(store)(LitElement) {
                 .pin=${true}
                 .pinFormatter=${this.formatPercent}
               >
-                <ion-label slot="start"><i class="las la-adjust"></i></ion-label>
-                <ion-label slot="end"><i class="las la-adjust la-2x"></i></ion-label>
+                <ion-label slot="start">${svgIcon(adjustIcon)}</ion-label>
+                <ion-label slot="end">${svgIcon(adjustIcon, { size: '2x' })}</ion-label>
               </ion-range>
             </ion-item>`,
       )}`;
@@ -407,7 +428,7 @@ export class SkywaysItems extends connect(store)(LitElement) {
   render(): TemplateResult {
     return html`<ion-item lines=${this.show ? 'none' : 'full'} button .detail=${false}>
         <ion-toggle .checked=${this.show} @ionChange=${this.handleShow}
-          ><i class="las la-road la-2x val-mid"></i><span class="val-mid">Skyways</span></ion-toggle
+          >${svgIcon(roadIcon, { size: '2x' })}<span class="val-mid">Skyways</span></ion-toggle
         >
       </ion-item>
       ${when(
@@ -448,8 +469,8 @@ export class SkywaysItems extends connect(store)(LitElement) {
                 .pin=${true}
                 .pinFormatter=${this.formatPercent}
               >
-                <ion-label slot="start"><i class="las la-adjust"></i></ion-label>
-                <ion-label slot="end"><i class="las la-adjust la-2x"></i></ion-label>
+                <ion-label slot="start">${svgIcon(adjustIcon)}</ion-label>
+                <ion-label slot="end">${svgIcon(adjustIcon, { size: '2x' })}</ion-label>
               </ion-range>
             </ion-item>`,
       )}`;
@@ -489,15 +510,19 @@ export class ViewItems extends connect(store)(LitElement) {
   @state()
   private view3d = false;
 
+  private pendingSearchQuery = '';
+  private lastSearchQuery = '';
+  private lastSearchAtMs = 0;
+  private searchRequestId = 0;
+
   stateChanged(state: RootState): void {
     this.view3d = app.selectView3d(state);
   }
 
   render(): TemplateResult {
-    const icon = this.view3d ? 'la-map' : 'la-globe';
+    const icon = this.view3d ? mapIcon : globeIcon;
     return html`<ion-item button @click=${this.handleSwitch} lines="none" .detail=${false}>
-        <i class=${`las la-2x ${icon}`}></i>
-        View in ${this.view3d ? '2d' : '3d'}
+        ${svgIcon(icon, { size: '2x' })} View in ${this.view3d ? '2d' : '3d'}
       </ion-item>
       <ion-item>
         <ion-searchbar
@@ -506,7 +531,8 @@ export class ViewItems extends connect(store)(LitElement) {
           .detail=${false}
           debounce="800"
           @keydown=${(e: KeyboardEvent) =>
-            e.key === 'Enter' && this.handleSearch(e.target ? ((e.target as HTMLIonSearchbarElement).value ?? '') : '')}
+            e.key === 'Enter' &&
+            this.handleSearch(e.target ? ((e.target as HTMLIonSearchbarElement).value ?? '') : '', true)}
           @ionChange=${(e: SearchbarCustomEvent) => this.handleSearch(e.detail.value ?? '')}
           @ionInput=${(e: SearchbarCustomEvent) => this.handleSearch(e.detail.value ?? '')}
         >
@@ -514,11 +540,27 @@ export class ViewItems extends connect(store)(LitElement) {
       </ion-item> `;
   }
 
-  private async handleSearch(place: string) {
-    const { lat, lon } = locationSlice.selectLocation(store.getState());
-    if (place.trim().length < 2) {
+  private async handleSearch(place: string, force = false) {
+    const query = place.trim();
+    if (query.length < 2) {
+      this.searchRequestId++;
+      this.pendingSearchQuery = '';
+      this.lastSearchQuery = '';
       return;
     }
+    const now = Date.now();
+    if (
+      !force &&
+      (query === this.pendingSearchQuery || (query === this.lastSearchQuery && now - this.lastSearchAtMs < 1000))
+    ) {
+      return;
+    }
+    this.pendingSearchQuery = query;
+    this.lastSearchQuery = query;
+    this.lastSearchAtMs = now;
+    const requestId = ++this.searchRequestId;
+
+    const { lat, lon } = locationSlice.selectLocation(store.getState());
     const { key } = getApiKeyAndHost('ARCGIS');
     if (!key) {
       return;
@@ -528,15 +570,18 @@ export class ViewItems extends connect(store)(LitElement) {
         import('@esri/arcgis-rest-geocoding'),
         import('@esri/arcgis-rest-request'),
       ]);
+      if (requestId !== this.searchRequestId) {
+        return;
+      }
       const { candidates } = await geocode({
-        singleLine: place,
+        singleLine: query,
         authentication: ApiKeyManager.fromKey(key),
         params: {
           location: `${lon},${lat}`,
           maxLocations: 1,
         },
       });
-      if (candidates.length === 0) {
+      if (requestId !== this.searchRequestId || candidates.length === 0) {
         return;
       }
       const { address, score } = candidates[0];
@@ -552,11 +597,21 @@ export class ViewItems extends connect(store)(LitElement) {
             },
           ],
         });
+        if (requestId !== this.searchRequestId) {
+          return;
+        }
         msg.centerMap.emit({ lat: y, lon: x, alt: 0 });
         await toast.present();
       }
     } catch (e) {
+      if (requestId === this.searchRequestId) {
+        this.lastSearchQuery = '';
+      }
       console.error('Geocoding error:', e);
+    } finally {
+      if (requestId === this.searchRequestId) {
+        this.pendingSearchQuery = '';
+      }
     }
   }
 
@@ -581,10 +636,9 @@ export class FullScreenItems extends connect(store)(LitElement) {
   }
 
   render(): TemplateResult {
-    const icon = this.fullscreen ? 'la-compress' : 'la-expand';
+    const icon = this.fullscreen ? compressIcon : expandIcon;
     return html`<ion-item button @click=${this.handleSwitch} lines="full" .detail=${false}>
-      <i class=${`las la-2x ${icon}`}></i>
-      ${this.fullscreen ? 'Exit full screen' : 'Full screen'}
+      ${svgIcon(icon, { size: '2x' })} ${this.fullscreen ? 'Exit full screen' : 'Full screen'}
     </ion-item>`;
   }
 
@@ -635,7 +689,7 @@ export class TrackItems extends connect(store)(LitElement) {
   render(): TemplateResult {
     const hasTracks = this.numTracks > 0;
     return html`<ion-item .button=${hasTracks} .detail=${hasTracks} @click=${this.handleSelect} lines="none">
-        <i class="las la-route la-2x"></i>Tracks
+        ${svgIcon(routeIcon, { size: '2x' })}Tracks
         ${when(hasTracks, () => html`<ion-badge slot="end" color="primary">${this.numTracks}</ion-badge>`)}
       </ion-item>
       <ion-item lines=${hasTracks ? 'none' : 'full'} button @click=${this.forwardClick}>
@@ -729,7 +783,7 @@ export class LiveTrackItems extends connect(store)(LitElement) {
     const hasPilots = numPilots > 0;
 
     return html`<ion-item lines="none" .button=${hasPilots} .detail=${hasPilots} @click=${this.handleSelect}>
-        <i class="las la-satellite-dish la-2x"></i>Live tracks
+        ${svgIcon(satelliteDishIcon, { size: '2x' })}Live tracks
         ${when(
           hasPilots,
           () => html`<ion-badge slot="end" color=${hasEmergency ? 'warning' : 'primary'}>${numPilots}</ion-badge>`,

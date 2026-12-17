@@ -7,11 +7,14 @@ import { html, LitElement } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { connect } from 'pwa-helpers';
 
+import userAstronautIcon from '~icons/la/user-astronaut';
+
 import { selectIsLiveTrackSelected } from '../redux/live-track-slice';
 import { selectActivePilotColor, selectActivePilotName, selectHasActiveTrack } from '../redux/selectors/dashboard';
 import type { RootState } from '../redux/store';
 import { store } from '../redux/store';
 import { controlStyle } from '../styles/control-style';
+import { svgIcon } from './icons';
 
 /**
  * Map control element displaying the active pilot's name and track color.
@@ -72,13 +75,8 @@ export class NameElement extends connect(store)(LitElement) {
     }
 
     return html`
-      <link
-        rel="stylesheet"
-        href="https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/css/line-awesome.min.css"
-      />
       <div style="cursor: pointer" @click=${this.handleSelect}>
-        <i class="las la-user-astronaut la-2x" style=${`color: ${color};`}></i>
-        ${name}
+        ${svgIcon(userAstronautIcon, { size: '2x', style: `color: ${color};` })} ${name}
       </div>
     `;
   }

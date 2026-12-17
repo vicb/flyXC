@@ -5,6 +5,10 @@ import { when } from 'lit/directives/when.js';
 import type { Binder } from 'vaadin-dom';
 import { CheckedFieldStrategy, field, VaadinFieldStrategy } from 'vaadin-dom';
 
+import calculatorIcon from '~icons/la/calculator';
+
+import { svgIcon } from '../components/icons';
+
 // Card for a single tracker.
 @customElement('device-card')
 export class TrackerPanel extends lit.LitElement {
@@ -28,13 +32,9 @@ export class TrackerPanel extends lit.LitElement {
     const model = this.binder.model[this.tracker];
 
     return lit.html`
-      <link
-        rel="stylesheet"
-        href="https://cdn.jsdelivr.net/npm/line-awesome@1/dist/line-awesome/css/line-awesome.min.css"
-      />
       <ion-card class="ion-padding-bottom">
         <ion-card-header color="secondary">
-          <ion-card-title><i class="las la-calculator"></i> ${trackerName}</ion-card-title>
+          <ion-card-title>${svgIcon(calculatorIcon)} ${trackerName}</ion-card-title>
         </ion-card-header>
         <flow-ion-check label="Enabled" labelOff="Disabled" ...=${field(model.enabled)}></flow-ion-check>
         ${when(
@@ -134,7 +134,7 @@ export class FlowIonCheck extends lit.LitElement {
   protected render(): lit.TemplateResult {
     return lit.html`<ion-item button lines="full">
       <ion-toggle @ionChange=${this.handleClick} .checked=${this.checked}
-        >${this.checked ? this.label : this.labelOff ?? this.label}</ion-toggle
+        >${this.checked ? this.label : (this.labelOff ?? this.label)}</ion-toggle
       ></ion-item
     >`;
   }
