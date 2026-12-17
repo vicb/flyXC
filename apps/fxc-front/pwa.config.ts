@@ -14,7 +14,7 @@ export const getPwaConfig: (mode?: string) => Partial<VitePWAOptions> = (mode = 
     // ArcGIS 3D is 3.8 MB
     maximumFileSizeToCacheInBytes: 50 * 1024 * 1024,
     minify: mode === 'production',
-    globPatterns: ['**/*.{js,css,html,png,svg,jpg,woff,woff2,glb}'],
+    globPatterns: ['**/*.{js,css,html,png,svg,jpg,woff,woff2,glb,wasm}'],
     globIgnores: ['**/iconx/*.*', '**/screenshots/*.*'],
     dontCacheBustURLsMatching: /-\w{8}\.js/,
   },
