@@ -18,6 +18,7 @@ import { getCurrentUrl, pushCurrentState } from '../../logic/history';
 import { drawRoute } from '../../logic/messages';
 import type { LeagueCode } from '../../logic/score/league/leagues';
 import { Scorer } from '../../logic/score/scorer';
+import { selectIsMobile } from '../../redux/browser-slice';
 import * as plannerSlice from '../../redux/planner-slice';
 import { selectActiveTrack } from '../../redux/selectors/active-track';
 import type { RootState } from '../../redux/store';
@@ -60,7 +61,7 @@ export class PathElement extends connect(store)(LitElement) {
   // Set to true to block updating the state.
   // i.e. when the line is being created from the state.
   private doNotSyncState = false;
-  private onPointAdded?: google.maps.MapsEventListener;
+  private onPointAdded: google.maps.MapsEventListener[] = [];
   private onBoundsChanged?: google.maps.MapsEventListener;
   private closingSector?: ClosingSector;
   private faiSectors?: FaiSectors;
@@ -179,8 +180,10 @@ export class PathElement extends connect(store)(LitElement) {
         }
       }
     });
-    this.onPointAdded = google.maps.event.addListener(this.map, 'rightclick', (e: google.maps.MapMouseEvent) =>
-      this.appendToPath(e.latLng as google.maps.LatLng),
+    this.onPointAdded = this.addPointEvents.map((event) =>
+      google.maps.event.addListener(this.map, event, (e: google.maps.MapMouseEvent) =>
+        this.appendToPath(e.latLng as google.maps.LatLng),
+      ),
     );
     this.onBoundsChanged = google.maps.event.addListener(this.map, 'bounds_changed', () => {
       if (this.enabled && this.encodedRoute.length === 0) {
@@ -237,7 +240,6 @@ export class PathElement extends connect(store)(LitElement) {
 
     if (!this.closingSector) {
       this.closingSector = new ClosingSector();
-      this.closingSector.addListener('rightclick', (e) => this.appendToPath(e.latLng));
     }
 
     if (result.closing) {
@@ -251,7 +253,6 @@ export class PathElement extends connect(store)(LitElement) {
 
     if (!this.faiSectors) {
       this.faiSectors = new FaiSectors();
-      this.faiSectors.addListeners('rightclick', (e) => this.appendToPath(e.latLng));
     }
     if (result.circuitType === CircuitType.FlatTriangle || result.circuitType === CircuitType.FaiTriangle) {
       this.faiSectors.update(result.path.slice(1, -1));
@@ -403,10 +404,14 @@ export class PathElement extends connect(store)(LitElement) {
     }
   }
 
+  private get addPointEvents(): ('rightclick' | 'dblclick')[] {
+    return selectIsMobile(store.getState()) ? ['rightclick', 'dblclick'] : ['rightclick'];
+  }
+
   // Cleanup resources when the planner control gets closed.
   private destroy(): void {
-    this.onPointAdded?.remove();
-    this.onPointAdded = undefined;
+    this.onPointAdded.forEach((listener) => listener.remove());
+    this.onPointAdded = [];
     this.onBoundsChanged?.remove();
     this.onBoundsChanged = undefined;
     this.line?.setMap(null);
