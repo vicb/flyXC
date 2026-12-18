@@ -11,15 +11,12 @@ export class ClosingSector {
       strokeOpacity: 0.5,
       strokeWeight: 1,
       zIndex: 40,
+      clickable: false,
     });
   }
 
   setMap(map?: google.maps.Map | null): void {
     this.circle.setMap(map ?? null);
-  }
-
-  addListener(name: string, handler: (...args: any[]) => void): google.maps.MapsEventListener {
-    return this.circle.addListener(name, handler);
   }
 
   update(): void {

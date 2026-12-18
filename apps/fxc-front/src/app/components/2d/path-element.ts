@@ -240,9 +240,6 @@ export class PathElement extends connect(store)(LitElement) {
 
     if (!this.closingSector) {
       this.closingSector = new ClosingSector();
-      this.addPointEvents.forEach((event) => {
-        this.closingSector!.addListener(event, (e) => this.appendToPath(e.latLng));
-      });
     }
 
     if (result.closing) {
@@ -256,9 +253,6 @@ export class PathElement extends connect(store)(LitElement) {
 
     if (!this.faiSectors) {
       this.faiSectors = new FaiSectors();
-      this.addPointEvents.forEach((event) => {
-        this.faiSectors!.addListeners(event, (e) => this.appendToPath(e.latLng));
-      });
     }
     if (result.circuitType === CircuitType.FlatTriangle || result.circuitType === CircuitType.FaiTriangle) {
       this.faiSectors.update(result.path.slice(1, -1));
