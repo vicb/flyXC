@@ -194,6 +194,7 @@ export class MapElement extends connect(store)(LitElement) {
         zoomControl: true,
         mapTypeControl: true,
         clickableIcons: false,
+        disableDoubleClickZoom: true,
         mapTypeControlOptions: {
           mapTypeIds: [
             'terrain',
