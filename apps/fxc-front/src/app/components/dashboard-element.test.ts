@@ -55,10 +55,10 @@ describe('DashboardElement', () => {
     el.remove();
   });
 
-  const renderGr = async (gr: number | undefined, circling = false) => {
+  const renderGr = async (gr: number | undefined, circling = false, circlingClimbRate?: number) => {
     const el = new DashboardElement();
     el.units = mockUnits;
-    el.data = { hasTrack: true, alt: 1500, timeSec: 1700000000, gr, circling };
+    el.data = { hasTrack: true, alt: 1500, timeSec: 1700000000, gr, circling, circlingClimbRate };
     document.body.appendChild(el);
     await el.updateComplete;
     const items = Array.from(el.shadowRoot?.querySelectorAll('li') ?? []).map((li) => li.textContent ?? '');
@@ -79,6 +79,12 @@ describe('DashboardElement', () => {
     const items = await renderGr(-25.3, true);
     expect(items).toContain('↻ [GR]');
     expect(items.some((t) => t.includes('25'))).toBe(false);
+  });
+
+  it('shows the average climb rate of the circling next to the circling indicator', async () => {
+    expect(await renderGr(-25.3, true, 1.84)).toContain('↻ +1.8m/s [GR]');
+    expect(await renderGr(-25.3, true, -0.42)).toContain('↻ -0.4m/s [GR]');
+    expect(await renderGr(-25.3, true, 0.04)).toContain('↻ 0.0m/s [GR]');
   });
 
   it('omits the glide ratio when unknown', async () => {

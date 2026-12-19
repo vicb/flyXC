@@ -29,6 +29,11 @@ export interface ActiveDashboardData {
   gr?: number;
   /** Whether the pilot is circling at the last fix at or before `timeSec`, `undefined` when not computed. */
   circling?: boolean;
+  /**
+   * Climb rate in m/s averaged over the whole current circling (the same value from its start to its end),
+   * `undefined` when not circling or when the circling is a single fix.
+   */
+  circlingClimbRate?: number;
 }
 
 /**
@@ -87,13 +92,39 @@ export const selectActiveDashboardData = createSelector(
 );
 
 /**
- * Returns the raw averaged glide ratio and the circling state of the last fix at or before `timeSec`.
+ * Returns the raw averaged glide ratio, the circling state and the circling climb rate of the last fix at or before
+ * `timeSec`.
  */
-function sampleGlideRatio(track: Track, timeSec: number): Pick<ActiveDashboardData, 'gr' | 'circling'> {
+function sampleGlideRatio(
+  track: Track,
+  timeSec: number,
+): Pick<ActiveDashboardData, 'gr' | 'circling' | 'circlingClimbRate'> {
   const series = computeGlideRatio(track);
   if (series == null || track.timeSec.length === 0) {
     return {};
   }
   const index = findIndexes(track.timeSec, timeSec).beforeIndex;
-  return { gr: series.averageGr[index], circling: series.circling[index] };
+  const circling = series.circling[index];
+  return {
+    gr: series.averageGr[index],
+    circling,
+    circlingClimbRate: circling ? circlingClimbRate(track, series.circling, index) : undefined,
+  };
+}
+
+/**
+ * Returns the climb rate in m/s averaged over the whole circling that includes the fix `index`, from its first to its
+ * last fix, `undefined` when the circling is a single fix.
+ */
+function circlingClimbRate(track: Track, circling: boolean[], index: number): number | undefined {
+  let start = index;
+  while (start > 0 && circling[start - 1]) {
+    start--;
+  }
+  let end = index;
+  while (end + 1 < circling.length && circling[end + 1]) {
+    end++;
+  }
+  const durationSec = track.timeSec[end] - track.timeSec[start];
+  return durationSec > 0 ? (track.alt[end] - track.alt[start]) / durationSec : undefined;
 }

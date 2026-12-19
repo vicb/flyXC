@@ -20,8 +20,20 @@ const timeFormatter = new Intl.DateTimeFormat([], { timeStyle: 'medium' });
 const dateFormatter = new Intl.DateTimeFormat();
 
 /**
- * Presentational component displaying the flight dashboard metrics (Alt, AGL, Vz, Vx, averaged glide ratio, time,
- * date).
+ * Formats the circling indicator `↻`, followed by the average climb rate of the circling when known (with a `+` sign
+ * when it is displayed as positive).
+ */
+const formatCircling = (climbRate: number | undefined, unit: units.SpeedUnit): string => {
+  if (climbRate == null) {
+    return '↻';
+  }
+  const formatted = units.formatUnit(climbRate, unit);
+  return `↻ ${parseFloat(formatted) > 0 ? '+' : ''}${formatted}`;
+};
+
+/**
+ * Presentational component displaying the flight dashboard metrics (Alt, AGL, Vz, Vx, averaged glide ratio or
+ * circling climb rate, time, date).
  *
  * Driven entirely by input properties without direct store connection. Metrics that are
  * undefined (such as AGL when ground elevation is unavailable or Vz/Vx on single-fix tracks)
@@ -78,6 +90,7 @@ export class DashboardElement extends LitElement {
     const timeMs = (this.data ? this.data.timeSec : (this.timeSec ?? 0)) * 1000;
     const gr = this.data?.gr;
     const circling = this.data?.circling === true;
+    const circlingClimbRate = this.data?.circlingClimbRate;
 
     return html`
       <ul style="cursor: pointer" @click=${this.handlePreferences}>
@@ -88,11 +101,12 @@ export class DashboardElement extends LitElement {
         )}
         ${when(vz != null, () => html`<li>${units.formatUnit(vz!, currentUnits.vario)} [Vz]</li>`)}
         ${when(vx != null, () => html`<li>${units.formatUnit(vx!, currentUnits.speed)} [Vx]</li>`)}
-        ${when(
-          gr != null && !Number.isNaN(gr),
-          () =>
-            html`<li title=${circling ? 'Circling' : ''}>${circling ? '↻' : units.formatGlideRatio(gr!, 1)} [GR]</li>`,
-        )}
+        ${when(gr != null && !Number.isNaN(gr), () => {
+          const text = circling
+            ? formatCircling(circlingClimbRate, currentUnits.vario)
+            : units.formatGlideRatio(gr!, 1);
+          return html`<li title=${circling ? 'Circling: average climb rate' : ''}>${text} [GR]</li>`;
+        })}
         <li>${timeFormatter.format(timeMs)}</li>
         <li>${dateFormatter.format(timeMs)}</li>
       </ul>
