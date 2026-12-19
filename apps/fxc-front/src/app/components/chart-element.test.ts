@@ -615,6 +615,268 @@ describe('ChartElement', () => {
     });
   });
 
+  describe('zoom', () => {
+    afterEach(() => {
+      document.body.querySelectorAll('chart-element').forEach((el) => el.remove());
+    });
+
+    /**
+     * Renders a chart of 1000 px for 1000 s (1 px per second) with a track climbing 1 m every 10 s from 1000 m: the
+     * Y axis goes from 1000 m (bottom, y = 100) to 1100 m (top, y = 0).
+     */
+    async function zoomChart(): Promise<{ el: ChartElement; svg: SVGSVGElement; pins: number[]; zooms: number[] }> {
+      const el = new ChartElement();
+      (el as any).width = 1000;
+      (el as any).height = 100;
+      el.tracks = [
+        makeChartTrack({
+          id: 'flight',
+          timeSec: Array.from({ length: 101 }, (_, i) => 1000 + i * 10),
+          alt: Array.from({ length: 101 }, (_, i) => 1000 + i),
+        }),
+      ];
+      el.minTimeSec = 1000;
+      el.maxTimeSec = 2000;
+      const pins: number[] = [];
+      const zooms: number[] = [];
+      el.addEventListener('pin', (e) => pins.push((e as CustomEvent).detail.timeSec));
+      el.addEventListener('zoom', (e) => zooms.push((e as CustomEvent).detail.timeSec));
+      document.body.appendChild(el);
+      await el.updateComplete;
+      const svg = el.shadowRoot!.querySelector('svg#chart') as SVGSVGElement;
+      return { el, svg, pins, zooms };
+    }
+
+    /** Dispatches a pointer event on the chart, as the browser does (the SVG is at the left of the page). */
+    async function pointer(
+      el: ChartElement,
+      svg: SVGSVGElement,
+      type: string,
+      clientX: number,
+      init: PointerEventInit = {},
+    ) {
+      svg.dispatchEvent(
+        new PointerEvent(type, {
+          clientX,
+          pointerType: 'mouse',
+          button: 0,
+          buttons: 1,
+          pointerId: 1,
+          bubbles: true,
+          ...init,
+        }),
+      );
+      await el.updateComplete;
+    }
+
+    async function drag(el: ChartElement, svg: SVGSVGElement, fromX: number, toX: number): Promise<void> {
+      await pointer(el, svg, 'pointerdown', fromX);
+      await pointer(el, svg, 'pointermove', toX);
+      await pointer(el, svg, 'pointerup', toX, { buttons: 0 });
+    }
+
+    async function wheel(el: ChartElement, svg: SVGSVGElement, init: WheelEventInit): Promise<void> {
+      svg.dispatchEvent(new WheelEvent('wheel', { clientX: 500, cancelable: true, bubbles: true, ...init }));
+      await el.updateComplete;
+    }
+
+    const range = (el: ChartElement) => [(el as any).computedMinTimeSec, (el as any).computedMaxTimeSec];
+
+    /** Points of the rendered track line, as drawn in the DOM. */
+    function renderedTrack(el: ChartElement): [number, number][] {
+      const paths = el.shadowRoot!.querySelectorAll('g.paths path');
+      return (paths[paths.length - 1].getAttribute('d') ?? '')
+        .replace(/M/g, ' ')
+        .trim()
+        .split(/\s+/)
+        .map((point) => point.split(',').map(Number) as [number, number]);
+    }
+
+    /** Text of the rendered time axis labels. */
+    function renderedTimeLabels(el: ChartElement): string[] {
+      return Array.from(el.shadowRoot!.querySelectorAll('g.ticks text[text-anchor=middle]')).map(
+        (t) => t.textContent ?? '',
+      );
+    }
+
+    const selection = (el: ChartElement) => el.shadowRoot!.querySelector('rect.selection');
+
+    it('zooms on the time range selected with a mouse drag', async () => {
+      const { el, svg, pins } = await zoomChart();
+      // The whole track: 1000 m on the left edge.
+      expect(renderedTrack(el)[0]).toEqual([0, 100]);
+      await drag(el, svg, 400, 200);
+      expect(range(el)).toEqual([1200, 1400]);
+      // The zoomed range is drawn: 1020 m (at 1200 s) on the left edge.
+      expect(renderedTrack(el)[0]).toEqual([0, 80]);
+      expect(pins).toEqual([]);
+    });
+
+    it('shows the selected range while dragging', async () => {
+      const { el, svg } = await zoomChart();
+      await pointer(el, svg, 'pointerdown', 200);
+      expect(selection(el)).toBeNull();
+      await pointer(el, svg, 'pointermove', 400);
+      expect(selection(el)?.getAttribute('x')).toBe('200');
+      expect(selection(el)?.getAttribute('width')).toBe('200');
+      await pointer(el, svg, 'pointerup', 400, { buttons: 0 });
+      expect(selection(el)).toBeNull();
+    });
+
+    it('pins the time on a mouse click', async () => {
+      const { el, svg, pins } = await zoomChart();
+      await drag(el, svg, 300, 302);
+      expect(pins).toEqual([1302]);
+      expect(range(el)).toEqual([1000, 2000]);
+    });
+
+    it('pins the time as soon as a touch starts, without zooming', async () => {
+      const { el, svg, pins } = await zoomChart();
+      await pointer(el, svg, 'pointerdown', 300, { pointerType: 'touch' });
+      expect(pins).toEqual([1300]);
+      await pointer(el, svg, 'pointermove', 500, { pointerType: 'touch' });
+      await pointer(el, svg, 'pointerup', 500, { pointerType: 'touch', buttons: 0 });
+      expect(range(el)).toEqual([1000, 2000]);
+    });
+
+    it('ends the selection when the pointer capture is lost or the button is no longer pressed', async () => {
+      const { el, svg } = await zoomChart();
+      await pointer(el, svg, 'pointerdown', 200);
+      await pointer(el, svg, 'pointermove', 400);
+      expect(selection(el)).not.toBeNull();
+      await pointer(el, svg, 'lostpointercapture', 400);
+      expect(selection(el)).toBeNull();
+      await pointer(el, svg, 'pointermove', 500);
+      expect(selection(el)).toBeNull();
+
+      await pointer(el, svg, 'pointerdown', 200);
+      await pointer(el, svg, 'pointermove', 400);
+      await pointer(el, svg, 'pointermove', 450, { buttons: 0 });
+      expect(selection(el)).toBeNull();
+      expect(range(el)).toEqual([1000, 2000]);
+    });
+
+    it('plays from the start of the zoomed range to the end of the tracks', async () => {
+      const { el, svg } = await zoomChart();
+      await drag(el, svg, 200, 400);
+      const moves: number[] = [];
+      el.addEventListener('move', (e) => moves.push((e as CustomEvent).detail.timeSec));
+      const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
+      const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+      try {
+        (el.shadowRoot!.querySelector('.control > span:last-child') as HTMLElement).click();
+        expect(moves).toEqual([1200]);
+        // Far past the zoomed range: the playback goes on to the end of the tracks.
+        (el as any).playbackTimeSec = 1500;
+        (el as any).lastFrameMs = 0;
+        (el as any).playTick(10);
+        expect((el as any).playTimer).toBeDefined();
+        (el as any).playbackTimeSec = 1999.9;
+        (el as any).playTick(20);
+        expect(moves.at(-1)).toBe(2000);
+        expect((el as any).playTimer).toBeUndefined();
+      } finally {
+        el.remove();
+        rafSpy.mockRestore();
+        cafSpy.mockRestore();
+      }
+    });
+
+    it('shows the age of the last live fix only when the zoomed range reaches it', async () => {
+      const { el, svg } = await zoomChart();
+      const nowSec = Math.floor(Date.now() / 1000);
+      el.minTimeSec = nowSec - 1000 - 60;
+      el.maxTimeSec = nowSec - 60;
+      el.tracks = [{ ...el.tracks[0], isLive: true }];
+      await el.updateComplete;
+      const rendered = () => el.shadowRoot!.querySelector('g.ticks')!.textContent ?? '';
+      expect(rendered()).toContain('1min ago');
+      // Zoomed range ending 10 min before the last fix.
+      await drag(el, svg, 200, 400);
+      expect(rendered()).not.toContain('ago');
+      // Panned to the end of the tracks.
+      await wheel(el, svg, { shiftKey: true, deltaY: 100000 });
+      expect(rendered()).toContain('1min ago');
+    });
+
+    it('ignores a selection shorter than a minute', async () => {
+      const { el, svg, pins } = await zoomChart();
+      await drag(el, svg, 200, 240);
+      expect(range(el)).toEqual([1000, 2000]);
+      expect(pins).toEqual([]);
+    });
+
+    it('shows the whole tracks again on double-click', async () => {
+      const { el, svg } = await zoomChart();
+      await drag(el, svg, 200, 400);
+      svg.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      await el.updateComplete;
+      expect(range(el)).toEqual([1000, 2000]);
+      expect(renderedTrack(el)[0]).toEqual([0, 100]);
+    });
+
+    it('pans the zoomed range with Shift and the wheel, within the tracks', async () => {
+      const { el, svg, zooms } = await zoomChart();
+      await drag(el, svg, 200, 400);
+      // 100 px of the 200 s range shown on 1000 px: 20 s.
+      await wheel(el, svg, { shiftKey: true, deltaY: 100 });
+      expect(range(el)).toEqual([1220, 1420]);
+      expect(renderedTrack(el)[0]).toEqual([0, 78]);
+      await wheel(el, svg, { deltaX: -100 });
+      expect(range(el)).toEqual([1200, 1400]);
+      await wheel(el, svg, { shiftKey: true, deltaY: 100000 });
+      expect(range(el)).toEqual([1800, 2000]);
+      expect(zooms).toEqual([]);
+      // The vertical wheel still zooms the map.
+      await wheel(el, svg, { deltaY: 100 });
+      expect(zooms).toHaveLength(1);
+    });
+
+    it('moves the zoomed range to follow the time', async () => {
+      const { el, svg } = await zoomChart();
+      await drag(el, svg, 200, 400);
+      el.timeSec = 1700;
+      await el.updateComplete;
+      expect(range(el)).toEqual([1600, 1800]);
+      // 1060 m (at 1600 s) on the left edge.
+      expect(renderedTrack(el)[0]).toEqual([0, 40]);
+      el.timeSec = 1750;
+      await el.updateComplete;
+      expect(range(el)).toEqual([1600, 1800]);
+    });
+
+    it('shows the whole tracks again when other tracks are displayed', async () => {
+      const { el, svg } = await zoomChart();
+      await drag(el, svg, 200, 400);
+      const previous = el.tracks;
+      el.tracks = [{ ...previous[0] }];
+      await el.updateComplete;
+      expect(range(el)).toEqual([1200, 1400]);
+      el.tracks = [{ ...previous[0], id: 'other' }];
+      await el.updateComplete;
+      expect(range(el)).toEqual([1000, 2000]);
+      expect(renderedTrack(el)[0]).toEqual([0, 100]);
+    });
+
+    it('only computes the visible part of the tracks', async () => {
+      const { el, svg } = await zoomChart();
+      await drag(el, svg, 200, 400);
+      const xs = renderedTrack(el).map(([x]) => x);
+      expect(Math.min(...xs)).toBe(0);
+      expect(Math.max(...xs)).toBe(1000);
+    });
+
+    it('labels the time axis with seconds for a zoomed range under 6 minutes', async () => {
+      const { el, svg } = await zoomChart();
+      expect(renderedTimeLabels(el).some((label) => /\d:\d\d:\d\d/.test(label))).toBe(false);
+      await drag(el, svg, 200, 300);
+      const labels = renderedTimeLabels(el);
+      expect(labels.length).toBeGreaterThanOrEqual(2);
+      expect(labels.length).toBeLessThanOrEqual(6);
+      expect(labels.every((label) => /\d:\d\d:\d\d/.test(label))).toBe(true);
+    });
+  });
+
   describe('glide ratio', () => {
     function glideChart(gr?: number[]): ChartElement {
       const el = new ChartElement();
