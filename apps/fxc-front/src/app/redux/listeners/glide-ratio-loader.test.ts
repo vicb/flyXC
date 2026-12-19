@@ -2,9 +2,15 @@ import { combineReducers, configureStore, createListenerMiddleware } from '@redu
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { loadGlideRatio } from '../../logic/glide-ratio';
-import { ChartYAxis, reducer as appReducer, selectGlideRatioReady, setChartYAxis } from '../app-slice';
+import {
+  ChartYAxis,
+  reducer as appReducer,
+  requestGlideRatio,
+  selectGlideRatioReady,
+  setChartYAxis,
+} from '../app-slice';
 import type { RootState } from '../store';
-import { setupGlideRatioLoaderListener } from './glide-ratio-loader';
+import { LOAD_RETRY_DELAYS_MS, setupGlideRatioLoaderListener } from './glide-ratio-loader';
 
 vi.mock('../../logic/glide-ratio', () => ({
   loadGlideRatio: vi.fn(),
@@ -26,6 +32,7 @@ describe('glide-ratio-loader listener', () => {
   afterEach(() => {
     vi.mocked(loadGlideRatio).mockReset();
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   it('starts with the glide ratio not ready', () => {
@@ -39,6 +46,18 @@ describe('glide-ratio-loader listener', () => {
     store.dispatch(setChartYAxis(ChartYAxis.GlideRatio));
 
     await vi.waitFor(() => expect(isReady(store)).toBe(true));
+    expect(loadGlideRatio).toHaveBeenCalledTimes(1);
+  });
+
+  it('loads the wasm once when requested several times', async () => {
+    vi.mocked(loadGlideRatio).mockResolvedValue(undefined);
+    const store = createTestStore();
+
+    store.dispatch(requestGlideRatio());
+    store.dispatch(requestGlideRatio());
+
+    await vi.waitFor(() => expect(isReady(store)).toBe(true));
+    store.dispatch(requestGlideRatio());
     expect(loadGlideRatio).toHaveBeenCalledTimes(1);
   });
 
@@ -66,5 +85,33 @@ describe('glide-ratio-loader listener', () => {
 
     await vi.waitFor(() => expect(isReady(store)).toBe(true));
     expect(loadGlideRatio).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries a failed load by itself after a delay', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.mocked(loadGlideRatio).mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce(undefined);
+    const store = createTestStore();
+
+    store.dispatch(requestGlideRatio());
+    await vi.advanceTimersByTimeAsync(LOAD_RETRY_DELAYS_MS[0] - 1);
+    expect(loadGlideRatio).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(loadGlideRatio).toHaveBeenCalledTimes(2);
+    expect(isReady(store)).toBe(true);
+  });
+
+  it('stops retrying after the last retry delay', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.mocked(loadGlideRatio).mockRejectedValue(new Error('network'));
+    const store = createTestStore();
+
+    store.dispatch(requestGlideRatio());
+    await vi.advanceTimersByTimeAsync(LOAD_RETRY_DELAYS_MS.reduce((a, b) => a + b, 0) * 2);
+
+    expect(loadGlideRatio).toHaveBeenCalledTimes(1 + LOAD_RETRY_DELAYS_MS.length);
+    expect(isReady(store)).toBe(false);
   });
 });

@@ -55,6 +55,37 @@ describe('DashboardElement', () => {
     el.remove();
   });
 
+  const renderGr = async (gr: number | undefined, circling = false) => {
+    const el = new DashboardElement();
+    el.units = mockUnits;
+    el.data = { hasTrack: true, alt: 1500, timeSec: 1700000000, gr, circling };
+    document.body.appendChild(el);
+    await el.updateComplete;
+    const items = Array.from(el.shadowRoot?.querySelectorAll('li') ?? []).map((li) => li.textContent ?? '');
+    el.remove();
+    return items;
+  };
+
+  it('renders the raw averaged glide ratio with one decimal', async () => {
+    expect(await renderGr(12.44)).toContain('↓12.4:1 [GR]');
+    expect(await renderGr(999)).toContain('↓999.0:1 [GR]');
+  });
+
+  it('shows an up arrow instead of the minus sign when gaining altitude', async () => {
+    expect(await renderGr(-3.26)).toContain('↑3.3:1 [GR]');
+  });
+
+  it('shows a circling indicator instead of the glide ratio while circling', async () => {
+    const items = await renderGr(-25.3, true);
+    expect(items).toContain('↻ [GR]');
+    expect(items.some((t) => t.includes('25'))).toBe(false);
+  });
+
+  it('omits the glide ratio when unknown', async () => {
+    expect((await renderGr(undefined)).some((t) => t.includes('[GR]'))).toBe(false);
+    expect((await renderGr(NaN)).some((t) => t.includes('[GR]'))).toBe(false);
+  });
+
   it('renders all metrics for recorded track with Vz and Vx', async () => {
     const el = new DashboardElement();
     el.hasTrack = true;

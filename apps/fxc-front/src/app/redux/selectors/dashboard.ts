@@ -1,7 +1,9 @@
-import { sampleTrack } from '@flyxc/common';
+import type { Track } from '@flyxc/common';
+import { findIndexes, sampleTrack } from '@flyxc/common';
 import { createSelector, lruMemoize } from '@reduxjs/toolkit';
 
-import { selectTimeSec } from '../app-slice';
+import { computeGlideRatio } from '../../logic/glide-ratio';
+import { selectGlideRatioReady, selectTimeSec } from '../app-slice';
 import { selectActiveTrack, selectRawSelectedTrack, selectTrackColor } from './active-track';
 
 /**
@@ -20,6 +22,13 @@ export interface ActiveDashboardData {
   vx?: number;
   /** Timestamp of the sample in seconds. */
   timeSec: number;
+  /**
+   * Averaged glide ratio computed by the wasm at the last fix at or before `timeSec`, unfiltered (`999` when
+   * invalid), `undefined` when not computed.
+   */
+  gr?: number;
+  /** Whether the pilot is circling at the last fix at or before `timeSec`, `undefined` when not computed. */
+  circling?: boolean;
 }
 
 /**
@@ -55,8 +64,8 @@ export const selectActivePilotColor = createSelector(
  * the track lives (i.e. growing unbounded during playback).
  */
 export const selectActiveDashboardData = createSelector(
-  [selectActiveTrack, selectTimeSec],
-  (track, timeSec): ActiveDashboardData => {
+  [selectActiveTrack, selectTimeSec, selectGlideRatioReady],
+  (track, timeSec, glideRatioReady): ActiveDashboardData => {
     if (track == null) {
       return { hasTrack: false, alt: 0, timeSec };
     }
@@ -71,7 +80,20 @@ export const selectActiveDashboardData = createSelector(
       vz: fix.vz,
       vx: fix.vx,
       timeSec,
+      ...(glideRatioReady ? sampleGlideRatio(track, timeSec) : {}),
     };
   },
   { memoize: lruMemoize },
 );
+
+/**
+ * Returns the raw averaged glide ratio and the circling state of the last fix at or before `timeSec`.
+ */
+function sampleGlideRatio(track: Track, timeSec: number): Pick<ActiveDashboardData, 'gr' | 'circling'> {
+  const series = computeGlideRatio(track);
+  if (series == null || track.timeSec.length === 0) {
+    return {};
+  }
+  const index = findIndexes(track.timeSec, timeSec).beforeIndex;
+  return { gr: series.averageGr[index], circling: series.circling[index] };
+}
