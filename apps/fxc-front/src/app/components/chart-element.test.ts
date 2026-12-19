@@ -1,5 +1,5 @@
 import { NO_GROUND_ALTITUDE } from '@flyxc/common';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ChartTrack } from './chart-element';
 import { ChartElement, ChartYAxis, pointsToSvgPath } from './chart-element';
@@ -473,6 +473,145 @@ describe('ChartElement', () => {
           [3, 4],
         ]),
       ).toBe('1,2 3,4');
+    });
+  });
+
+  describe('keyboard navigation', () => {
+    afterEach(() => {
+      // A failed test must not leave a chart listening to the keyboard.
+      document.body.querySelectorAll('chart-element').forEach((el) => el.remove());
+    });
+
+    function keyboardChart(): { el: ChartElement; moves: number[] } {
+      const el = new ChartElement();
+      el.tracks = [
+        makeChartTrack({ id: 'other', timeSec: [100, 150, 600], alt: [1, 2, 3] }),
+        makeChartTrack({ id: 'active', timeSec: [100, 200, 300, 400, 500, 600], alt: [1, 2, 3, 4, 5, 6] }),
+      ];
+      el.currentTrackId = 'active';
+      el.timeSec = 300;
+      const moves: number[] = [];
+      el.addEventListener('move', (e) => moves.push((e as CustomEvent).detail.timeSec));
+      document.body.appendChild(el);
+      return { el, moves };
+    }
+    const press = (key: string, init: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent('keydown', { key, cancelable: true, ...init });
+      window.dispatchEvent(event);
+      return event;
+    };
+
+    it('moves along the active track with the arrow keys while the pointer is over the chart', () => {
+      const { el, moves } = keyboardChart();
+      el.dispatchEvent(new Event('pointerenter'));
+      const right = press('ArrowRight');
+      press('ArrowLeft');
+      press('ArrowUp');
+      press('ArrowDown');
+      expect(moves).toEqual([400, 200, 100, 600]);
+      expect(right.defaultPrevented).toBe(true);
+      el.remove();
+    });
+
+    it('steps from the current time when it is between two fixes', () => {
+      const { el, moves } = keyboardChart();
+      el.timeSec = 350;
+      el.dispatchEvent(new Event('pointerenter'));
+      press('ArrowRight');
+      press('ArrowLeft');
+      expect(moves).toEqual([400, 300]);
+      el.remove();
+    });
+
+    it('stays on the first and last fixes', () => {
+      const { el, moves } = keyboardChart();
+      el.dispatchEvent(new Event('pointerenter'));
+      el.timeSec = 600;
+      press('ArrowRight');
+      el.timeSec = 100;
+      press('ArrowLeft');
+      expect(moves).toEqual([600, 100]);
+      el.remove();
+    });
+
+    it('moves by one minute with Shift and the arrow keys', () => {
+      const { el, moves } = keyboardChart();
+      el.tracks = [
+        makeChartTrack({
+          id: 'active',
+          timeSec: Array.from({ length: 300 }, (_, i) => 1000 + i * 2),
+          alt: Array(300).fill(1000),
+        }),
+      ];
+      el.timeSec = 1100;
+      el.dispatchEvent(new Event('pointerenter'));
+      press('ArrowRight', { shiftKey: true });
+      press('ArrowLeft', { shiftKey: true });
+      el.timeSec = 1030;
+      press('ArrowLeft', { shiftKey: true });
+      el.timeSec = 1580;
+      press('ArrowRight', { shiftKey: true });
+      expect(moves).toEqual([1160, 1040, 1000, 1598]);
+      el.remove();
+    });
+
+    it('leaves the arrow keys to the map once the pointer has left the chart', () => {
+      const { el, moves } = keyboardChart();
+      const seenByOthers: boolean[] = [];
+      const other = (e: KeyboardEvent) => seenByOthers.push(e.defaultPrevented);
+      window.addEventListener('keydown', other);
+      el.dispatchEvent(new Event('pointerenter'));
+      el.dispatchEvent(new Event('pointerleave'));
+      for (const key of ['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown']) {
+        press(key);
+        press(key, { shiftKey: true });
+      }
+      window.removeEventListener('keydown', other);
+      expect(moves).toEqual([]);
+      expect(seenByOthers).toEqual(Array(8).fill(false));
+      el.remove();
+    });
+
+    it('ignores the keys when the pointer is not over the chart', () => {
+      const { el, moves } = keyboardChart();
+      el.dispatchEvent(new Event('pointerenter'));
+      el.dispatchEvent(new Event('pointerleave'));
+      const event = press('ArrowRight');
+      expect(moves).toEqual([]);
+      expect(event.defaultPrevented).toBe(false);
+      el.remove();
+    });
+
+    it('leaves the arrow keys to a focused text field or select', async () => {
+      const { el, moves } = keyboardChart();
+      await el.updateComplete;
+      const input = document.createElement('input');
+      document.body.appendChild(input);
+      el.dispatchEvent(new Event('pointerenter'));
+      const targets = [input, el.shadowRoot!.querySelector('select')!];
+      const events = targets.map((target) => {
+        const event = new KeyboardEvent('keydown', {
+          key: 'ArrowLeft',
+          cancelable: true,
+          bubbles: true,
+          composed: true,
+        });
+        target.dispatchEvent(event);
+        return event;
+      });
+      input.remove();
+      expect(moves).toEqual([]);
+      expect(events.map((e) => e.defaultPrevented)).toEqual([false, false]);
+    });
+
+    it('ignores the keys with modifiers and after the chart is removed', () => {
+      const { el, moves } = keyboardChart();
+      el.dispatchEvent(new Event('pointerenter'));
+      press('ArrowRight', { ctrlKey: true });
+      press('ArrowRight', { metaKey: true });
+      el.remove();
+      press('ArrowRight');
+      expect(moves).toEqual([]);
     });
   });
 

@@ -1,6 +1,8 @@
 import type { AirspaceFilter } from '@flyxc/common';
 import {
   clamp,
+  Comparison,
+  findFirstIndex,
   findIndexes,
   Flags,
   FREE_FLIGHT_FILTER,
@@ -26,6 +28,9 @@ import { ChartLines, linearScale, slopeScale } from './chart-y-scale';
 import { svgIcon } from './icons';
 
 export { type ChartTrack, ChartYAxis };
+
+/** Time step of Shift + right/left arrow keys. */
+const SHIFT_STEP_SEC = 60;
 
 const MIN_SPEED_FACTOR = 16;
 const MAX_SPEED_FACTOR = 4096;
@@ -87,6 +92,16 @@ export function pointsToSvgPath(points: [number, number][], toleranceSq = 0.04):
 }
 
 /**
+ * Whether `target` uses the arrow keys itself: a text field, a select or an editable element.
+ */
+function isEditable(target: EventTarget | undefined): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+  );
+}
+
+/**
  * Converts lines to an SVG path `d` attribute, one `M` command per line.
  */
 function linesToSvgPath(lines: [number, number][][]): string {
@@ -145,6 +160,8 @@ export class ChartElement extends LitElement {
   private playSpeed = 64;
   @state()
   private playTimer?: number;
+  // Whether the pointer is over the chart: the arrow keys move along the track only then.
+  private pointerInside = false;
 
   // Last time the track animation was paused, corresponding timestamp, and rAF accumulators.
   private lastPauseMs = 0;
@@ -163,6 +180,9 @@ export class ChartElement extends LitElement {
   // Throttle timestamp updates.
   private nextTimestampUpdate = 0;
   private sizeListener = () => this.updateSize();
+  private pointerEnterListener = () => this.handlePointerEnter();
+  private pointerLeaveListener = () => this.handlePointerLeave();
+  private keyDownListener = (e: KeyboardEvent) => this.handleKeyDown(e);
   private resizeObserver?: ResizeObserver;
 
   // Bounds are fixed by the scale, or default to the values derived from `tracks` when not provided by the parent.
@@ -338,6 +358,9 @@ export class ChartElement extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
+    this.addEventListener('pointerenter', this.pointerEnterListener);
+    this.addEventListener('pointerleave', this.pointerLeaveListener);
+    window.addEventListener('keydown', this.keyDownListener);
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(this.sizeListener);
       this.resizeObserver.observe(this);
@@ -346,6 +369,10 @@ export class ChartElement extends LitElement {
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
+    this.removeEventListener('pointerenter', this.pointerEnterListener);
+    this.removeEventListener('pointerleave', this.pointerLeaveListener);
+    window.removeEventListener('keydown', this.keyDownListener);
+    this.pointerInside = false;
     this.resizeObserver?.disconnect();
     this.resizeObserver = undefined;
     this.stopPlayback();
@@ -920,6 +947,81 @@ export class ChartElement extends LitElement {
    */
   private getYAtHeight(height: number): number {
     return this.yScale.toFraction(height, this.computedMinY, this.computedMaxY) * this.height;
+  }
+
+  private handlePointerEnter(): void {
+    this.pointerInside = true;
+  }
+
+  private handlePointerLeave(): void {
+    this.pointerInside = false;
+  }
+
+  /**
+   * Moves along the active track with the arrow keys while the pointer is over the chart.
+   *
+   * Right/left go to the next/previous fix (with Shift: the fix one minute later/earlier), up/down to the
+   * first/last fix. The keys are left untouched (i.e. to the map) when the pointer is not over the chart, and to
+   * a focused text field or select.
+   *
+   * @param e - Keyboard event, listened to on the window.
+   */
+  private handleKeyDown(e: KeyboardEvent): void {
+    if (!this.pointerInside || e.ctrlKey || e.metaKey || e.altKey || isEditable(e.composedPath()[0])) {
+      return;
+    }
+    const timeSec = this.getTimeSecForKey(e.key, e.shiftKey ? SHIFT_STEP_SEC : 0);
+    if (timeSec == null) {
+      return;
+    }
+    e.preventDefault();
+    this.dispatchEvent(new CustomEvent('move', { detail: { timeSec } }));
+  }
+
+  /**
+   * Returns the time of the fix of the active track to move to for an arrow key.
+   *
+   * @param key - `KeyboardEvent.key`.
+   * @param stepSec - Minimum time step for right/left, `0` to go to the adjacent fix.
+   * @returns The time in seconds (offset included), `undefined` for other keys or without track.
+   */
+  private getTimeSecForKey(key: string, stepSec: number): number | undefined {
+    const track = this.tracks.find((t) => t.id === this.currentTrackId) ?? this.tracks[0];
+    const times = track?.timeSec;
+    if (times == null || times.length === 0) {
+      return undefined;
+    }
+    const offsetSeconds = track.offsetSeconds ?? 0;
+    const timeSec = this.timeSec - offsetSeconds;
+    const last = times.length - 1;
+    let index: number;
+    switch (key) {
+      case 'ArrowUp':
+        index = 0;
+        break;
+      case 'ArrowDown':
+        index = last;
+        break;
+      case 'ArrowRight':
+        index = Math.min(
+          last,
+          stepSec > 0
+            ? findFirstIndex(times, timeSec + stepSec, Comparison.GREATER_EQUAL)
+            : findFirstIndex(times, timeSec, Comparison.GREATER),
+        );
+        break;
+      case 'ArrowLeft':
+        index = Math.max(
+          0,
+          (stepSec > 0
+            ? findFirstIndex(times, timeSec - stepSec, Comparison.GREATER)
+            : findFirstIndex(times, timeSec, Comparison.GREATER_EQUAL)) - 1,
+        );
+        break;
+      default:
+        return undefined;
+    }
+    return times[index] + offsetSeconds;
   }
 
   /**
