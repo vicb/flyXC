@@ -1,6 +1,6 @@
 import type { Track } from '@flyxc/common';
 import { NO_GROUND_ALTITUDE } from '@flyxc/common';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ChartYAxis, getChartMaxY, getChartMinY } from '../../components/chart-types';
 import { selectIsMultiDay, selectOffsetSeconds, selectTrackTotal } from '../track-slice';
@@ -15,6 +15,10 @@ import {
   selectHasChartTrack,
 } from './chart';
 import { createBaseState, createMockLiveTrack, createMockTrack } from './test-helpers';
+
+vi.mock('../../logic/glide-ratio', () => ({
+  computeGlideRatio: (track: Track) => ({ gr: track.timeSec.map(() => 7) }),
+}));
 
 describe('chart selectors', () => {
   const { liveTrack, baseState } = createBaseState();
@@ -458,6 +462,42 @@ describe('chart selectors', () => {
       const varioState = { ...state, app: { ...state.app, chartYAxis: ChartYAxis.Vario } };
       expect(selectChartMinY(varioState)).toBe(1);
       expect(selectChartMaxY(varioState)).toBe(1);
+    });
+  });
+
+  describe('glide ratio', () => {
+    const glideState = (chartYAxis: ChartYAxis, glideRatioReady: boolean, state = baseState) => ({
+      ...state,
+      app: { ...state.app, chartYAxis, glideRatioReady },
+    });
+
+    it('adds gr series only when GlideRatio axis and wasm ready', () => {
+      expect(selectChartTracks(glideState(ChartYAxis.Altitude, true))[0].gr).toBeUndefined();
+      expect(selectChartTracks(glideState(ChartYAxis.GlideRatio, false))[0].gr).toBeUndefined();
+      const tracks = selectChartTracks(glideState(ChartYAxis.GlideRatio, true));
+      expect(tracks[0].gr).toEqual([7, 7, 7]);
+    });
+
+    it('keeps one series per track with offsets', () => {
+      const d1 = createMockTrack(
+        'd1',
+        Array.from({ length: 10 }, (_, i) => 1000 + i * 100),
+        Array(10).fill(1000),
+      );
+      const d2 = createMockTrack(
+        'd2',
+        Array.from({ length: 20 }, (_, i) => 100000 + i * 100),
+        Array(20).fill(1000),
+      );
+      const state = glideState(ChartYAxis.GlideRatio, true, {
+        ...baseState,
+        track: { ...baseState.track, currentTrackId: 'd1', tracks: { ids: ['d1', 'd2'], entities: { d1, d2 } } },
+      });
+      const tracks = selectChartTracks(state);
+      expect(tracks[1].offsetSeconds).not.toBe(0);
+      for (const t of tracks) {
+        expect(t.gr?.length).toBe(t.timeSec.length);
+      }
     });
   });
 });

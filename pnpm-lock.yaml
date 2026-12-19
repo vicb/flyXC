@@ -120,6 +120,9 @@ catalogs:
     geolib:
       specifier: ^4.0.2
       version: 4.0.2
+    glide-ratio:
+      specifier: https://github.com/flyingtof/wasm-glide-ratio/releases/download/v0.2.0/glide-ratio-0.2.0.tgz
+      version: 0.2.0
     grant:
       specifier: ^5.4.24
       version: 5.4.24
@@ -433,6 +436,9 @@ importers:
       geolib:
         specifier: catalog:default
         version: 4.0.2
+      glide-ratio:
+        specifier: 'catalog:'
+        version: https://github.com/flyingtof/wasm-glide-ratio/releases/download/v0.2.0/glide-ratio-0.2.0.tgz
       lit:
         specifier: catalog:default
         version: 3.3.3
@@ -6319,6 +6325,10 @@ packages:
   getpass@0.1.7:
     resolution: {integrity: sha512-0fzj9JxOLfJ+XGLhR8ze3unN0KZCgZwiSSDz168VERjK8Wl8kVSdcu2kspd4s4wtAa1y/qrVRiAA0WclVsu0ng==}
 
+  glide-ratio@https://github.com/flyingtof/wasm-glide-ratio/releases/download/v0.2.0/glide-ratio-0.2.0.tgz:
+    resolution: {integrity: sha512-/VDrizgTH5npN3ZGQj/Xj9UseWt0gjs5QNQlp/biWGxTGNWmS/2+SuVECJ1SuXhXMas1ntyD78oJBDrUCo7juw==, tarball: https://github.com/flyingtof/wasm-glide-ratio/releases/download/v0.2.0/glide-ratio-0.2.0.tgz}
+    version: 0.2.0
+
   glob-parent@5.1.2:
     resolution: {integrity: sha512-AOIgSQCepiJYwP3ARnGx+5VnTu2HBYdzbGP45eLw1vr3zB3vZLeyed1sC9hnbcOc9/SrMyM5RPQrkGz4aS9Zow==}
     engines: {node: '>= 6'}
@@ -6560,6 +6570,7 @@ packages:
   image-size@0.5.5:
     resolution: {integrity: sha512-6TDAlDPZxUFCv+fuOkIoXT/V/f3Qbq8e37p+YOiYrUv3v9cc3/6x78VdfPgFVaB9dZYeLUfKgHRebpkm/oP2VQ==}
     engines: {node: '>=0.10.0'}
+    deprecated: Please migrate to image-size@2.x
     hasBin: true
 
   immer@11.2.14:
@@ -15561,6 +15572,8 @@ snapshots:
   getpass@0.1.7:
     dependencies:
       assert-plus: 1.0.0
+
+  glide-ratio@https://github.com/flyingtof/wasm-glide-ratio/releases/download/v0.2.0/glide-ratio-0.2.0.tgz: {}
 
   glob-parent@5.1.2:
     dependencies:

@@ -86,7 +86,7 @@ describe('ChartElement', () => {
     expect((el as any).computedMaxY).toBe(2000);
   });
 
-  it('renders SVG and Y-axis selector with Altitude, Speed, and Vario options', async () => {
+  it('renders SVG and Y-axis selector with Altitude, Speed, Vario, and Glide ratio options', async () => {
     const el = new ChartElement();
     el.tracks = [
       makeChartTrack({
@@ -102,7 +102,7 @@ describe('ChartElement', () => {
 
     const select = el.shadowRoot?.querySelector('select');
     expect(select).not.toBeNull();
-    expect(select?.options.length).toBe(3);
+    expect(select?.options.length).toBe(4);
 
     document.body.removeChild(el);
   });
@@ -473,6 +473,109 @@ describe('ChartElement', () => {
           [3, 4],
         ]),
       ).toBe('1,2 3,4');
+    });
+  });
+
+  describe('glide ratio', () => {
+    function glideChart(gr?: number[]): ChartElement {
+      const el = new ChartElement();
+      (el as any).width = 400;
+      (el as any).height = 100;
+      el.chartYAxis = ChartYAxis.GlideRatio;
+      el.tracks = [
+        makeChartTrack({
+          id: 'gr',
+          color: 'red',
+          timeSec: [100, 200, 300, 400, 500, 600],
+          alt: [1000, 990, 980, 970, 960, 950],
+          gr,
+        }),
+      ];
+      return el;
+    }
+
+    /** Returns the SVG path data (`d` attribute) of the (non-active) track line. */
+    function trackSvgPath(el: ChartElement): string {
+      const renderedPaths = (el as any).paths();
+      return String(renderedPaths[renderedPaths.length - 1].values[1]);
+    }
+
+    /** Returns the SVG path data (`d` attribute) of the line drawn with `color`. */
+    function svgPathWithColor(el: ChartElement, color: string): string {
+      const path = (el as any).paths().find((p: any) => p.values[0] === color);
+      expect(path, `path drawn in ${color}`).toBeDefined();
+      return String(path.values[1]);
+    }
+
+    /**
+     * Decodes SVG path data (`d` attribute) into its lines of `[x, y]` points.
+     *
+     * Each `M` (move to) command starts a line, e.g. `M1,2 3,4 M5,6 7,8` is decoded to
+     * `[[[1, 2], [3, 4]], [[5, 6], [7, 8]]]`.
+     */
+    function decodeSvgPath(svgPath: string): [number, number][][] {
+      return svgPath
+        .split('M')
+        .filter((line) => line.trim() !== '')
+        .map((line) =>
+          line
+            .trim()
+            .split(' ')
+            .map((point) => point.split(',').map(Number) as [number, number]),
+        );
+    }
+
+    it('splits the glide ratio path on NaN gaps', () => {
+      const svgPath = trackSvgPath(glideChart([10, 10, NaN, NaN, 12, 12]));
+      expect(decodeSvgPath(svgPath)).toHaveLength(2);
+      expect(svgPath).not.toContain('NaN');
+    });
+
+    it('uses a slope glide ratio scale: level flight at the center, climbs above, glides below', () => {
+      const el = glideChart([10, 10, 10, 10, 10, 10]);
+      const y = (v: number) => (el as any).getYAtHeight(v);
+      expect(y(Infinity)).toBeCloseTo(50, 5);
+      expect(y(-1.8)).toBeCloseTo(0, 5);
+      expect(y(1.8)).toBeCloseTo(100, 5);
+      // (1 - (1.8 / 10) ** 0.75) / 2 * 100
+      expect(y(-10)).toBeCloseTo(36.18, 1);
+      expect(y(10)).toBeCloseTo(63.82, 1);
+    });
+
+    it('labels the glide ratio axis', () => {
+      const labels = (glideChart([10, 10, 10, 10, 10, 10]) as any).yTexts().map((t: any) => String(t.values[1]));
+      expect(labels).toEqual(['↑2:1', '↑3:1', '↑5:1', '↑10:1', '∞', '↓10:1', '↓5:1', '↓3:1', '↓2:1']);
+    });
+
+    it('centers the glide ratio labels on their grid line', () => {
+      const texts = (glideChart([10, 10, 10, 10, 10, 10]) as any).yTexts();
+      expect(texts.every((t: any) => t.strings.join('').includes('dominant-baseline=middle'))).toBe(true);
+    });
+
+    it('draws glides and climbs as one line in the track color, climbs above the center line, glides below', () => {
+      const el = glideChart([10, 10, -10, -10, 12, 12]);
+      const lines = decodeSvgPath(svgPathWithColor(el, 'red'));
+      expect(lines).toHaveLength(1);
+      const ys = lines[0].map(([, y]) => y);
+      // The track starts with a glide (10:1), below the center line, then climbs (-10:1), above it.
+      expect(ys[0]).toBeGreaterThan(50);
+      expect(ys.some((y) => y < 50)).toBe(true);
+    });
+
+    it('draws portions without glide ratio on the center line, in the track color', () => {
+      const el = glideChart([10, 10, Infinity, Infinity, 12, 12]);
+      const lines = decodeSvgPath(svgPathWithColor(el, 'red'));
+      expect(lines).toHaveLength(1);
+      expect(lines[0].some(([, y]) => y === 50)).toBe(true);
+    });
+
+    it('renders an empty glide ratio chart when gr is missing', () => {
+      const el = glideChart(undefined);
+      const renderedPaths = (el as any).paths();
+      for (const p of renderedPaths) {
+        expect(String(p.values?.[1] ?? '')).not.toContain('NaN');
+      }
+      expect(renderedPaths).toHaveLength(0);
     });
   });
 });

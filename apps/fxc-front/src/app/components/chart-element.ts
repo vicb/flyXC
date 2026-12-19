@@ -8,7 +8,6 @@ import {
   isGroundAltitudeValid,
   lerp,
 } from '@flyxc/common';
-import { ticks } from 'd3-array';
 import type { CSSResult, PropertyValues, SVGTemplateResult, TemplateResult } from 'lit';
 import { css, html, LitElement, svg } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
@@ -22,6 +21,8 @@ import playIcon from '~icons/la/play';
 import * as units from '../logic/units';
 import type { ChartTrack } from './chart-types';
 import { ChartYAxis, getChartMaxTimeSec, getChartMaxY, getChartMinTimeSec, getChartMinY } from './chart-types';
+import type { ChartYScale } from './chart-y-scale';
+import { ChartLines, linearScale, slopeScale } from './chart-y-scale';
 import { svgIcon } from './icons';
 
 export { type ChartTrack, ChartYAxis };
@@ -86,7 +87,25 @@ export function pointsToSvgPath(points: [number, number][], toleranceSq = 0.04):
 }
 
 /**
- * Interactive SVG elevation, speed, and vario profile chart for flight tracks.
+ * Converts lines to an SVG path `d` attribute, one `M` command per line.
+ */
+function linesToSvgPath(lines: [number, number][][]): string {
+  return lines.map((points) => `M${pointsToSvgPath(points)}`).join(' ');
+}
+
+/**
+ * Returns the value of `ySeries` at `w` between the fixes `idx` and `nextIdx`.
+ *
+ * Values are interpolated when the scale allows it, otherwise the value of the nearest fix is used.
+ */
+function sampleY(yScale: ChartYScale, ySeries: number[], idx: number, nextIdx: number, w: number): number {
+  const y1 = ySeries[idx];
+  const y2 = ySeries[nextIdx];
+  return yScale.canInterpolate(y1, y2) ? lerp(y1, y2, w) : w < 0.5 ? y1 : y2;
+}
+
+/**
+ * Interactive SVG elevation, speed, vario, and glide ratio profile chart for flight tracks.
  *
  * Renders flight paths, ground elevation, airspace intersections, time & metric axes,
  * playback controls, and a synchronized time scrubber cursor.
@@ -146,13 +165,13 @@ export class ChartElement extends LitElement {
   private sizeListener = () => this.updateSize();
   private resizeObserver?: ResizeObserver;
 
-  // Bounds default to the values derived from `tracks` when not provided by the parent.
+  // Bounds are fixed by the scale, or default to the values derived from `tracks` when not provided by the parent.
   private get computedMinY(): number {
-    return this.minY ?? getChartMinY(this.tracks, this.chartYAxis);
+    return this.yScale.domain?.[0] ?? this.minY ?? getChartMinY(this.tracks, this.chartYAxis);
   }
 
   private get computedMaxY(): number {
-    return this.maxY ?? getChartMaxY(this.tracks, this.chartYAxis);
+    return this.yScale.domain?.[1] ?? this.maxY ?? getChartMaxY(this.tracks, this.chartYAxis);
   }
 
   private get computedMinTimeSec(): number {
@@ -161,6 +180,30 @@ export class ChartElement extends LitElement {
 
   private get computedMaxTimeSec(): number {
     return this.maxTimeSec ?? getChartMaxTimeSec(this.tracks);
+  }
+
+  /**
+   * Returns the series plotted on the Y axis for the current chart mode.
+   *
+   * @param track - The track to plot.
+   * @returns The per-fix values, `undefined` when not available.
+   */
+  private getYSeries(track: ChartTrack): number[] | undefined {
+    switch (this.chartYAxis) {
+      case ChartYAxis.Speed:
+        return track.vx;
+      case ChartYAxis.Vario:
+        return track.vz;
+      case ChartYAxis.GlideRatio:
+        return track.gr;
+      default:
+        return track.alt;
+    }
+  }
+
+  /** Scale of the current Y axis. */
+  private get yScale(): ChartYScale {
+    return this.chartYAxis === ChartYAxis.GlideRatio ? slopeScale : linearScale;
   }
 
   private getYUnit(): units.DistanceUnit | units.SpeedUnit {
@@ -404,6 +447,9 @@ export class ChartElement extends LitElement {
           <option value=${ChartYAxis.Altitude} ?selected=${this.chartYAxis === ChartYAxis.Altitude}>Altitude</option>
           <option value=${ChartYAxis.Speed} ?selected=${this.chartYAxis === ChartYAxis.Speed}>Speed</option>
           <option value=${ChartYAxis.Vario} ?selected=${this.chartYAxis === ChartYAxis.Vario}>Vario</option>
+          <option value=${ChartYAxis.GlideRatio} ?selected=${this.chartYAxis === ChartYAxis.GlideRatio}>
+            Glide ratio
+          </option>
         </select>
         <div class="control">
           <span
@@ -471,11 +517,15 @@ export class ChartElement extends LitElement {
       const minX = this.getXAtTimeSec(times[0], offsetSeconds);
       const maxX = this.getXAtTimeSec(times[len - 1], offsetSeconds);
 
-      const ySeries =
-        this.chartYAxis === ChartYAxis.Speed ? track.vx : this.chartYAxis === ChartYAxis.Vario ? track.vz : track.alt;
+      const yScale = this.yScale;
+      const ySeries = this.getYSeries(track);
+      // The glide ratio series is missing until the wasm is loaded: draw nothing for the track.
+      if (yScale.requiresSeries && !ySeries) {
+        return;
+      }
       const trackGndAlt = displayGndAlt && track.gndAlt?.length === len ? track.gndAlt : undefined;
 
-      const trackPoints: [number, number][] = [];
+      const trackLines = new ChartLines();
       const gndPoints: [number, number][] | undefined = trackGndAlt
         ? [[minX, Math.round(this.getYAtHeight(this.computedMinY) * 10) / 10]]
         : undefined;
@@ -496,8 +546,12 @@ export class ChartElement extends LitElement {
         const t2 = times[nextIdx];
         const w = t1 === t2 ? 0 : (timeSec - t1) / (t2 - t1);
 
-        const y = ySeries ? lerp(ySeries[idx], ySeries[nextIdx], w) : 0;
-        trackPoints.push([x, Math.round(this.getYAtHeight(y) * 10) / 10]);
+        const y = ySeries ? sampleY(yScale, ySeries, idx, nextIdx, w) : 0;
+        if (yScale.isDrawn(y)) {
+          trackLines.add([x, Math.round(this.getYAtHeight(y) * 10) / 10]);
+        } else {
+          trackLines.gap();
+        }
 
         if (trackGndAlt && gndPoints) {
           const rawBefore = trackGndAlt[idx];
@@ -509,16 +563,20 @@ export class ChartElement extends LitElement {
         }
       }
       // When minX equals maxX, append the end fix to guarantee at least two path coordinates.
-      if (trackPoints.length === 1) {
-        const yEnd = ySeries ? ySeries[len - 1] : 0;
-        trackPoints.push([maxX, Math.round(this.getYAtHeight(yEnd) * 10) / 10]);
+      const yEnd = ySeries ? ySeries[len - 1] : 0;
+      if (yScale.isDrawn(yEnd)) {
+        trackLines.completeSinglePoint([maxX, Math.round(this.getYAtHeight(yEnd) * 10) / 10]);
       }
+      const lines = trackLines.finish();
       if (gndPoints) {
         gndPoints.push([maxX, Math.round(this.getYAtHeight(this.computedMinY) * 10) / 10]);
         paths.push(svg`<path class=gnd d=${`M${pointsToSvgPath(gndPoints)}`}></path>`);
       }
+      if (lines.length === 0) {
+        return;
+      }
       const trackColor = track.color ?? 'black';
-      const trackD = `M${pointsToSvgPath(trackPoints)}`;
+      const trackD = linesToSvgPath(lines);
       if (track.id == this.currentTrackId) {
         activePath = svg`<path class='active' stroke=${trackColor} filter=url(#shadow-active)
           d=${trackD}></path>`;
@@ -666,7 +724,7 @@ export class ChartElement extends LitElement {
     if (this.tracks.length === 0) {
       return [];
     }
-    return ticks(this.computedMinY, this.computedMaxY, 4).map((tick) => ({
+    return this.yScale.ticks(this.computedMinY, this.computedMaxY).map((tick) => ({
       tick,
       yStr: this.getYAtHeight(tick).toFixed(1),
     }));
@@ -687,9 +745,13 @@ export class ChartElement extends LitElement {
    * @returns An array of SVG text template results.
    */
   private yTexts(): TemplateResult[] {
-    const yTicks = this.getYAxisTicks();
     const yUnit = this.getYUnit();
-    return yTicks.map(({ tick, yStr }) => svg`<text x=5 y=${yStr} dy=-2>${units.formatUnit(tick, yUnit)}</text>`);
+    return this.getYAxisTicks().map(({ tick, yStr }) => {
+      const label = this.yScale.formatTick(tick, yUnit);
+      return this.yScale.centerTickLabels
+        ? svg`<text x=5 y=${yStr} dominant-baseline=middle>${label}</text>`
+        : svg`<text x=5 y=${yStr} dy=-2>${label}</text>`;
+    });
   }
 
   /**
@@ -817,7 +879,7 @@ export class ChartElement extends LitElement {
   }
 
   /**
-   * Handles user selection of a different Y-axis metric (Altitude, Speed, or Vario).
+   * Handles user selection of a different Y-axis metric (Altitude, Speed, Vario, or Glide ratio).
    *
    * @param e - The select change event.
    */
@@ -857,8 +919,7 @@ export class ChartElement extends LitElement {
    * @returns Pixel Y position (inverted SVG coordinate).
    */
   private getYAtHeight(height: number): number {
-    const ySpan = this.computedMaxY - this.computedMinY;
-    return ySpan === 0 ? this.height / 2 : ((this.computedMaxY - height) / ySpan) * this.height;
+    return this.yScale.toFraction(height, this.computedMinY, this.computedMaxY) * this.height;
   }
 
   /**

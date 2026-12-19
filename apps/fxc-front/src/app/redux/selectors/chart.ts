@@ -3,7 +3,8 @@ import { createSelector } from '@reduxjs/toolkit';
 
 import type { ChartTrack } from '../../components/chart-types';
 import { getChartMaxTimeSec, getChartMaxY, getChartMinTimeSec, getChartMinY } from '../../components/chart-types';
-import { selectChartYAxis } from '../app-slice';
+import { computeGlideRatio } from '../../logic/glide-ratio';
+import { ChartYAxis, selectChartYAxis, selectGlideRatioReady } from '../app-slice';
 import { selectOffsetSeconds } from '../track-slice';
 import { selectActiveTracks, selectTrackColor } from './active-track';
 
@@ -25,18 +26,31 @@ export const selectChartableTracks = createSelector([selectActiveTracks], (track
 );
 
 /**
+ * Whether the chart displays the glide ratio and its wasm is loaded.
+ */
+const selectShowGlideRatio = createSelector(
+  [selectChartYAxis, selectGlideRatioReady],
+  (yAxis, ready): boolean => yAxis === ChartYAxis.GlideRatio && ready,
+);
+
+/**
  * Returns the tracks to be displayed on the elevation chart.
  *
  * Works uniformly across live and recorded tracks using `selectChartableTracks`.
+ * The glide ratio series (`gr`) is added only in glide ratio mode once the wasm is loaded.
  */
 export const selectChartTracks = createSelector(
-  [selectChartableTracks, selectTrackColor, selectOffsetSeconds],
-  (tracks, getColor, offsets): ChartTrack[] =>
-    tracks.map((t) => ({
-      ...t,
-      color: getColor(t),
-      offsetSeconds: t.isLive ? 0 : (offsets[t.id] ?? 0),
-    })),
+  [selectChartableTracks, selectTrackColor, selectOffsetSeconds, selectShowGlideRatio],
+  (tracks, getColor, offsets, showGlideRatio): ChartTrack[] =>
+    tracks.map((t) => {
+      const glideRatio = showGlideRatio ? computeGlideRatio(t) : undefined;
+      return {
+        ...t,
+        color: getColor(t),
+        offsetSeconds: t.isLive ? 0 : (offsets[t.id] ?? 0),
+        ...(glideRatio && { gr: glideRatio.gr }),
+      };
+    }),
 );
 
 /**

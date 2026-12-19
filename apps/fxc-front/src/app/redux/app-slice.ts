@@ -19,6 +19,8 @@ type AppState = {
   // Whether the user cancelled the PWA install.
   // In that case do not show the prompt again.
   pwaInstallCancelled: boolean;
+  // Whether the glide ratio wasm is loaded (it is loaded when the glide ratio chart is first selected).
+  glideRatioReady: boolean;
 };
 
 const initialState: AppState = {
@@ -27,6 +29,7 @@ const initialState: AppState = {
   timeSec: Math.round(new Date().getTime() / 1000),
   view3d: false,
   pwaInstallCancelled: localStorage.getItem(PWA_INSTALL_CANCELLED_KEY) === 'true',
+  glideRatioReady: false,
 };
 
 const appSlice = createSlice({
@@ -48,6 +51,9 @@ const appSlice = createSlice({
     setPwaInstallCancelled: (state, action: PayloadAction<boolean>) => {
       state.pwaInstallCancelled = action.payload;
     },
+    markGlideRatioReady: (state) => {
+      state.glideRatioReady = true;
+    },
   },
   selectors: {
     selectChartYAxis: (state) => state.chartYAxis,
@@ -55,13 +61,21 @@ const appSlice = createSlice({
     selectView3d: (state) => state.view3d,
     selectLoadingApi: (state) => state.loadingApi,
     selectPwaInstallCancelled: (state) => state.pwaInstallCancelled,
+    selectGlideRatioReady: (state) => state.glideRatioReady,
   },
 });
 
 export const reducer = appSlice.reducer;
-export const { setTimeSec, setApiLoading, setChartYAxis, setView3d, setPwaInstallCancelled } = appSlice.actions;
-export const { selectChartYAxis, selectTimeSec, selectView3d, selectLoadingApi, selectPwaInstallCancelled } =
-  appSlice.selectors;
+export const { setTimeSec, setApiLoading, setChartYAxis, setView3d, setPwaInstallCancelled, markGlideRatioReady } =
+  appSlice.actions;
+export const {
+  selectChartYAxis,
+  selectTimeSec,
+  selectView3d,
+  selectLoadingApi,
+  selectPwaInstallCancelled,
+  selectGlideRatioReady,
+} = appSlice.selectors;
 
 /**
  * Sets the app time to the current clock time when there are no loaded recorded tracks

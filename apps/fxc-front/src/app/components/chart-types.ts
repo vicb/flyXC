@@ -10,6 +10,8 @@ export const ChartYAxis = {
   Speed: 1,
   /** Vertical speed (variometer) profile. */
   Vario: 2,
+  /** Glide ratio profile (computed by the lazily loaded glide ratio wasm). */
+  GlideRatio: 3,
 } as const;
 
 /** Y-axis mode type for `<chart-element>`. */
@@ -25,6 +27,8 @@ export type ChartTrack = Track & {
   color?: string;
   /** Time offset in seconds applied when synchronizing multiple tracks. */
   offsetSeconds?: number;
+  /** Glide ratio per fix (see `GlideRatioSeries.gr`), present in glide ratio mode once the wasm is loaded. */
+  gr?: number[];
 };
 
 /**
