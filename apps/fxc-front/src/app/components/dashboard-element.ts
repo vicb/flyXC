@@ -9,6 +9,7 @@ import { connect } from 'pwa-helpers';
 
 import * as units from '../logic/units';
 import { requestGlideRatio, selectGlideRatioReady } from '../redux/app-slice';
+import { selectActiveTrackWithoutMetrics } from '../redux/selectors/active-track';
 import type { ActiveDashboardData } from '../redux/selectors/dashboard';
 import { selectActiveDashboardData } from '../redux/selectors/dashboard';
 import type { RootState } from '../redux/store';
@@ -134,7 +135,8 @@ export class DashboardCtrlElement extends connect(store)(LitElement) {
   private data?: ActiveDashboardData;
   @state()
   private units?: units.Units;
-  private glideRatioRequested = false;
+  // Active track for which the glide ratio module was last requested.
+  private glideRatioRequestedFor?: string;
 
   /**
    * Updates component telemetry values and unit preferences from the Redux store.
@@ -144,9 +146,11 @@ export class DashboardCtrlElement extends connect(store)(LitElement) {
   stateChanged(state: RootState): void {
     this.units = unitsSlice.selectUnits(state);
     this.data = selectActiveDashboardData(state);
-    if (this.data.hasTrack && !this.glideRatioRequested && !selectGlideRatioReady(state)) {
-      // The glide ratio module is loaded lazily, the first time a track is displayed.
-      this.glideRatioRequested = true;
+    const trackId = selectActiveTrackWithoutMetrics(state)?.id;
+    if (trackId != null && trackId !== this.glideRatioRequestedFor && !selectGlideRatioReady(state)) {
+      // The glide ratio module is loaded lazily, when a track is displayed. It is requested again for each other
+      // track as long as it is not loaded, as the previous loads may have failed.
+      this.glideRatioRequestedFor = trackId;
       store.dispatch(requestGlideRatio());
     }
   }

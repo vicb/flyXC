@@ -2,6 +2,9 @@ import { modalController } from '@ionic/core/components';
 import { describe, expect, it, vi } from 'vitest';
 
 import { DistanceUnit, SpeedUnit } from '../logic/units';
+import { requestGlideRatio } from '../redux/app-slice';
+import { createBaseState } from '../redux/selectors/test-helpers';
+import { store } from '../redux/store';
 import { DashboardCtrlElement, DashboardElement } from './dashboard-element';
 
 vi.mock('@ionic/core/components', async (importOriginal) => {
@@ -230,6 +233,26 @@ describe('DashboardCtrlElement', () => {
   it('instantiates DashboardCtrlElement', () => {
     const el = new DashboardCtrlElement();
     expect(el).toBeInstanceOf(DashboardCtrlElement);
+  });
+
+  it('requests the glide ratio module for each other active track until it is loaded', () => {
+    const dispatch = vi.spyOn(store, 'dispatch').mockImplementation((action) => action);
+    try {
+      const { baseState } = createBaseState();
+      const liveState = { ...baseState, liveTrack: { ...baseState.liveTrack, currentLiveId: '42' } };
+      const el = new DashboardCtrlElement();
+      el.stateChanged(baseState);
+      el.stateChanged(baseState);
+      expect(dispatch.mock.calls).toEqual([[requestGlideRatio()]]);
+      // Another track: requested again, as the previous load may have failed.
+      el.stateChanged(liveState);
+      expect(dispatch).toHaveBeenCalledTimes(2);
+      // Not requested once loaded.
+      el.stateChanged({ ...baseState, app: { ...baseState.app, glideRatioReady: true } });
+      expect(dispatch).toHaveBeenCalledTimes(2);
+    } finally {
+      dispatch.mockRestore();
+    }
   });
 
   it('renders dashboard-element when active track and units are available in store', async () => {
