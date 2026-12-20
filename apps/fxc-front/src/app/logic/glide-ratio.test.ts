@@ -146,6 +146,7 @@ describe('glide-ratio', () => {
       Array.from({ length: n }, (_, i) => i + 1),
     );
     const series = computeGlideRatio(track);
+    expect(series?.gr).toHaveLength(n);
     expect(series?.gr.every((v) => Number.isNaN(v))).toBe(true);
   });
 
