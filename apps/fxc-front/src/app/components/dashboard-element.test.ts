@@ -66,9 +66,12 @@ describe('DashboardElement', () => {
     return items;
   };
 
-  it('renders the raw averaged glide ratio with one decimal', async () => {
+  it('renders the averaged glide ratio with one decimal', async () => {
     expect(await renderGr(12.44)).toContain('↓12.4:1 [GR]');
-    expect(await renderGr(999)).toContain('↓999.0:1 [GR]');
+  });
+
+  it('renders ∞ without a glide ratio', async () => {
+    expect(await renderGr(Infinity)).toContain('∞ [GR]');
   });
 
   it('shows an up arrow instead of the minus sign when gaining altitude', async () => {
