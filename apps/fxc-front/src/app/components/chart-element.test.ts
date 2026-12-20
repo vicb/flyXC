@@ -534,6 +534,26 @@ describe('ChartElement', () => {
       el.remove();
     });
 
+    it('moves along a track drawn with a time offset', () => {
+      const { el, moves } = keyboardChart();
+      // A track of the next day, drawn one day earlier to be compared with the other tracks.
+      el.tracks = [
+        makeChartTrack({
+          id: 'active',
+          timeSec: [100, 200, 300].map((t) => t + 86400),
+          alt: [1, 2, 3],
+          offsetSeconds: 86400,
+        }),
+      ];
+      el.timeSec = 200;
+      el.dispatchEvent(new Event('pointerenter'));
+      press('ArrowRight');
+      press('ArrowLeft');
+      press('ArrowDown');
+      expect(moves).toEqual([300, 100, 300]);
+      el.remove();
+    });
+
     it('moves by one minute with Shift and the arrow keys', () => {
       const { el, moves } = keyboardChart();
       el.tracks = [

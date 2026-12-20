@@ -1067,7 +1067,7 @@ export class ChartElement extends LitElement {
    *
    * @param key - `KeyboardEvent.key`.
    * @param stepSec - Minimum time step for right/left, `0` to go to the adjacent fix.
-   * @returns The time in seconds (offset included), `undefined` for other keys or without track.
+   * @returns The time in seconds on the chart time axis, `undefined` for other keys or without track.
    */
   private getTimeSecForKey(key: string, stepSec: number): number | undefined {
     const track = this.tracks.find((t) => t.id === this.currentTrackId) ?? this.tracks[0];
@@ -1075,8 +1075,9 @@ export class ChartElement extends LitElement {
     if (times == null || times.length === 0) {
       return undefined;
     }
+    // The fixes of a track are drawn `offsetSeconds` earlier on the chart time axis.
     const offsetSeconds = track.offsetSeconds ?? 0;
-    const timeSec = this.timeSec - offsetSeconds;
+    const timeSec = this.timeSec + offsetSeconds;
     const last = times.length - 1;
     let index: number;
     switch (key) {
@@ -1105,7 +1106,7 @@ export class ChartElement extends LitElement {
       default:
         return undefined;
     }
-    return times[index] + offsetSeconds;
+    return times[index] - offsetSeconds;
   }
 
   /**
