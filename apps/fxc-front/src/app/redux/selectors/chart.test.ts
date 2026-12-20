@@ -478,6 +478,11 @@ describe('chart selectors', () => {
       expect(tracks[0].gr).toEqual([7, 7, 7]);
     });
 
+    it('uses the fixed glide ratio axis bounds', () => {
+      expect(selectChartMinY(glideState(ChartYAxis.GlideRatio, true))).toBe(-1.8);
+      expect(selectChartMaxY(glideState(ChartYAxis.GlideRatio, true))).toBe(1.8);
+    });
+
     it('keeps one series per track with offsets', () => {
       const d1 = createMockTrack(
         'd1',

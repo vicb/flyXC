@@ -1,5 +1,7 @@
 import type { Track } from '@flyxc/common';
 
+import { GLIDE_RATIO_DOMAIN } from './chart-y-scale';
+
 /**
  * Metrics that can be displayed on the chart's primary Y-axis.
  */
@@ -34,8 +36,8 @@ export type ChartTrack = Track & {
 /**
  * Returns the minimum Y value across `tracks` for the given chart mode.
  *
- * Uses the precomputed track bounds (speed/vario bounds are present once metrics are computed).
- * The terrain (`minGndAlt`) is only included for a single track in altitude mode, the only case where
+ * The glide ratio axis is fixed (`GLIDE_RATIO_DOMAIN`). Otherwise uses the precomputed track bounds (speed/vario
+ * bounds are present once metrics are computed). The terrain (`minGndAlt`) is only included for a single track in altitude mode, the only case where
  * `<chart-element>` draws it.
  *
  * @param tracks - Tracks displayed on the chart.
@@ -43,6 +45,9 @@ export type ChartTrack = Track & {
  * @returns Minimum Y value (`0` when there are no tracks).
  */
 export function getChartMinY(tracks: readonly Track[], yAxis: ChartYAxis): number {
+  if (yAxis === ChartYAxis.GlideRatio) {
+    return GLIDE_RATIO_DOMAIN[0];
+  }
   if (tracks.length === 0) {
     return 0;
   }
@@ -68,11 +73,16 @@ export function getChartMinY(tracks: readonly Track[], yAxis: ChartYAxis): numbe
 /**
  * Returns the maximum Y value across `tracks` for the given chart mode.
  *
+ * The glide ratio axis is fixed (`GLIDE_RATIO_DOMAIN`).
+ *
  * @param tracks - Tracks displayed on the chart.
  * @param yAxis - Chart Y-axis mode.
  * @returns Maximum Y value (`1` when there are no tracks).
  */
 export function getChartMaxY(tracks: readonly Track[], yAxis: ChartYAxis): number {
+  if (yAxis === ChartYAxis.GlideRatio) {
+    return GLIDE_RATIO_DOMAIN[1];
+  }
   if (tracks.length === 0) {
     return 1;
   }

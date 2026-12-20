@@ -44,6 +44,9 @@ const GLIDE_RATIO_MIN = 2;
  */
 const GLIDE_RATIO_AXIS_EDGE = 1.8;
 
+/** Fixed `[minY, maxY]` of the glide ratio axis. */
+export const GLIDE_RATIO_DOMAIN = [-GLIDE_RATIO_AXIS_EDGE, GLIDE_RATIO_AXIS_EDGE] as const;
+
 /** Ticks of the glide ratio axis, from top to bottom (`Infinity`, level flight, is the center line). */
 const GLIDE_RATIO_TICKS = [-GLIDE_RATIO_MIN, -3, -5, -10, Infinity, 10, 5, 3, GLIDE_RATIO_MIN];
 
@@ -68,7 +71,7 @@ const SLOPE_EXPONENT = 0.75;
  * line (about 3 times fewer jumps over half the height than a logarithmic scale on a cross-country flight).
  */
 export const slopeScale: ChartYScale = {
-  domain: [-GLIDE_RATIO_AXIS_EDGE, GLIDE_RATIO_AXIS_EDGE],
+  domain: GLIDE_RATIO_DOMAIN,
   requiresSeries: true,
   toFraction: (value, _minY, maxY) => {
     if (!(maxY > 0)) {
