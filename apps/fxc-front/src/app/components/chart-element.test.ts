@@ -782,6 +782,32 @@ describe('ChartElement', () => {
       }
     });
 
+    it('resumes the playback within the zoomed range', async () => {
+      const { el, svg } = await zoomChart();
+      const moves: number[] = [];
+      el.addEventListener('move', (e) => moves.push((e as CustomEvent).detail.timeSec));
+      const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
+      const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+      const play = el.shadowRoot!.querySelector('.control > span:last-child') as HTMLElement;
+      try {
+        // Paused at 1300.
+        play.click();
+        (el as any).playbackTimeSec = 1300;
+        (el as any).lastFrameMs = 0;
+        (el as any).playTick(0);
+        play.click();
+        // Zoomed after the pause.
+        await drag(el, svg, 500, 700);
+        moves.length = 0;
+        play.click();
+        expect(moves[0]).toBe(1500);
+      } finally {
+        el.remove();
+        rafSpy.mockRestore();
+        cafSpy.mockRestore();
+      }
+    });
+
     it('shows the age of the last live fix only when the zoomed range reaches it', async () => {
       const { el, svg } = await zoomChart();
       const nowSec = Math.floor(Date.now() / 1000);

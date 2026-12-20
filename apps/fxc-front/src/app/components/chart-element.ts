@@ -942,11 +942,11 @@ export class ChartElement extends LitElement {
       this.stopPlayback();
       this.lastPauseMs = Date.now();
     } else {
-      // Restart from the beginning if play has not been used for 30s,
+      // Restart from the beginning if play has not been used for 30s, otherwise resume within the displayed range.
       const startTimeSec =
         this.lastPauseMs < Date.now() - 30 * 1000 || this.timeSec == maxTimeSec
           ? minTimeSec
-          : clamp(this.lastPauseTimestampSec, this.fullMinTimeSec, maxTimeSec);
+          : clamp(this.lastPauseTimestampSec, minTimeSec, this.computedMaxTimeSec);
       this.playbackTimeSec = startTimeSec;
       this.lastPauseTimestampSec = startTimeSec;
       this.lastDispatchedRoundedSec = Math.round(startTimeSec);
