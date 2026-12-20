@@ -79,7 +79,7 @@ export const slopeScale: ChartYScale = {
   },
   ticks: () => GLIDE_RATIO_TICKS,
   centerTickLabels: true,
-  formatTick: (tick) => (Number.isFinite(tick) ? units.formatGlideRatio(tick) : '∞'),
+  formatTick: (tick) => units.formatGlideRatio(tick),
   canInterpolate: (y1, y2) => Number.isFinite(y1) && Number.isFinite(y2) && y1 * y2 > 0,
   isDrawn: (value) => !Number.isNaN(value),
 };

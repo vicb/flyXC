@@ -52,12 +52,15 @@ export function formatUnit(value: number, unit: DistanceUnit | SpeedUnit, fixed?
 
 /**
  * Formats a glide ratio as `N:1`, prefixed with an arrow instead of the sign: `↓` when losing altitude (positive),
- * `↑` when gaining altitude (negative).
+ * `↑` when gaining altitude (negative). A glide ratio that is not finite (no glide ratio) is formatted as `∞`.
  *
  * @param gr - The glide ratio.
  * @param fractionDigits - Digits after the decimal point, the number is not rounded when undefined.
  */
 export function formatGlideRatio(gr: number, fractionDigits?: number): string {
+  if (!Number.isFinite(gr)) {
+    return '∞';
+  }
   const abs = Math.abs(gr);
   return `${gr > 0 ? '↓' : gr < 0 ? '↑' : ''}${fractionDigits == null ? abs : abs.toFixed(fractionDigits)}:1`;
 }
