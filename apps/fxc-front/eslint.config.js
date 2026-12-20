@@ -34,6 +34,8 @@ export default [
             `workbox-core`,
             `workbox-window`,
             'jsonc-eslint-parser',
+            // Installed from a release tarball URL, which the version check cannot compare.
+            'glide-ratio',
           ],
           checkMissingDependencies: true,
           checkObsoleteDependencies: true,
