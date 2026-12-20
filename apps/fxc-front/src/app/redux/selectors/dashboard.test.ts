@@ -9,11 +9,11 @@ import {
 } from './dashboard';
 import { createBaseState, createMockLiveTrack } from './test-helpers';
 
-// Raw wasm averaged glide ratio of fix i is 10.25 + i, the last fix is invalid (999).
+// Glide ratio of fix i is 10.25 + i, the last fix has no glide ratio (Infinity). The raw wasm values differ.
 vi.mock('../../logic/glide-ratio', () => ({
   computeGlideRatio: (track: Track) => ({
-    gr: track.timeSec.map(() => NaN),
-    averageGr: track.timeSec.map((_, i) => (i === track.timeSec.length - 1 ? 999 : 10.25 + i)),
+    gr: track.timeSec.map((_, i) => (i === track.timeSec.length - 1 ? Infinity : 10.25 + i)),
+    averageGr: track.timeSec.map(() => 999),
     // The first two fixes are circling.
     circling: track.timeSec.map((_, i) => i <= 1),
   }),
@@ -67,7 +67,7 @@ describe('dashboard selectors', () => {
     it('is the raw wasm averaged glide ratio of the last fix at or before the current time', () => {
       expect(selectActiveDashboardData(at(1000, true)).gr).toBe(10.25);
       expect(selectActiveDashboardData(at(1150, true)).gr).toBe(11.25);
-      expect(selectActiveDashboardData(at(1200, true)).gr).toBe(999);
+      expect(selectActiveDashboardData(at(1200, true)).gr).toBe(Infinity);
     });
   });
 

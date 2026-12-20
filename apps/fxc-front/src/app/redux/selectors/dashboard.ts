@@ -23,8 +23,8 @@ export interface ActiveDashboardData {
   /** Timestamp of the sample in seconds. */
   timeSec: number;
   /**
-   * Averaged glide ratio computed by the wasm at the last fix at or before `timeSec`, unfiltered (`999` when
-   * invalid), `undefined` when not computed.
+   * Averaged glide ratio at the last fix at or before `timeSec` (see `GlideRatioSeries.gr`): positive when gliding,
+   * negative when climbing, `Infinity` without a glide ratio, `NaN` when not flying, `undefined` when not computed.
    */
   gr?: number;
   /** Whether the pilot is circling at the last fix at or before `timeSec`, `undefined` when not computed. */
@@ -92,7 +92,7 @@ export const selectActiveDashboardData = createSelector(
 );
 
 /**
- * Returns the raw averaged glide ratio, the circling state and the circling climb rate of the last fix at or before
+ * Returns the averaged glide ratio, the circling state and the circling climb rate of the last fix at or before
  * `timeSec`.
  */
 function sampleGlideRatio(
@@ -106,7 +106,7 @@ function sampleGlideRatio(
   const index = findIndexes(track.timeSec, timeSec).beforeIndex;
   const circling = series.circling[index];
   return {
-    gr: series.averageGr[index],
+    gr: series.gr[index],
     circling,
     circlingClimbRate: circling ? circlingClimbRate(track, series.circling, index) : undefined,
   };
