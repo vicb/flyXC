@@ -1,5 +1,5 @@
 import { NO_GROUND_ALTITUDE } from '@flyxc/common';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ChartTrack } from './chart-element';
 import { ChartElement, ChartYAxis, pointsToSvgPath } from './chart-element';
@@ -86,7 +86,7 @@ describe('ChartElement', () => {
     expect((el as any).computedMaxY).toBe(2000);
   });
 
-  it('renders SVG and Y-axis selector with Altitude, Speed, and Vario options', async () => {
+  it('renders SVG and Y-axis selector with Altitude, Speed, Vario, and Glide ratio options', async () => {
     const el = new ChartElement();
     el.tracks = [
       makeChartTrack({
@@ -102,7 +102,7 @@ describe('ChartElement', () => {
 
     const select = el.shadowRoot?.querySelector('select');
     expect(select).not.toBeNull();
-    expect(select?.options.length).toBe(3);
+    expect(select?.options.length).toBe(4);
 
     document.body.removeChild(el);
   });
@@ -473,6 +473,569 @@ describe('ChartElement', () => {
           [3, 4],
         ]),
       ).toBe('1,2 3,4');
+    });
+  });
+
+  describe('keyboard navigation', () => {
+    afterEach(() => {
+      // A failed test must not leave a chart listening to the keyboard.
+      document.body.querySelectorAll('chart-element').forEach((el) => el.remove());
+    });
+
+    function keyboardChart(): { el: ChartElement; moves: number[] } {
+      const el = new ChartElement();
+      el.tracks = [
+        makeChartTrack({ id: 'other', timeSec: [100, 150, 600], alt: [1, 2, 3] }),
+        makeChartTrack({ id: 'active', timeSec: [100, 200, 300, 400, 500, 600], alt: [1, 2, 3, 4, 5, 6] }),
+      ];
+      el.currentTrackId = 'active';
+      el.timeSec = 300;
+      const moves: number[] = [];
+      el.addEventListener('move', (e) => moves.push((e as CustomEvent).detail.timeSec));
+      document.body.appendChild(el);
+      return { el, moves };
+    }
+    const press = (key: string, init: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent('keydown', { key, cancelable: true, ...init });
+      window.dispatchEvent(event);
+      return event;
+    };
+
+    it('moves along the active track with the arrow keys while the pointer is over the chart', () => {
+      const { el, moves } = keyboardChart();
+      el.dispatchEvent(new Event('pointerenter'));
+      const right = press('ArrowRight');
+      press('ArrowLeft');
+      press('ArrowUp');
+      press('ArrowDown');
+      expect(moves).toEqual([400, 200, 100, 600]);
+      expect(right.defaultPrevented).toBe(true);
+      el.remove();
+    });
+
+    it('steps from the current time when it is between two fixes', () => {
+      const { el, moves } = keyboardChart();
+      el.timeSec = 350;
+      el.dispatchEvent(new Event('pointerenter'));
+      press('ArrowRight');
+      press('ArrowLeft');
+      expect(moves).toEqual([400, 300]);
+      el.remove();
+    });
+
+    it('stays on the first and last fixes', () => {
+      const { el, moves } = keyboardChart();
+      el.dispatchEvent(new Event('pointerenter'));
+      el.timeSec = 600;
+      press('ArrowRight');
+      el.timeSec = 100;
+      press('ArrowLeft');
+      expect(moves).toEqual([600, 100]);
+      el.remove();
+    });
+
+    it('moves along a track drawn with a time offset', () => {
+      const { el, moves } = keyboardChart();
+      // A track of the next day, drawn one day earlier to be compared with the other tracks.
+      el.tracks = [
+        makeChartTrack({
+          id: 'active',
+          timeSec: [100, 200, 300].map((t) => t + 86400),
+          alt: [1, 2, 3],
+          offsetSeconds: 86400,
+        }),
+      ];
+      el.timeSec = 200;
+      el.dispatchEvent(new Event('pointerenter'));
+      press('ArrowRight');
+      press('ArrowLeft');
+      press('ArrowDown');
+      expect(moves).toEqual([300, 100, 300]);
+      el.remove();
+    });
+
+    it('moves by one minute with Shift and the arrow keys', () => {
+      const { el, moves } = keyboardChart();
+      el.tracks = [
+        makeChartTrack({
+          id: 'active',
+          timeSec: Array.from({ length: 300 }, (_, i) => 1000 + i * 2),
+          alt: Array(300).fill(1000),
+        }),
+      ];
+      el.timeSec = 1100;
+      el.dispatchEvent(new Event('pointerenter'));
+      press('ArrowRight', { shiftKey: true });
+      press('ArrowLeft', { shiftKey: true });
+      el.timeSec = 1030;
+      press('ArrowLeft', { shiftKey: true });
+      el.timeSec = 1580;
+      press('ArrowRight', { shiftKey: true });
+      expect(moves).toEqual([1160, 1040, 1000, 1598]);
+      el.remove();
+    });
+
+    it('leaves the arrow keys to the map once the pointer has left the chart', () => {
+      const { el, moves } = keyboardChart();
+      const seenByOthers: boolean[] = [];
+      const other = (e: KeyboardEvent) => seenByOthers.push(e.defaultPrevented);
+      window.addEventListener('keydown', other);
+      el.dispatchEvent(new Event('pointerenter'));
+      el.dispatchEvent(new Event('pointerleave'));
+      for (const key of ['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown']) {
+        press(key);
+        press(key, { shiftKey: true });
+      }
+      window.removeEventListener('keydown', other);
+      expect(moves).toEqual([]);
+      expect(seenByOthers).toEqual(Array(8).fill(false));
+      el.remove();
+    });
+
+    it('ignores the keys when the pointer is not over the chart', () => {
+      const { el, moves } = keyboardChart();
+      el.dispatchEvent(new Event('pointerenter'));
+      el.dispatchEvent(new Event('pointerleave'));
+      const event = press('ArrowRight');
+      expect(moves).toEqual([]);
+      expect(event.defaultPrevented).toBe(false);
+      el.remove();
+    });
+
+    it('leaves the arrow keys to a focused text field or select', async () => {
+      const { el, moves } = keyboardChart();
+      await el.updateComplete;
+      const input = document.createElement('input');
+      document.body.appendChild(input);
+      el.dispatchEvent(new Event('pointerenter'));
+      const targets = [input, el.shadowRoot!.querySelector('select')!];
+      const events = targets.map((target) => {
+        const event = new KeyboardEvent('keydown', {
+          key: 'ArrowLeft',
+          cancelable: true,
+          bubbles: true,
+          composed: true,
+        });
+        target.dispatchEvent(event);
+        return event;
+      });
+      input.remove();
+      expect(moves).toEqual([]);
+      expect(events.map((e) => e.defaultPrevented)).toEqual([false, false]);
+    });
+
+    it('ignores the keys with modifiers and after the chart is removed', () => {
+      const { el, moves } = keyboardChart();
+      el.dispatchEvent(new Event('pointerenter'));
+      press('ArrowRight', { ctrlKey: true });
+      press('ArrowRight', { metaKey: true });
+      el.remove();
+      press('ArrowRight');
+      expect(moves).toEqual([]);
+    });
+  });
+
+  describe('zoom', () => {
+    afterEach(() => {
+      document.body.querySelectorAll('chart-element').forEach((el) => el.remove());
+    });
+
+    /**
+     * Renders a chart of 1000 px for 1000 s (1 px per second) with a track climbing 1 m every 10 s from 1000 m: the
+     * Y axis goes from 1000 m (bottom, y = 100) to 1100 m (top, y = 0).
+     */
+    async function zoomChart(): Promise<{ el: ChartElement; svg: SVGSVGElement; pins: number[]; zooms: number[] }> {
+      const el = new ChartElement();
+      (el as any).width = 1000;
+      (el as any).height = 100;
+      el.tracks = [
+        makeChartTrack({
+          id: 'flight',
+          timeSec: Array.from({ length: 101 }, (_, i) => 1000 + i * 10),
+          alt: Array.from({ length: 101 }, (_, i) => 1000 + i),
+        }),
+      ];
+      el.minTimeSec = 1000;
+      el.maxTimeSec = 2000;
+      const pins: number[] = [];
+      const zooms: number[] = [];
+      el.addEventListener('pin', (e) => pins.push((e as CustomEvent).detail.timeSec));
+      el.addEventListener('zoom', (e) => zooms.push((e as CustomEvent).detail.timeSec));
+      document.body.appendChild(el);
+      await el.updateComplete;
+      const svg = el.shadowRoot!.querySelector('svg#chart') as SVGSVGElement;
+      return { el, svg, pins, zooms };
+    }
+
+    /** Dispatches a pointer event on the chart, as the browser does (the SVG is at the left of the page). */
+    async function pointer(
+      el: ChartElement,
+      svg: SVGSVGElement,
+      type: string,
+      clientX: number,
+      init: PointerEventInit = {},
+    ) {
+      svg.dispatchEvent(
+        new PointerEvent(type, {
+          clientX,
+          pointerType: 'mouse',
+          button: 0,
+          buttons: 1,
+          pointerId: 1,
+          bubbles: true,
+          ...init,
+        }),
+      );
+      await el.updateComplete;
+    }
+
+    async function drag(el: ChartElement, svg: SVGSVGElement, fromX: number, toX: number): Promise<void> {
+      await pointer(el, svg, 'pointerdown', fromX);
+      await pointer(el, svg, 'pointermove', toX);
+      await pointer(el, svg, 'pointerup', toX, { buttons: 0 });
+    }
+
+    async function wheel(el: ChartElement, svg: SVGSVGElement, init: WheelEventInit): Promise<void> {
+      svg.dispatchEvent(new WheelEvent('wheel', { clientX: 500, cancelable: true, bubbles: true, ...init }));
+      await el.updateComplete;
+    }
+
+    const range = (el: ChartElement) => [(el as any).computedMinTimeSec, (el as any).computedMaxTimeSec];
+
+    /** Points of the rendered track line, as drawn in the DOM. */
+    function renderedTrack(el: ChartElement): [number, number][] {
+      const paths = el.shadowRoot!.querySelectorAll('g.paths path');
+      return (paths[paths.length - 1].getAttribute('d') ?? '')
+        .replace(/M/g, ' ')
+        .trim()
+        .split(/\s+/)
+        .map((point) => point.split(',').map(Number) as [number, number]);
+    }
+
+    /** Text of the rendered time axis labels. */
+    function renderedTimeLabels(el: ChartElement): string[] {
+      return Array.from(el.shadowRoot!.querySelectorAll('g.ticks text[text-anchor=middle]')).map(
+        (t) => t.textContent ?? '',
+      );
+    }
+
+    const selection = (el: ChartElement) => el.shadowRoot!.querySelector('rect.selection');
+
+    it('zooms on the time range selected with a mouse drag', async () => {
+      const { el, svg, pins } = await zoomChart();
+      // The whole track: 1000 m on the left edge.
+      expect(renderedTrack(el)[0]).toEqual([0, 100]);
+      await drag(el, svg, 400, 200);
+      expect(range(el)).toEqual([1200, 1400]);
+      // The zoomed range is drawn: 1020 m (at 1200 s) on the left edge.
+      expect(renderedTrack(el)[0]).toEqual([0, 80]);
+      expect(pins).toEqual([]);
+    });
+
+    it('shows the selected range while dragging', async () => {
+      const { el, svg } = await zoomChart();
+      await pointer(el, svg, 'pointerdown', 200);
+      expect(selection(el)).toBeNull();
+      await pointer(el, svg, 'pointermove', 400);
+      expect(selection(el)?.getAttribute('x')).toBe('200');
+      expect(selection(el)?.getAttribute('width')).toBe('200');
+      await pointer(el, svg, 'pointerup', 400, { buttons: 0 });
+      expect(selection(el)).toBeNull();
+    });
+
+    it('pins the time on a mouse click', async () => {
+      const { el, svg, pins } = await zoomChart();
+      await drag(el, svg, 300, 302);
+      expect(pins).toEqual([1302]);
+      expect(range(el)).toEqual([1000, 2000]);
+    });
+
+    it('pins the time as soon as a touch starts, without zooming', async () => {
+      const { el, svg, pins } = await zoomChart();
+      await pointer(el, svg, 'pointerdown', 300, { pointerType: 'touch' });
+      expect(pins).toEqual([1300]);
+      await pointer(el, svg, 'pointermove', 500, { pointerType: 'touch' });
+      await pointer(el, svg, 'pointerup', 500, { pointerType: 'touch', buttons: 0 });
+      expect(range(el)).toEqual([1000, 2000]);
+    });
+
+    it('ends the selection when the pointer capture is lost or the button is no longer pressed', async () => {
+      const { el, svg } = await zoomChart();
+      await pointer(el, svg, 'pointerdown', 200);
+      await pointer(el, svg, 'pointermove', 400);
+      expect(selection(el)).not.toBeNull();
+      await pointer(el, svg, 'lostpointercapture', 400);
+      expect(selection(el)).toBeNull();
+      await pointer(el, svg, 'pointermove', 500);
+      expect(selection(el)).toBeNull();
+
+      await pointer(el, svg, 'pointerdown', 200);
+      await pointer(el, svg, 'pointermove', 400);
+      await pointer(el, svg, 'pointermove', 450, { buttons: 0 });
+      expect(selection(el)).toBeNull();
+      expect(range(el)).toEqual([1000, 2000]);
+    });
+
+    it('plays from the start of the zoomed range to the end of the tracks', async () => {
+      const { el, svg } = await zoomChart();
+      await drag(el, svg, 200, 400);
+      const moves: number[] = [];
+      el.addEventListener('move', (e) => moves.push((e as CustomEvent).detail.timeSec));
+      const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
+      const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+      try {
+        (el.shadowRoot!.querySelector('.control > span:last-child') as HTMLElement).click();
+        expect(moves).toEqual([1200]);
+        // Far past the zoomed range: the playback goes on to the end of the tracks.
+        (el as any).playbackTimeSec = 1500;
+        (el as any).lastFrameMs = 0;
+        (el as any).playTick(10);
+        expect((el as any).playTimer).toBeDefined();
+        (el as any).playbackTimeSec = 1999.9;
+        (el as any).playTick(20);
+        expect(moves.at(-1)).toBe(2000);
+        expect((el as any).playTimer).toBeUndefined();
+      } finally {
+        el.remove();
+        rafSpy.mockRestore();
+        cafSpy.mockRestore();
+      }
+    });
+
+    it('resumes the playback within the zoomed range', async () => {
+      const { el, svg } = await zoomChart();
+      const moves: number[] = [];
+      el.addEventListener('move', (e) => moves.push((e as CustomEvent).detail.timeSec));
+      const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
+      const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+      const play = el.shadowRoot!.querySelector('.control > span:last-child') as HTMLElement;
+      try {
+        // Paused at 1300.
+        play.click();
+        (el as any).playbackTimeSec = 1300;
+        (el as any).lastFrameMs = 0;
+        (el as any).playTick(0);
+        play.click();
+        // Zoomed after the pause.
+        await drag(el, svg, 500, 700);
+        moves.length = 0;
+        play.click();
+        expect(moves[0]).toBe(1500);
+      } finally {
+        el.remove();
+        rafSpy.mockRestore();
+        cafSpy.mockRestore();
+      }
+    });
+
+    it('shows the age of the last live fix only when the zoomed range reaches it', async () => {
+      const { el, svg } = await zoomChart();
+      const nowSec = Math.floor(Date.now() / 1000);
+      el.minTimeSec = nowSec - 1000 - 60;
+      el.maxTimeSec = nowSec - 60;
+      el.tracks = [{ ...el.tracks[0], isLive: true }];
+      await el.updateComplete;
+      const rendered = () => el.shadowRoot!.querySelector('g.ticks')!.textContent ?? '';
+      expect(rendered()).toContain('1min ago');
+      // Zoomed range ending 10 min before the last fix.
+      await drag(el, svg, 200, 400);
+      expect(rendered()).not.toContain('ago');
+      // Panned to the end of the tracks.
+      await wheel(el, svg, { shiftKey: true, deltaY: 100000 });
+      expect(rendered()).toContain('1min ago');
+    });
+
+    it('ignores a selection shorter than a minute', async () => {
+      const { el, svg, pins } = await zoomChart();
+      await drag(el, svg, 200, 240);
+      expect(range(el)).toEqual([1000, 2000]);
+      expect(pins).toEqual([]);
+    });
+
+    it('shows the whole tracks again on double-click', async () => {
+      const { el, svg } = await zoomChart();
+      await drag(el, svg, 200, 400);
+      svg.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      await el.updateComplete;
+      expect(range(el)).toEqual([1000, 2000]);
+      expect(renderedTrack(el)[0]).toEqual([0, 100]);
+    });
+
+    it('pans the zoomed range with Shift and the wheel, within the tracks', async () => {
+      const { el, svg, zooms } = await zoomChart();
+      await drag(el, svg, 200, 400);
+      // 100 px of the 200 s range shown on 1000 px: 20 s.
+      await wheel(el, svg, { shiftKey: true, deltaY: 100 });
+      expect(range(el)).toEqual([1220, 1420]);
+      expect(renderedTrack(el)[0]).toEqual([0, 78]);
+      await wheel(el, svg, { deltaX: -100 });
+      expect(range(el)).toEqual([1200, 1400]);
+      await wheel(el, svg, { shiftKey: true, deltaY: 100000 });
+      expect(range(el)).toEqual([1800, 2000]);
+      expect(zooms).toEqual([]);
+      // The vertical wheel still zooms the map.
+      await wheel(el, svg, { deltaY: 100 });
+      expect(zooms).toHaveLength(1);
+    });
+
+    it('moves the zoomed range to follow the time', async () => {
+      const { el, svg } = await zoomChart();
+      await drag(el, svg, 200, 400);
+      el.timeSec = 1700;
+      await el.updateComplete;
+      expect(range(el)).toEqual([1600, 1800]);
+      // 1060 m (at 1600 s) on the left edge.
+      expect(renderedTrack(el)[0]).toEqual([0, 40]);
+      el.timeSec = 1750;
+      await el.updateComplete;
+      expect(range(el)).toEqual([1600, 1800]);
+    });
+
+    it('shows the whole tracks again when other tracks are displayed', async () => {
+      const { el, svg } = await zoomChart();
+      await drag(el, svg, 200, 400);
+      const previous = el.tracks;
+      el.tracks = [{ ...previous[0] }];
+      await el.updateComplete;
+      expect(range(el)).toEqual([1200, 1400]);
+      el.tracks = [{ ...previous[0], id: 'other' }];
+      await el.updateComplete;
+      expect(range(el)).toEqual([1000, 2000]);
+      expect(renderedTrack(el)[0]).toEqual([0, 100]);
+    });
+
+    it('keeps the zoomed range within the tracks when their time range changes', async () => {
+      const { el, svg } = await zoomChart();
+      await drag(el, svg, 200, 400);
+      // Live track: the first fixes are dropped from the history.
+      el.minTimeSec = 1500;
+      await el.updateComplete;
+      expect(range(el)).toEqual([1500, 1700]);
+      // Shorter than the zoomed range: the whole tracks are shown again.
+      el.minTimeSec = 1900;
+      await el.updateComplete;
+      expect(range(el)).toEqual([1900, 2000]);
+    });
+
+    it('only computes the visible part of the tracks', async () => {
+      const { el, svg } = await zoomChart();
+      await drag(el, svg, 200, 400);
+      const xs = renderedTrack(el).map(([x]) => x);
+      expect(Math.min(...xs)).toBe(0);
+      expect(Math.max(...xs)).toBe(1000);
+    });
+
+    it('labels the time axis with seconds for a zoomed range under 6 minutes', async () => {
+      const { el, svg } = await zoomChart();
+      expect(renderedTimeLabels(el).some((label) => /\d:\d\d:\d\d/.test(label))).toBe(false);
+      await drag(el, svg, 200, 300);
+      const labels = renderedTimeLabels(el);
+      expect(labels.length).toBeGreaterThanOrEqual(2);
+      expect(labels.length).toBeLessThanOrEqual(6);
+      expect(labels.every((label) => /\d:\d\d:\d\d/.test(label))).toBe(true);
+    });
+  });
+
+  describe('glide ratio', () => {
+    function glideChart(gr?: number[]): ChartElement {
+      const el = new ChartElement();
+      (el as any).width = 400;
+      (el as any).height = 100;
+      el.chartYAxis = ChartYAxis.GlideRatio;
+      el.tracks = [
+        makeChartTrack({
+          id: 'gr',
+          color: 'red',
+          timeSec: [100, 200, 300, 400, 500, 600],
+          alt: [1000, 990, 980, 970, 960, 950],
+          gr,
+        }),
+      ];
+      return el;
+    }
+
+    /** Returns the SVG path data (`d` attribute) of the (non-active) track line. */
+    function trackSvgPath(el: ChartElement): string {
+      const renderedPaths = (el as any).paths();
+      return String(renderedPaths[renderedPaths.length - 1].values[1]);
+    }
+
+    /** Returns the SVG path data (`d` attribute) of the line drawn with `color`. */
+    function svgPathWithColor(el: ChartElement, color: string): string {
+      const path = (el as any).paths().find((p: any) => p.values[0] === color);
+      expect(path, `path drawn in ${color}`).toBeDefined();
+      return String(path.values[1]);
+    }
+
+    /**
+     * Decodes SVG path data (`d` attribute) into its lines of `[x, y]` points.
+     *
+     * Each `M` (move to) command starts a line, e.g. `M1,2 3,4 M5,6 7,8` is decoded to
+     * `[[[1, 2], [3, 4]], [[5, 6], [7, 8]]]`.
+     */
+    function decodeSvgPath(svgPath: string): [number, number][][] {
+      return svgPath
+        .split('M')
+        .filter((line) => line.trim() !== '')
+        .map((line) =>
+          line
+            .trim()
+            .split(' ')
+            .map((point) => point.split(',').map(Number) as [number, number]),
+        );
+    }
+
+    it('splits the glide ratio path on NaN gaps', () => {
+      const svgPath = trackSvgPath(glideChart([10, 10, NaN, NaN, 12, 12]));
+      expect(decodeSvgPath(svgPath)).toHaveLength(2);
+      expect(svgPath).not.toContain('NaN');
+    });
+
+    it('uses a slope glide ratio scale: level flight at the center, climbs above, glides below', () => {
+      const el = glideChart([10, 10, 10, 10, 10, 10]);
+      const y = (v: number) => (el as any).getYAtHeight(v);
+      expect(y(Infinity)).toBeCloseTo(50, 5);
+      expect(y(-1.8)).toBeCloseTo(0, 5);
+      expect(y(1.8)).toBeCloseTo(100, 5);
+      // (1 - (1.8 / 10) ** 0.75) / 2 * 100
+      expect(y(-10)).toBeCloseTo(36.18, 1);
+      expect(y(10)).toBeCloseTo(63.82, 1);
+    });
+
+    it('labels the glide ratio axis', () => {
+      const labels = (glideChart([10, 10, 10, 10, 10, 10]) as any).yTexts().map((t: any) => String(t.values[1]));
+      expect(labels).toEqual(['↑2:1', '↑3:1', '↑5:1', '↑10:1', '∞', '↓10:1', '↓5:1', '↓3:1', '↓2:1']);
+    });
+
+    it('centers the glide ratio labels on their grid line', () => {
+      const texts = (glideChart([10, 10, 10, 10, 10, 10]) as any).yTexts();
+      expect(texts.every((t: any) => t.strings.join('').includes('dominant-baseline=middle'))).toBe(true);
+    });
+
+    it('draws glides and climbs as one line in the track color, climbs above the center line, glides below', () => {
+      const el = glideChart([10, 10, -10, -10, 12, 12]);
+      const lines = decodeSvgPath(svgPathWithColor(el, 'red'));
+      expect(lines).toHaveLength(1);
+      const ys = lines[0].map(([, y]) => y);
+      // The track starts with a glide (10:1), below the center line, then climbs (-10:1), above it.
+      expect(ys[0]).toBeGreaterThan(50);
+      expect(ys.some((y) => y < 50)).toBe(true);
+    });
+
+    it('draws portions without glide ratio on the center line, in the track color', () => {
+      const el = glideChart([10, 10, Infinity, Infinity, 12, 12]);
+      const lines = decodeSvgPath(svgPathWithColor(el, 'red'));
+      expect(lines).toHaveLength(1);
+      expect(lines[0].some(([, y]) => y === 50)).toBe(true);
+    });
+
+    it('renders an empty glide ratio chart when gr is missing', () => {
+      const el = glideChart(undefined);
+      const renderedPaths = (el as any).paths();
+      for (const p of renderedPaths) {
+        expect(String(p.values?.[1] ?? '')).not.toContain('NaN');
+      }
+      expect(renderedPaths).toHaveLength(0);
     });
   });
 });

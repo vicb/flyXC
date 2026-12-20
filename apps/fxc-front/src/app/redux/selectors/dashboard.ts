@@ -1,7 +1,9 @@
-import { sampleTrack } from '@flyxc/common';
+import type { Track } from '@flyxc/common';
+import { findIndexes, sampleTrack } from '@flyxc/common';
 import { createSelector, lruMemoize } from '@reduxjs/toolkit';
 
-import { selectTimeSec } from '../app-slice';
+import { computeGlideRatio } from '../../logic/glide-ratio';
+import { selectGlideRatioReady, selectTimeSec } from '../app-slice';
 import { selectActiveTrack, selectRawSelectedTrack, selectTrackColor } from './active-track';
 
 /**
@@ -20,6 +22,18 @@ export interface ActiveDashboardData {
   vx?: number;
   /** Timestamp of the sample in seconds. */
   timeSec: number;
+  /**
+   * Averaged glide ratio at the last fix at or before `timeSec` (see `GlideRatioSeries.gr`): positive when gliding,
+   * negative when climbing, `Infinity` without a glide ratio, `NaN` when not flying, `undefined` when not computed.
+   */
+  gr?: number;
+  /** Whether the pilot is circling at the last fix at or before `timeSec`, `undefined` when not computed. */
+  circling?: boolean;
+  /**
+   * Climb rate in m/s averaged over the whole current circling (the same value from its start to its end),
+   * `undefined` when not circling or when the circling is a single fix.
+   */
+  circlingClimbRate?: number;
 }
 
 /**
@@ -55,8 +69,8 @@ export const selectActivePilotColor = createSelector(
  * the track lives (i.e. growing unbounded during playback).
  */
 export const selectActiveDashboardData = createSelector(
-  [selectActiveTrack, selectTimeSec],
-  (track, timeSec): ActiveDashboardData => {
+  [selectActiveTrack, selectTimeSec, selectGlideRatioReady],
+  (track, timeSec, glideRatioReady): ActiveDashboardData => {
     if (track == null) {
       return { hasTrack: false, alt: 0, timeSec };
     }
@@ -71,7 +85,46 @@ export const selectActiveDashboardData = createSelector(
       vz: fix.vz,
       vx: fix.vx,
       timeSec,
+      ...(glideRatioReady ? sampleGlideRatio(track, timeSec) : {}),
     };
   },
   { memoize: lruMemoize },
 );
+
+/**
+ * Returns the averaged glide ratio, the circling state and the circling climb rate of the last fix at or before
+ * `timeSec`.
+ */
+function sampleGlideRatio(
+  track: Track,
+  timeSec: number,
+): Pick<ActiveDashboardData, 'gr' | 'circling' | 'circlingClimbRate'> {
+  const series = computeGlideRatio(track);
+  if (series == null || track.timeSec.length === 0) {
+    return {};
+  }
+  const index = findIndexes(track.timeSec, timeSec).beforeIndex;
+  const circling = series.circling[index];
+  return {
+    gr: series.gr[index],
+    circling,
+    circlingClimbRate: circling ? circlingClimbRate(track, series.circling, index) : undefined,
+  };
+}
+
+/**
+ * Returns the climb rate in m/s averaged over the whole circling that includes the fix `index`, from its first to its
+ * last fix, `undefined` when the circling is a single fix.
+ */
+function circlingClimbRate(track: Track, circling: boolean[], index: number): number | undefined {
+  let start = index;
+  while (start > 0 && circling[start - 1]) {
+    start--;
+  }
+  let end = index;
+  while (end + 1 < circling.length && circling[end + 1]) {
+    end++;
+  }
+  const durationSec = track.timeSec[end] - track.timeSec[start];
+  return durationSec > 0 ? (track.alt[end] - track.alt[start]) / durationSec : undefined;
+}

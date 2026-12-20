@@ -11,6 +11,7 @@ import * as airspace from './airspace-slice';
 import * as app from './app-slice';
 import * as arcgis from './arcgis-slice';
 import * as browser from './browser-slice';
+import { setupGlideRatioLoaderListener } from './listeners/glide-ratio-loader';
 import { setupMetadataSyncListener } from './listeners/metadata-sync';
 import { setupStorageSyncListener } from './listeners/storage-sync';
 import { setupTimelineSyncListener } from './listeners/timeline-sync';
@@ -64,6 +65,7 @@ setupStorageSyncListener(startAppListening);
 setupTimelineSyncListener(startAppListening);
 setupMetadataSyncListener(startAppListening);
 setupUrlSyncListener(startAppListening);
+setupGlideRatioLoaderListener(startAppListening);
 
 export const store = configureStore({
   reducer: rootReducer,

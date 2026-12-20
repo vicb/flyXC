@@ -2,6 +2,9 @@ import { modalController } from '@ionic/core/components';
 import { describe, expect, it, vi } from 'vitest';
 
 import { DistanceUnit, SpeedUnit } from '../logic/units';
+import { requestGlideRatio } from '../redux/app-slice';
+import { createBaseState } from '../redux/selectors/test-helpers';
+import { store } from '../redux/store';
 import { DashboardCtrlElement, DashboardElement } from './dashboard-element';
 
 vi.mock('@ionic/core/components', async (importOriginal) => {
@@ -53,6 +56,46 @@ describe('DashboardElement', () => {
     expect(el.hidden).toBe(true);
     expect(el.style.display).toBe('none');
     el.remove();
+  });
+
+  const renderGr = async (gr: number | undefined, circling = false, circlingClimbRate?: number) => {
+    const el = new DashboardElement();
+    el.units = mockUnits;
+    el.data = { hasTrack: true, alt: 1500, timeSec: 1700000000, gr, circling, circlingClimbRate };
+    document.body.appendChild(el);
+    await el.updateComplete;
+    const items = Array.from(el.shadowRoot?.querySelectorAll('li') ?? []).map((li) => li.textContent ?? '');
+    el.remove();
+    return items;
+  };
+
+  it('renders the averaged glide ratio with one decimal', async () => {
+    expect(await renderGr(12.44)).toContain('↓12.4:1 [GR]');
+  });
+
+  it('renders ∞ without a glide ratio', async () => {
+    expect(await renderGr(Infinity)).toContain('∞ [GR]');
+  });
+
+  it('shows an up arrow instead of the minus sign when gaining altitude', async () => {
+    expect(await renderGr(-3.26)).toContain('↑3.3:1 [GR]');
+  });
+
+  it('shows a circling indicator instead of the glide ratio while circling', async () => {
+    const items = await renderGr(-25.3, true);
+    expect(items).toContain('↻ [GR]');
+    expect(items.some((t) => t.includes('25'))).toBe(false);
+  });
+
+  it('shows the average climb rate of the circling next to the circling indicator', async () => {
+    expect(await renderGr(-25.3, true, 1.84)).toContain('↻ +1.8m/s [GR]');
+    expect(await renderGr(-25.3, true, -0.42)).toContain('↻ -0.4m/s [GR]');
+    expect(await renderGr(-25.3, true, 0.04)).toContain('↻ 0.0m/s [GR]');
+  });
+
+  it('omits the glide ratio when unknown', async () => {
+    expect((await renderGr(undefined)).some((t) => t.includes('[GR]'))).toBe(false);
+    expect((await renderGr(NaN)).some((t) => t.includes('[GR]'))).toBe(false);
   });
 
   it('renders all metrics for recorded track with Vz and Vx', async () => {
@@ -190,6 +233,26 @@ describe('DashboardCtrlElement', () => {
   it('instantiates DashboardCtrlElement', () => {
     const el = new DashboardCtrlElement();
     expect(el).toBeInstanceOf(DashboardCtrlElement);
+  });
+
+  it('requests the glide ratio module for each other active track until it is loaded', () => {
+    const dispatch = vi.spyOn(store, 'dispatch').mockImplementation((action) => action);
+    try {
+      const { baseState } = createBaseState();
+      const liveState = { ...baseState, liveTrack: { ...baseState.liveTrack, currentLiveId: '42' } };
+      const el = new DashboardCtrlElement();
+      el.stateChanged(baseState);
+      el.stateChanged(baseState);
+      expect(dispatch.mock.calls).toEqual([[requestGlideRatio()]]);
+      // Another track: requested again, as the previous load may have failed.
+      el.stateChanged(liveState);
+      expect(dispatch).toHaveBeenCalledTimes(2);
+      // Not requested once loaded.
+      el.stateChanged({ ...baseState, app: { ...baseState.app, glideRatioReady: true } });
+      expect(dispatch).toHaveBeenCalledTimes(2);
+    } finally {
+      dispatch.mockRestore();
+    }
   });
 
   it('renders dashboard-element when active track and units are available in store', async () => {

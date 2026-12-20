@@ -1,6 +1,8 @@
 import type { AirspaceFilter } from '@flyxc/common';
 import {
   clamp,
+  Comparison,
+  findFirstIndex,
   findIndexes,
   Flags,
   FREE_FLIGHT_FILTER,
@@ -8,7 +10,6 @@ import {
   isGroundAltitudeValid,
   lerp,
 } from '@flyxc/common';
-import { ticks } from 'd3-array';
 import type { CSSResult, PropertyValues, SVGTemplateResult, TemplateResult } from 'lit';
 import { css, html, LitElement, svg } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
@@ -22,9 +23,14 @@ import playIcon from '~icons/la/play';
 import * as units from '../logic/units';
 import type { ChartTrack } from './chart-types';
 import { ChartYAxis, getChartMaxTimeSec, getChartMaxY, getChartMinTimeSec, getChartMinY } from './chart-types';
+import type { ChartYScale } from './chart-y-scale';
+import { ChartLines, linearScale, slopeScale } from './chart-y-scale';
 import { svgIcon } from './icons';
 
 export { type ChartTrack, ChartYAxis };
+
+/** Time step of Shift + right/left arrow keys. */
+const SHIFT_STEP_SEC = 60;
 
 const MIN_SPEED_FACTOR = 16;
 const MAX_SPEED_FACTOR = 4096;
@@ -35,6 +41,28 @@ const hourMinuteFormatter = new Intl.DateTimeFormat([], {
   hour: 'numeric',
   minute: '2-digit',
 });
+
+/** Time formatter with seconds, for the ticks of a range zoomed under a few minutes. */
+const hourMinuteSecondFormatter = new Intl.DateTimeFormat([], {
+  hour: 'numeric',
+  minute: '2-digit',
+  second: '2-digit',
+});
+
+/** Tick spans under a minute, for a range zoomed under a few minutes. */
+const SECOND_TICK_SPANS_SEC = [10, 15, 20, 30];
+
+/** Distance the mouse must move while pressed to select a time range instead of clicking. */
+const DRAG_THRESHOLD_PX = 5;
+
+/** Shortest time range that can be zoomed in. */
+const MIN_ZOOM_SEC = 60;
+
+/** Range of time. */
+interface TimeRange {
+  minTimeSec: number;
+  maxTimeSec: number;
+}
 
 /**
  * Returns the CSS class name corresponding to airspace restriction flags.
@@ -86,7 +114,35 @@ export function pointsToSvgPath(points: [number, number][], toleranceSq = 0.04):
 }
 
 /**
- * Interactive SVG elevation, speed, and vario profile chart for flight tracks.
+ * Whether `target` uses the arrow keys itself: a text field, a select or an editable element.
+ */
+function isEditable(target: EventTarget | undefined): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+  );
+}
+
+/**
+ * Converts lines to an SVG path `d` attribute, one `M` command per line.
+ */
+function linesToSvgPath(lines: [number, number][][]): string {
+  return lines.map((points) => `M${pointsToSvgPath(points)}`).join(' ');
+}
+
+/**
+ * Returns the value of `ySeries` at `w` between the fixes `idx` and `nextIdx`.
+ *
+ * Values are interpolated when the scale allows it, otherwise the value of the nearest fix is used.
+ */
+function sampleY(yScale: ChartYScale, ySeries: number[], idx: number, nextIdx: number, w: number): number {
+  const y1 = ySeries[idx];
+  const y2 = ySeries[nextIdx];
+  return yScale.canInterpolate(y1, y2) ? lerp(y1, y2, w) : w < 0.5 ? y1 : y2;
+}
+
+/**
+ * Interactive SVG elevation, speed, vario, and glide ratio profile chart for flight tracks.
  *
  * Renders flight paths, ground elevation, airspace intersections, time & metric axes,
  * playback controls, and a synchronized time scrubber cursor.
@@ -126,6 +182,14 @@ export class ChartElement extends LitElement {
   private playSpeed = 64;
   @state()
   private playTimer?: number;
+  // Whether the pointer is over the chart: the arrow keys move along the track only then.
+  private pointerInside = false;
+  // Time range zoomed in with a mouse drag, the whole tracks are shown when undefined.
+  @state()
+  private zoom?: TimeRange;
+  // Mouse drag in progress: X where it started and, once the mouse moved enough, the X it is at.
+  @state()
+  private drag?: { startX: number; endX?: number };
 
   // Last time the track animation was paused, corresponding timestamp, and rAF accumulators.
   private lastPauseMs = 0;
@@ -144,23 +208,60 @@ export class ChartElement extends LitElement {
   // Throttle timestamp updates.
   private nextTimestampUpdate = 0;
   private sizeListener = () => this.updateSize();
+  private pointerEnterListener = () => this.handlePointerEnter();
+  private pointerLeaveListener = () => this.handlePointerLeave();
+  private keyDownListener = (e: KeyboardEvent) => this.handleKeyDown(e);
   private resizeObserver?: ResizeObserver;
 
-  // Bounds default to the values derived from `tracks` when not provided by the parent.
+  // Bounds are fixed by the scale, or default to the values derived from `tracks` when not provided by the parent.
   private get computedMinY(): number {
-    return this.minY ?? getChartMinY(this.tracks, this.chartYAxis);
+    return this.yScale.domain?.[0] ?? this.minY ?? getChartMinY(this.tracks, this.chartYAxis);
   }
 
   private get computedMaxY(): number {
-    return this.maxY ?? getChartMaxY(this.tracks, this.chartYAxis);
+    return this.yScale.domain?.[1] ?? this.maxY ?? getChartMaxY(this.tracks, this.chartYAxis);
   }
 
+  /** Start of the displayed time range: the zoomed range, or the whole tracks. */
   private get computedMinTimeSec(): number {
+    return this.zoom?.minTimeSec ?? this.fullMinTimeSec;
+  }
+
+  /** End of the displayed time range: the zoomed range, or the whole tracks. */
+  private get computedMaxTimeSec(): number {
+    return this.zoom?.maxTimeSec ?? this.fullMaxTimeSec;
+  }
+
+  private get fullMinTimeSec(): number {
     return this.minTimeSec ?? getChartMinTimeSec(this.tracks);
   }
 
-  private get computedMaxTimeSec(): number {
+  private get fullMaxTimeSec(): number {
     return this.maxTimeSec ?? getChartMaxTimeSec(this.tracks);
+  }
+
+  /**
+   * Returns the series plotted on the Y axis for the current chart mode.
+   *
+   * @param track - The track to plot.
+   * @returns The per-fix values, `undefined` when not available.
+   */
+  private getYSeries(track: ChartTrack): number[] | undefined {
+    switch (this.chartYAxis) {
+      case ChartYAxis.Speed:
+        return track.vx;
+      case ChartYAxis.Vario:
+        return track.vz;
+      case ChartYAxis.GlideRatio:
+        return track.gr;
+      default:
+        return track.alt;
+    }
+  }
+
+  /** Scale of the current Y axis. */
+  private get yScale(): ChartYScale {
+    return this.chartYAxis === ChartYAxis.GlideRatio ? slopeScale : linearScale;
   }
 
   private getYUnit(): units.DistanceUnit | units.SpeedUnit {
@@ -193,6 +294,11 @@ export class ChartElement extends LitElement {
         }
         .paths {
           fill: none;
+        }
+        .selection {
+          fill: #1976d2;
+          fill-opacity: 0.15;
+          pointer-events: none;
         }
         .gnd {
           stroke: #755445;
@@ -295,6 +401,9 @@ export class ChartElement extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
+    this.addEventListener('pointerenter', this.pointerEnterListener);
+    this.addEventListener('pointerleave', this.pointerLeaveListener);
+    window.addEventListener('keydown', this.keyDownListener);
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(this.sizeListener);
       this.resizeObserver.observe(this);
@@ -303,6 +412,10 @@ export class ChartElement extends LitElement {
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
+    this.removeEventListener('pointerenter', this.pointerEnterListener);
+    this.removeEventListener('pointerleave', this.pointerLeaveListener);
+    window.removeEventListener('keydown', this.keyDownListener);
+    this.pointerInside = false;
     this.resizeObserver?.disconnect();
     this.resizeObserver = undefined;
     this.stopPlayback();
@@ -310,6 +423,8 @@ export class ChartElement extends LitElement {
 
   shouldUpdate(changedProps: PropertyValues): boolean {
     if (changedProps.has('timeSec')) {
+      // Moving the zoomed range adds `zoom` to `changedProps`.
+      this.followTime();
       if (this.playTimer != null && Math.round(this.timeSec) !== this.lastDispatchedRoundedSec) {
         this.playbackTimeSec = this.timeSec;
         this.lastDispatchedRoundedSec = Math.round(this.timeSec);
@@ -320,6 +435,26 @@ export class ChartElement extends LitElement {
     }
     // Note: `LitElement#shouldUpdate()` is always true
     return changedProps.size === 0 ? false : super.shouldUpdate(changedProps);
+  }
+
+  /**
+   * Shows the whole tracks again when other tracks are displayed, and keeps the zoomed range within the tracks when
+   * their time range changes (i.e. live tracks).
+   */
+  protected willUpdate(changedProps: PropertyValues): void {
+    if (this.zoom == null) {
+      return;
+    }
+    if (changedProps.has('tracks')) {
+      const previousIds = ((changedProps.get('tracks') as ChartTrack[] | undefined) ?? []).map((t) => t.id).join();
+      if (previousIds !== this.tracks.map((t) => t.id).join()) {
+        this.zoom = undefined;
+        return;
+      }
+    }
+    if (changedProps.has('tracks') || changedProps.has('minTimeSec') || changedProps.has('maxTimeSec')) {
+      this.moveZoom(this.zoom.minTimeSec);
+    }
   }
 
   /**
@@ -345,6 +480,9 @@ export class ChartElement extends LitElement {
         xmlns="http://www.w3.org/2000/svg"
         @pointermove=${this.handlePointerMove}
         @pointerdown=${this.handlePointerDown}
+        @pointerup=${this.handlePointerUp}
+        @lostpointercapture=${this.handleLostPointerCapture}
+        @dblclick=${this.handleDoubleClick}
         @wheel=${this.handleMouseWheel}
         width=${this.width}
         height=${this.height}
@@ -378,6 +516,7 @@ export class ChartElement extends LitElement {
             this.maxY,
             this.minTimeSec,
             this.maxTimeSec,
+            this.zoom,
           ],
           () => svg`<g class="paths">${this.paths()}</g>`,
         )}
@@ -391,12 +530,14 @@ export class ChartElement extends LitElement {
             this.maxY,
             this.minTimeSec,
             this.maxTimeSec,
+            this.zoom,
             this.units,
             this.isLive,
           ],
           () => svg`<g class="axis">${this.axis()}</g>
         <g class="ticks">${this.yTexts()}${this.xTexts()}</g>`,
         )}
+        ${this.selectionRect()}
       </svg>
       <div id="thumb"></div>
       <div id="ct">
@@ -404,6 +545,9 @@ export class ChartElement extends LitElement {
           <option value=${ChartYAxis.Altitude} ?selected=${this.chartYAxis === ChartYAxis.Altitude}>Altitude</option>
           <option value=${ChartYAxis.Speed} ?selected=${this.chartYAxis === ChartYAxis.Speed}>Speed</option>
           <option value=${ChartYAxis.Vario} ?selected=${this.chartYAxis === ChartYAxis.Vario}>Vario</option>
+          <option value=${ChartYAxis.GlideRatio} ?selected=${this.chartYAxis === ChartYAxis.GlideRatio}>
+            Glide ratio
+          </option>
         </select>
         <div class="control">
           <span
@@ -471,22 +615,32 @@ export class ChartElement extends LitElement {
       const minX = this.getXAtTimeSec(times[0], offsetSeconds);
       const maxX = this.getXAtTimeSec(times[len - 1], offsetSeconds);
 
-      const ySeries =
-        this.chartYAxis === ChartYAxis.Speed ? track.vx : this.chartYAxis === ChartYAxis.Vario ? track.vz : track.alt;
+      const yScale = this.yScale;
+      const ySeries = this.getYSeries(track);
+      // The glide ratio series is missing until the wasm is loaded: draw nothing for the track.
+      if (yScale.requiresSeries && !ySeries) {
+        return;
+      }
+      // Only the visible part of the track is computed (the time range may be zoomed in).
+      const startX = Math.max(minX, 0);
+      const endX = Math.min(maxX, this.width);
+      if (startX > endX) {
+        return;
+      }
       const trackGndAlt = displayGndAlt && track.gndAlt?.length === len ? track.gndAlt : undefined;
 
-      const trackPoints: [number, number][] = [];
+      const trackLines = new ChartLines();
       const gndPoints: [number, number][] | undefined = trackGndAlt
-        ? [[minX, Math.round(this.getYAtHeight(this.computedMinY) * 10) / 10]]
+        ? [[startX, Math.round(this.getYAtHeight(this.computedMinY) * 10) / 10]]
         : undefined;
 
       if (trackGndAlt && track.airspaces) {
         paths.push(...this.airspacePaths(track));
       }
 
-      // Single monotonic cursor across pixels: O(N + W) with zero per-pixel binary searches.
-      let idx = 0;
-      for (let x = minX; x <= maxX; x++) {
+      // Single monotonic cursor across pixels, from the first visible fix: no per-pixel binary searches.
+      let idx = findIndexes(times, this.getTimeSecAtX(startX) + offsetSeconds).beforeIndex;
+      for (let x = startX; x <= endX; x++) {
         const timeSec = this.getTimeSecAtX(x) + offsetSeconds;
         while (idx + 1 < len && times[idx + 1] <= timeSec) {
           idx++;
@@ -496,8 +650,12 @@ export class ChartElement extends LitElement {
         const t2 = times[nextIdx];
         const w = t1 === t2 ? 0 : (timeSec - t1) / (t2 - t1);
 
-        const y = ySeries ? lerp(ySeries[idx], ySeries[nextIdx], w) : 0;
-        trackPoints.push([x, Math.round(this.getYAtHeight(y) * 10) / 10]);
+        const y = ySeries ? sampleY(yScale, ySeries, idx, nextIdx, w) : 0;
+        if (yScale.isDrawn(y)) {
+          trackLines.add([x, Math.round(this.getYAtHeight(y) * 10) / 10]);
+        } else {
+          trackLines.gap();
+        }
 
         if (trackGndAlt && gndPoints) {
           const rawBefore = trackGndAlt[idx];
@@ -509,16 +667,20 @@ export class ChartElement extends LitElement {
         }
       }
       // When minX equals maxX, append the end fix to guarantee at least two path coordinates.
-      if (trackPoints.length === 1) {
-        const yEnd = ySeries ? ySeries[len - 1] : 0;
-        trackPoints.push([maxX, Math.round(this.getYAtHeight(yEnd) * 10) / 10]);
+      const yEnd = ySeries ? ySeries[len - 1] : 0;
+      if (yScale.isDrawn(yEnd)) {
+        trackLines.completeSinglePoint([endX, Math.round(this.getYAtHeight(yEnd) * 10) / 10]);
       }
+      const lines = trackLines.finish();
       if (gndPoints) {
-        gndPoints.push([maxX, Math.round(this.getYAtHeight(this.computedMinY) * 10) / 10]);
+        gndPoints.push([endX, Math.round(this.getYAtHeight(this.computedMinY) * 10) / 10]);
         paths.push(svg`<path class=gnd d=${`M${pointsToSvgPath(gndPoints)}`}></path>`);
       }
+      if (lines.length === 0) {
+        return;
+      }
       const trackColor = track.color ?? 'black';
-      const trackD = `M${pointsToSvgPath(trackPoints)}`;
+      const trackD = linesToSvgPath(lines);
       if (track.id == this.currentTrackId) {
         activePath = svg`<path class='active' stroke=${trackColor} filter=url(#shadow-active)
           d=${trackD}></path>`;
@@ -632,8 +794,9 @@ export class ChartElement extends LitElement {
       [startSec, endSec] = [endSec, startSec];
       reverse = true;
     }
-    const startX = this.getXAtTimeSec(startSec);
-    const endX = this.getXAtTimeSec(endSec);
+    // Only the visible part of the line is computed (the time range may be zoomed in).
+    const startX = Math.max(this.getXAtTimeSec(startSec), 0);
+    const endX = Math.min(this.getXAtTimeSec(endSec), this.width);
     const points: Array<[number, number]> = [];
     let idx = findIndexes(times, this.getTimeSecAtX(startX)).beforeIndex;
 
@@ -666,7 +829,7 @@ export class ChartElement extends LitElement {
     if (this.tracks.length === 0) {
       return [];
     }
-    return ticks(this.computedMinY, this.computedMaxY, 4).map((tick) => ({
+    return this.yScale.ticks(this.computedMinY, this.computedMaxY).map((tick) => ({
       tick,
       yStr: this.getYAtHeight(tick).toFixed(1),
     }));
@@ -687,9 +850,13 @@ export class ChartElement extends LitElement {
    * @returns An array of SVG text template results.
    */
   private yTexts(): TemplateResult[] {
-    const yTicks = this.getYAxisTicks();
     const yUnit = this.getYUnit();
-    return yTicks.map(({ tick, yStr }) => svg`<text x=5 y=${yStr} dy=-2>${units.formatUnit(tick, yUnit)}</text>`);
+    return this.getYAxisTicks().map(({ tick, yStr }) => {
+      const label = this.yScale.formatTick(tick, yUnit);
+      return this.yScale.centerTickLabels
+        ? svg`<text x=5 y=${yStr} dominant-baseline=middle>${label}</text>`
+        : svg`<text x=5 y=${yStr} dy=-2>${label}</text>`;
+    });
   }
 
   /**
@@ -708,17 +875,22 @@ export class ChartElement extends LitElement {
       // Push minTs 60px right to avoid writing over the alt scale
       const minSec = this.getTimeSecAtX(60);
       const timeSpan = this.computedMaxTimeSec - minSec;
-      // At max 6 ticks, with a minimum spacing of 1 minute between them.
-      const tickSpan = Math.max(minuteInSec, Math.ceil(timeSpan / 6 / minuteInSec) * minuteInSec);
+      // At max 6 ticks, with a minimum spacing of 1 minute between them, or of 10 seconds when zoomed in.
+      const minTickSpan = timeSpan / 6;
+      const tickSpan =
+        SECOND_TICK_SPANS_SEC.find((span) => span >= minTickSpan) ??
+        Math.max(minuteInSec, Math.ceil(minTickSpan / minuteInSec) * minuteInSec);
+      const formatter = tickSpan < minuteInSec ? hourMinuteSecondFormatter : hourMinuteFormatter;
       const startTime = Math.ceil(minSec / tickSpan) * tickSpan;
 
       let rightLabel = '';
       let rightLabelX = 0;
       let rightLabelLeftEdge = Infinity;
 
-      if (this.isLive && this.computedMaxTimeSec > 0) {
+      // The age of the last fix is only shown when the displayed range reaches it (it may be zoomed in).
+      if (this.isLive && this.fullMaxTimeSec > 0 && this.computedMaxTimeSec >= this.fullMaxTimeSec) {
         const nowSec = Date.now() / 1000;
-        const ageMin = Math.round((nowSec - this.computedMaxTimeSec) / 60);
+        const ageMin = Math.round((nowSec - this.fullMaxTimeSec) / 60);
         if (ageMin <= 90) {
           rightLabel = ageMin <= 0 ? 'now' : `${units.formatDurationMin(ageMin)} ago`;
           rightLabelX = this.width - 4;
@@ -735,7 +907,7 @@ export class ChartElement extends LitElement {
         if (rightLabel && x + 30 >= rightLabelLeftEdge) {
           continue;
         }
-        const dateStr = hourMinuteFormatter.format(timeSec * 1000);
+        const dateStr = formatter.format(timeSec * 1000);
         texts.push(svg`<text text-anchor=middle y=${this.height} x=${x.toFixed(1)} dy=-4>${dateStr}</text>`);
       }
 
@@ -771,17 +943,18 @@ export class ChartElement extends LitElement {
    * Toggles track replay playback on or off.
    */
   private handlePlay(): void {
+    // The playback starts from the displayed range (it may be zoomed in) and goes on to the end of the tracks.
     const minTimeSec = this.computedMinTimeSec;
-    const maxTimeSec = this.computedMaxTimeSec;
+    const maxTimeSec = this.fullMaxTimeSec;
     if (this.playTimer != null) {
       this.stopPlayback();
       this.lastPauseMs = Date.now();
     } else {
-      // Restart from the beginning if play has not been used for 30s,
+      // Restart from the beginning if play has not been used for 30s, otherwise resume within the displayed range.
       const startTimeSec =
         this.lastPauseMs < Date.now() - 30 * 1000 || this.timeSec == maxTimeSec
           ? minTimeSec
-          : clamp(this.lastPauseTimestampSec, minTimeSec, maxTimeSec);
+          : clamp(this.lastPauseTimestampSec, minTimeSec, this.computedMaxTimeSec);
       this.playbackTimeSec = startTimeSec;
       this.lastPauseTimestampSec = startTimeSec;
       this.lastDispatchedRoundedSec = Math.round(startTimeSec);
@@ -799,7 +972,7 @@ export class ChartElement extends LitElement {
   private playTick(nowMs: number): void {
     const dtSec = clamp((nowMs - this.lastFrameMs) / 1000, 0, MAX_FRAME_DELTA_SEC);
     this.lastFrameMs = nowMs;
-    const maxTimeSec = this.computedMaxTimeSec;
+    const maxTimeSec = this.fullMaxTimeSec;
     this.playbackTimeSec += dtSec * this.playSpeed;
     if (this.playbackTimeSec >= maxTimeSec) {
       this.playbackTimeSec = maxTimeSec;
@@ -817,7 +990,7 @@ export class ChartElement extends LitElement {
   }
 
   /**
-   * Handles user selection of a different Y-axis metric (Altitude, Speed, or Vario).
+   * Handles user selection of a different Y-axis metric (Altitude, Speed, Vario, or Glide ratio).
    *
    * @param e - The select change event.
    */
@@ -857,8 +1030,83 @@ export class ChartElement extends LitElement {
    * @returns Pixel Y position (inverted SVG coordinate).
    */
   private getYAtHeight(height: number): number {
-    const ySpan = this.computedMaxY - this.computedMinY;
-    return ySpan === 0 ? this.height / 2 : ((this.computedMaxY - height) / ySpan) * this.height;
+    return this.yScale.toFraction(height, this.computedMinY, this.computedMaxY) * this.height;
+  }
+
+  private handlePointerEnter(): void {
+    this.pointerInside = true;
+  }
+
+  private handlePointerLeave(): void {
+    this.pointerInside = false;
+  }
+
+  /**
+   * Moves along the active track with the arrow keys while the pointer is over the chart.
+   *
+   * Right/left go to the next/previous fix (with Shift: the fix one minute later/earlier), up/down to the
+   * first/last fix. The keys are left untouched (i.e. to the map) when the pointer is not over the chart, and to
+   * a focused text field or select.
+   *
+   * @param e - Keyboard event, listened to on the window.
+   */
+  private handleKeyDown(e: KeyboardEvent): void {
+    if (!this.pointerInside || e.ctrlKey || e.metaKey || e.altKey || isEditable(e.composedPath()[0])) {
+      return;
+    }
+    const timeSec = this.getTimeSecForKey(e.key, e.shiftKey ? SHIFT_STEP_SEC : 0);
+    if (timeSec == null) {
+      return;
+    }
+    e.preventDefault();
+    this.dispatchEvent(new CustomEvent('move', { detail: { timeSec } }));
+  }
+
+  /**
+   * Returns the time of the fix of the active track to move to for an arrow key.
+   *
+   * @param key - `KeyboardEvent.key`.
+   * @param stepSec - Minimum time step for right/left, `0` to go to the adjacent fix.
+   * @returns The time in seconds on the chart time axis, `undefined` for other keys or without track.
+   */
+  private getTimeSecForKey(key: string, stepSec: number): number | undefined {
+    const track = this.tracks.find((t) => t.id === this.currentTrackId) ?? this.tracks[0];
+    const times = track?.timeSec;
+    if (times == null || times.length === 0) {
+      return undefined;
+    }
+    // The fixes of a track are drawn `offsetSeconds` earlier on the chart time axis.
+    const offsetSeconds = track.offsetSeconds ?? 0;
+    const timeSec = this.timeSec + offsetSeconds;
+    const last = times.length - 1;
+    let index: number;
+    switch (key) {
+      case 'ArrowUp':
+        index = 0;
+        break;
+      case 'ArrowDown':
+        index = last;
+        break;
+      case 'ArrowRight':
+        index = Math.min(
+          last,
+          stepSec > 0
+            ? findFirstIndex(times, timeSec + stepSec, Comparison.GREATER_EQUAL)
+            : findFirstIndex(times, timeSec, Comparison.GREATER),
+        );
+        break;
+      case 'ArrowLeft':
+        index = Math.max(
+          0,
+          (stepSec > 0
+            ? findFirstIndex(times, timeSec - stepSec, Comparison.GREATER)
+            : findFirstIndex(times, timeSec, Comparison.GREATER_EQUAL)) - 1,
+        );
+        break;
+      default:
+        return undefined;
+    }
+    return times[index] - offsetSeconds;
   }
 
   /**
@@ -866,10 +1114,98 @@ export class ChartElement extends LitElement {
    *
    * @param e - Pointer mouse event.
    */
-  private handlePointerDown(e: MouseEvent): void {
-    const { timeSec } = this.getCoordinatesFromEvent(e);
-    this.dispatchEvent(new CustomEvent('pin', { detail: { timeSec } }));
+  private handlePointerDown(e: PointerEvent): void {
+    const { x, timeSec } = this.getCoordinatesFromEvent(e);
+    if (e.pointerType === 'mouse') {
+      if (e.button === 0) {
+        // The time is pinned on pointer up, unless the mouse is dragged to select a time range to zoom in.
+        (e.currentTarget as Element).setPointerCapture(e.pointerId);
+        this.drag = { startX: clamp(x, 0, this.width) };
+      }
+    } else {
+      this.dispatchEvent(new CustomEvent('pin', { detail: { timeSec } }));
+    }
     this.dispatchEvent(new CustomEvent('move', { detail: { timeSec } }));
+  }
+
+  /**
+   * Ends a mouse click (pins the time) or a mouse drag (zooms in the selected time range).
+   *
+   * @param e - Pointer event.
+   */
+  private handlePointerUp(e: PointerEvent): void {
+    const drag = this.drag;
+    if (drag == null) {
+      return;
+    }
+    this.drag = undefined;
+    if (drag.endX == null) {
+      const { timeSec } = this.getCoordinatesFromEvent(e);
+      this.dispatchEvent(new CustomEvent('pin', { detail: { timeSec } }));
+      return;
+    }
+    const minTimeSec = this.getTimeSecAtX(Math.min(drag.startX, drag.endX));
+    const maxTimeSec = this.getTimeSecAtX(Math.max(drag.startX, drag.endX));
+    if (maxTimeSec - minTimeSec >= MIN_ZOOM_SEC) {
+      this.zoom = { minTimeSec, maxTimeSec };
+    }
+  }
+
+  /**
+   * Ends the selection when the pointer is cancelled or the button is released out of reach of the chart (e.g. in
+   * another window).
+   */
+  private handleLostPointerCapture(): void {
+    this.drag = undefined;
+  }
+
+  /** Shows the whole tracks again. */
+  private handleDoubleClick(): void {
+    this.zoom = undefined;
+  }
+
+  /**
+   * Renders the time range being selected with a mouse drag.
+   *
+   * @returns The selection rectangle, `undefined` when no range is being selected.
+   */
+  private selectionRect(): SVGTemplateResult | undefined {
+    const { startX, endX } = this.drag ?? {};
+    if (startX == null || endX == null) {
+      return undefined;
+    }
+    return svg`<rect class="selection" x=${Math.min(startX, endX)} width=${Math.abs(endX - startX)} height="100%"></rect>`;
+  }
+
+  /**
+   * Moves the zoomed time range to `minTimeSec`, keeping its duration and staying within the tracks.
+   *
+   * The whole tracks are shown again when the range is not shorter than the tracks.
+   *
+   * @param minTimeSec - Wanted start of the range.
+   */
+  private moveZoom(minTimeSec: number): void {
+    if (this.zoom == null) {
+      return;
+    }
+    const span = this.zoom.maxTimeSec - this.zoom.minTimeSec;
+    if (span >= this.fullMaxTimeSec - this.fullMinTimeSec) {
+      this.zoom = undefined;
+      return;
+    }
+    const start = clamp(minTimeSec, this.fullMinTimeSec, Math.max(this.fullMinTimeSec, this.fullMaxTimeSec - span));
+    this.zoom = { minTimeSec: start, maxTimeSec: start + span };
+  }
+
+  /**
+   * Centers the zoomed time range on the current time when it is outside of it (moved with the keyboard, the
+   * playback or the map).
+   */
+  private followTime(): void {
+    if (this.zoom == null || (this.timeSec >= this.zoom.minTimeSec && this.timeSec <= this.zoom.maxTimeSec)) {
+      return;
+    }
+    this.moveZoom(this.timeSec - (this.zoom.maxTimeSec - this.zoom.minTimeSec) / 2);
   }
 
   /**
@@ -878,9 +1214,17 @@ export class ChartElement extends LitElement {
    * @param e - Wheel event.
    */
   private handleMouseWheel(e: WheelEvent): void {
+    e.preventDefault();
+    const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+    if (this.zoom && (horizontal || e.shiftKey)) {
+      // Shift + wheel (or a horizontal wheel) pans the zoomed time range.
+      const deltaPx = horizontal ? e.deltaX : e.deltaY;
+      const span = this.zoom.maxTimeSec - this.zoom.minTimeSec;
+      this.moveZoom(this.zoom.minTimeSec + (deltaPx / this.width) * span);
+      return;
+    }
     const { timeSec } = this.getCoordinatesFromEvent(e);
     this.dispatchEvent(new CustomEvent('zoom', { detail: { timeSec, deltaY: e.deltaY } }));
-    e.preventDefault();
   }
 
   /**
@@ -889,6 +1233,16 @@ export class ChartElement extends LitElement {
    * @param e - Mouse event.
    */
   private handlePointerMove(e: MouseEvent): void {
+    if (this.drag && (e.buttons & 1) === 0) {
+      // The button was released without a pointerup on the chart.
+      this.drag = undefined;
+    }
+    if (this.drag) {
+      const x = clamp(this.getCoordinatesFromEvent(e).x, 0, this.width);
+      if (this.drag.endX != null || Math.abs(x - this.drag.startX) > DRAG_THRESHOLD_PX) {
+        this.drag = { ...this.drag, endX: x };
+      }
+    }
     if (this.playTimer == null) {
       const now = Date.now();
       if (now > this.nextTimestampUpdate) {

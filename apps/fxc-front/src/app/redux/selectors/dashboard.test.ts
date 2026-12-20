@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import type { Track } from '@flyxc/common';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   selectActiveDashboardData,
@@ -7,6 +8,16 @@ import {
   selectHasActiveTrack,
 } from './dashboard';
 import { createBaseState, createMockLiveTrack } from './test-helpers';
+
+// Glide ratio of fix i is 10.25 + i, the last fix has no glide ratio (Infinity). The raw wasm values differ.
+vi.mock('../../logic/glide-ratio', () => ({
+  computeGlideRatio: (track: Track) => ({
+    gr: track.timeSec.map((_, i) => (i === track.timeSec.length - 1 ? Infinity : 10.25 + i)),
+    averageGr: track.timeSec.map(() => 999),
+    // The first two fixes are circling.
+    circling: track.timeSec.map((_, i) => i <= 1),
+  }),
+}));
 
 describe('dashboard selectors', () => {
   const { baseState } = createBaseState();
@@ -23,6 +34,41 @@ describe('dashboard selectors', () => {
     expect(data.vz).toBe(1);
     expect(data.vx).toBe(10);
     expect(data.timeSec).toBe(1100);
+  });
+
+  describe('glide ratio', () => {
+    const at = (timeSec: number, glideRatioReady: boolean) => ({
+      ...baseState,
+      app: { ...baseState.app, timeSec, glideRatioReady },
+    });
+
+    it('tells whether the pilot is circling', () => {
+      expect(selectActiveDashboardData(at(1000, true)).circling).toBe(true);
+      expect(selectActiveDashboardData(at(1200, true)).circling).toBe(false);
+      expect(selectActiveDashboardData(at(1000, false)).circling).toBeUndefined();
+    });
+
+    it('shows the climb rate averaged over the whole circling, from its start', () => {
+      // The circling climbs from 1500 m at 1000 s to 1800 m at 1100 s.
+      expect(selectActiveDashboardData(at(1000, true)).circlingClimbRate).toBe(3);
+      expect(selectActiveDashboardData(at(1100, true)).circlingClimbRate).toBe(3);
+      expect(selectActiveDashboardData(at(1150, true)).circlingClimbRate).toBe(3);
+    });
+
+    it('has no circling climb rate when not circling', () => {
+      expect(selectActiveDashboardData(at(1200, true)).circlingClimbRate).toBeUndefined();
+      expect(selectActiveDashboardData(at(1100, false)).circlingClimbRate).toBeUndefined();
+    });
+
+    it('is undefined until the glide ratio module is ready', () => {
+      expect(selectActiveDashboardData(at(1100, false)).gr).toBeUndefined();
+    });
+
+    it('is the raw wasm averaged glide ratio of the last fix at or before the current time', () => {
+      expect(selectActiveDashboardData(at(1000, true)).gr).toBe(10.25);
+      expect(selectActiveDashboardData(at(1150, true)).gr).toBe(11.25);
+      expect(selectActiveDashboardData(at(1200, true)).gr).toBe(Infinity);
+    });
   });
 
   it('only caches the dashboard data for the last timestamp', () => {

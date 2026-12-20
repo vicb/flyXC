@@ -1,5 +1,5 @@
 import type { PayloadAction, Store } from '@reduxjs/toolkit';
-import { createSlice } from '@reduxjs/toolkit';
+import { createAction, createSlice } from '@reduxjs/toolkit';
 
 import { ChartYAxis } from '../components/chart-types';
 
@@ -19,6 +19,9 @@ type AppState = {
   // Whether the user cancelled the PWA install.
   // In that case do not show the prompt again.
   pwaInstallCancelled: boolean;
+  // Whether the glide ratio wasm is loaded (it is loaded when a track is first displayed or the glide ratio chart
+  // is selected).
+  glideRatioReady: boolean;
 };
 
 const initialState: AppState = {
@@ -27,6 +30,7 @@ const initialState: AppState = {
   timeSec: Math.round(new Date().getTime() / 1000),
   view3d: false,
   pwaInstallCancelled: localStorage.getItem(PWA_INSTALL_CANCELLED_KEY) === 'true',
+  glideRatioReady: false,
 };
 
 const appSlice = createSlice({
@@ -48,6 +52,9 @@ const appSlice = createSlice({
     setPwaInstallCancelled: (state, action: PayloadAction<boolean>) => {
       state.pwaInstallCancelled = action.payload;
     },
+    markGlideRatioReady: (state) => {
+      state.glideRatioReady = true;
+    },
   },
   selectors: {
     selectChartYAxis: (state) => state.chartYAxis,
@@ -55,13 +62,29 @@ const appSlice = createSlice({
     selectView3d: (state) => state.view3d,
     selectLoadingApi: (state) => state.loadingApi,
     selectPwaInstallCancelled: (state) => state.pwaInstallCancelled,
+    selectGlideRatioReady: (state) => state.glideRatioReady,
   },
 });
 
 export const reducer = appSlice.reducer;
-export const { setTimeSec, setApiLoading, setChartYAxis, setView3d, setPwaInstallCancelled } = appSlice.actions;
-export const { selectChartYAxis, selectTimeSec, selectView3d, selectLoadingApi, selectPwaInstallCancelled } =
-  appSlice.selectors;
+export const { setTimeSec, setApiLoading, setChartYAxis, setView3d, setPwaInstallCancelled, markGlideRatioReady } =
+  appSlice.actions;
+
+/**
+ * Asks for the glide ratio module to be loaded (handled by the glide ratio loader listener).
+ *
+ * Unlike the other actions, it is not a reducer of the slice: it does not change the state, it only triggers the
+ * listener, and a reducer would have to be empty (rejected by the `no-empty-function` lint rule).
+ */
+export const requestGlideRatio = createAction('app/requestGlideRatio');
+export const {
+  selectChartYAxis,
+  selectTimeSec,
+  selectView3d,
+  selectLoadingApi,
+  selectPwaInstallCancelled,
+  selectGlideRatioReady,
+} = appSlice.selectors;
 
 /**
  * Sets the app time to the current clock time when there are no loaded recorded tracks

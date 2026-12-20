@@ -73,6 +73,7 @@ catalog:
   workbox-window: ^7.4.1
   unplugin-icons: ^24.0.1
   '@iconify-json/la': ^1.2.1
+  glide-ratio: https://github.com/flyingtof/wasm-glide-ratio/releases/download/v0.2.0/glide-ratio-0.2.0.tgz
 
 allowBuilds:
   '@parcel/watcher': false
