@@ -884,6 +884,19 @@ describe('ChartElement', () => {
       expect(renderedTrack(el)[0]).toEqual([0, 100]);
     });
 
+    it('keeps the zoomed range within the tracks when their time range changes', async () => {
+      const { el, svg } = await zoomChart();
+      await drag(el, svg, 200, 400);
+      // Live track: the first fixes are dropped from the history.
+      el.minTimeSec = 1500;
+      await el.updateComplete;
+      expect(range(el)).toEqual([1500, 1700]);
+      // Shorter than the zoomed range: the whole tracks are shown again.
+      el.minTimeSec = 1900;
+      await el.updateComplete;
+      expect(range(el)).toEqual([1900, 2000]);
+    });
+
     it('only computes the visible part of the tracks', async () => {
       const { el, svg } = await zoomChart();
       await drag(el, svg, 200, 400);

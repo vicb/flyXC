@@ -438,14 +438,22 @@ export class ChartElement extends LitElement {
   }
 
   /**
-   * Shows the whole tracks again when other tracks are displayed.
+   * Shows the whole tracks again when other tracks are displayed, and keeps the zoomed range within the tracks when
+   * their time range changes (i.e. live tracks).
    */
   protected willUpdate(changedProps: PropertyValues): void {
-    if (this.zoom && changedProps.has('tracks')) {
+    if (this.zoom == null) {
+      return;
+    }
+    if (changedProps.has('tracks')) {
       const previousIds = ((changedProps.get('tracks') as ChartTrack[] | undefined) ?? []).map((t) => t.id).join();
       if (previousIds !== this.tracks.map((t) => t.id).join()) {
         this.zoom = undefined;
+        return;
       }
+    }
+    if (changedProps.has('tracks') || changedProps.has('minTimeSec') || changedProps.has('maxTimeSec')) {
+      this.moveZoom(this.zoom.minTimeSec);
     }
   }
 
@@ -1171,6 +1179,8 @@ export class ChartElement extends LitElement {
   /**
    * Moves the zoomed time range to `minTimeSec`, keeping its duration and staying within the tracks.
    *
+   * The whole tracks are shown again when the range is not shorter than the tracks.
+   *
    * @param minTimeSec - Wanted start of the range.
    */
   private moveZoom(minTimeSec: number): void {
@@ -1178,6 +1188,10 @@ export class ChartElement extends LitElement {
       return;
     }
     const span = this.zoom.maxTimeSec - this.zoom.minTimeSec;
+    if (span >= this.fullMaxTimeSec - this.fullMinTimeSec) {
+      this.zoom = undefined;
+      return;
+    }
     const start = clamp(minTimeSec, this.fullMinTimeSec, Math.max(this.fullMinTimeSec, this.fullMaxTimeSec - span));
     this.zoom = { minTimeSec: start, maxTimeSec: start + span };
   }
